@@ -5,7 +5,7 @@ use crate::launcher;
 use crate::layout;
 use crate::marks;
 use crate::mhc;
-use crate::nav::{self, Ref};
+use crate::nav::{self, Ref, VerseRange};
 use crate::passage::{self, PassageView};
 use crate::picker;
 use crate::search;
@@ -15,6 +15,7 @@ use crate::strongs;
 use crate::theme;
 use crate::tsk;
 use crate::user_db;
+use crate::word_study;
 use crate::workspace::{self, SplitOutcome, TabId, TabKind, WindowId, Workspace};
 use adw::prelude::*;
 use bible_app_db::{self, Book, DictModule, LibraryKind, MatchMode, SearchScope, WordMatch};
@@ -48,6 +49,7 @@ enum TabContent {
     Notes(marks::NotesWidgets),
     Note(marks::NotePaneWidgets),
     Search(search::Pane),
+    WordStudy(Box<word_study::Pane>),
     Blank(launcher::BlankPage),
 }
 
@@ -59,7 +61,10 @@ fn reading_column(content: &TabContent) -> Option<&column::Column> {
         TabContent::Library(widgets) => Some(&widgets.column),
         TabContent::Notes(widgets) => Some(&widgets.column),
         TabContent::Note(widgets) => Some(&widgets.column),
-        TabContent::Bookmarks(_) | TabContent::Search(_) | TabContent::Blank(_) => None,
+        TabContent::Bookmarks(_)
+        | TabContent::Search(_)
+        | TabContent::WordStudy(_)
+        | TabContent::Blank(_) => None,
     }
 }
 
@@ -77,6 +82,8 @@ pub struct App {
     /// Saved case preference, used when a search tab is opened.
     search_match_case: bool,
     search_mark: Option<SearchMark>,
+    /// Words of the selected Word Study row, marked in the chapter beside it.
+    word_mark: Option<WordMark>,
     search_db_path: Option<PathBuf>,
     dict_modules: Vec<DictModule>,
     font_size: i32,
@@ -116,6 +123,12 @@ struct SearchMark {
     strongs: Option<String>,
     words: WordMatch,
     match_case: bool,
+}
+
+#[derive(Clone, Debug)]
+struct WordMark {
+    study: TabId,
+    paint: passage::WordPaint,
 }
 
 impl SearchMark {
@@ -255,6 +268,22 @@ pub enum Msg {
         id: TabId,
         choice: launcher::Launch,
     },
+    /// App menu: Word Study for the selection or chapter, in this tab bar.
+    OpenWordStudy,
+    /// Verse menu: Word Study beside the chapter.
+    OpenWordStudyHere,
+    WordStudyRange(TabId, String),
+    WordStudyOptions(TabId),
+    WordStudyReady {
+        id: TabId,
+        gen: u64,
+        range: VerseRange,
+        opts: bible_app_db::WordOpts,
+        stats: bible_app_db::WordStats,
+    },
+    WordStudySelect(TabId),
+    WordStudySearch(TabId),
+    WordStudyChapter(TabId, u8, u8),
 }
 
 #[relm4::component(pub)]
@@ -454,6 +483,18 @@ impl SimpleComponent for App {
             let sender = sender.clone();
             RelmAction::new_stateless(move |_| sender.input(Msg::OpenMhcHere))
         };
+        let word_study_action: RelmAction<WordStudyAction> = {
+            let sender = sender.clone();
+            RelmAction::new_stateless(move |_| sender.input(Msg::OpenWordStudy))
+        };
+        let word_study_here: RelmAction<WordStudyHereAction> = {
+            let sender = sender.clone();
+            RelmAction::new_stateless(move |_| sender.input(Msg::OpenWordStudyHere))
+        };
+        if error.is_some() {
+            word_study_action.gio_action().set_enabled(false);
+            word_study_here.gio_action().set_enabled(false);
+        }
         bookmarks_action.gio_action().set_enabled(marks_on);
         notes_action.gio_action().set_enabled(marks_on);
         export_notes_action.gio_action().set_enabled(marks_on);
@@ -506,6 +547,8 @@ impl SimpleComponent for App {
         group.add_action(toggle_bookmark_action);
         group.add_action(add_note_action);
         group.add_action(open_mhc_here);
+        group.add_action(word_study_action);
+        group.add_action(word_study_here);
         group.add_action(detach_tab);
         group.add_action(beside_tab);
 
@@ -519,6 +562,7 @@ impl SimpleComponent for App {
             search_mode,
             search_match_case: state.search_match_case,
             search_mark: None,
+            word_mark: None,
             search_db_path,
             dict_modules,
             font_size,
@@ -546,6 +590,7 @@ impl SimpleComponent for App {
         picker::install_css();
         column::install_css();
         passage::install_css();
+        word_study::install_css();
 
         let widgets = view_output!();
         let action_group = group.into_action_group();
@@ -1037,9 +1082,10 @@ impl SimpleComponent for App {
             Msg::OpenNoteTab(id, at) => self.open_note_tab(id, at),
             Msg::SaveNote(id) => {
                 let saved = match self.hosted.get(&id).map(|h| &h.content) {
-                    Some(TabContent::Notes(widgets)) if !widgets.syncing.get() => {
-                        widgets.editing.get().map(|at| (at, marks::editor_text(widgets)))
-                    }
+                    Some(TabContent::Notes(widgets)) if !widgets.syncing.get() => widgets
+                        .editing
+                        .get()
+                        .map(|at| (at, marks::editor_text(widgets))),
                     Some(TabContent::Note(widgets)) if !widgets.syncing.get() => {
                         let text = marks::note_pane_text(widgets);
                         widgets.delete.set_sensitive(!text.trim().is_empty());
@@ -1106,6 +1152,26 @@ impl SimpleComponent for App {
             Msg::BlankSelectBook(id, idx) => self.blank_select_book(id, idx),
             Msg::BlankSelectChapter(id, idx) => self.blank_select_chapter(id, idx),
             Msg::BlankLaunch { id, choice } => self.launch_from_blank(id, choice),
+            Msg::OpenWordStudy => {
+                let (range, follow) = self.word_study_target(false);
+                self.in_current_tabs(|app| app.open_word_study(range, follow));
+            }
+            Msg::OpenWordStudyHere => {
+                let (range, follow) = self.word_study_target(true);
+                let _ = self.open_word_study(range, follow);
+            }
+            Msg::WordStudyRange(id, text) => self.word_study_range(id, &text),
+            Msg::WordStudyOptions(id) => self.show_word_study(id),
+            Msg::WordStudyReady {
+                id,
+                gen,
+                range,
+                opts,
+                stats,
+            } => self.apply_word_stats(id, gen, range, opts, stats),
+            Msg::WordStudySelect(id) => self.select_word(id),
+            Msg::WordStudySearch(id) => self.word_study_search(id),
+            Msg::WordStudyChapter(id, book, chapter) => self.word_study_chapter(id, book, chapter),
         }
         self.apply_column_mode();
         self.sync_shells();
@@ -2326,6 +2392,361 @@ impl App {
         Some(id)
     }
 
+    fn word_pane(&self, id: TabId) -> Option<&word_study::Pane> {
+        match self.hosted.get(&id).map(|h| &h.content) {
+            Some(TabContent::WordStudy(pane)) => Some(pane),
+            _ => None,
+        }
+    }
+
+    /// A selection across verses studies those verses. Otherwise the chapter,
+    /// following the passage when it opens beside it.
+    fn word_study_target(&self, from_menu: bool) -> (VerseRange, bool) {
+        let Some(p) = self.focused_passage() else {
+            let at = self.at();
+            return (VerseRange::chapter(at.book, at.chapter), true);
+        };
+        let sel = if from_menu {
+            p.menu_sel
+        } else {
+            p.buffer
+                .selection_bounds()
+                .map(|(s, e)| (s.offset(), e.offset()))
+                .filter(|(s, e)| e > s)
+        };
+        let verses =
+            sel.and_then(|(s, e)| layout::verses_in_selection(&p.layout.verse_start, s, e));
+        match verses {
+            Some((v1, v2)) if v1 != v2 => (
+                VerseRange {
+                    from: Ref { verse: v1, ..p.at },
+                    to: Ref { verse: v2, ..p.at },
+                },
+                false,
+            ),
+            _ => (VerseRange::chapter(p.at.book, p.at.chapter), true),
+        }
+    }
+
+    fn open_word_study(&mut self, range: VerseRange, follow: bool) -> Option<TabId> {
+        if self.error.is_some() {
+            return None;
+        }
+        let window = self.window_of(self.workspace.focused());
+        if self.open_beside {
+            if let Some(id) = self.reuse_stack_guest(window, TabKind::is_word_study) {
+                self.workspace.set_word_range(id, range, follow);
+                self.show_word_study(id);
+                return Some(id);
+            }
+        }
+        let id = self.reuse_blank_or(
+            TabKind::WordStudy {
+                range,
+                follow: false,
+            },
+            |app| {
+                let opened = app.workspace.open_word_study(range, false);
+                if app.open_beside {
+                    let _ = app.place_study_beside(opened.id);
+                }
+                opened.id
+            },
+        );
+        self.workspace.set_word_range(id, range, follow);
+        let pane = word_study::build(id, self.msg_tx.clone(), &self.books);
+        let root = pane.root.clone();
+        self.add_page(
+            id,
+            &root,
+            "Word Study",
+            TabContent::WordStudy(Box::new(pane)),
+        );
+        self.show_word_study(id);
+        self.sync_follow_pin(id);
+        Some(id)
+    }
+
+    fn format_word_range(&self, range: VerseRange) -> String {
+        let conn = self.conn.as_ref();
+        nav::format_range(
+            &self.books,
+            range,
+            |book| {
+                conn.and_then(|c| bible_app_db::max_chapter(c, book).ok())
+                    .unwrap_or(nav::END)
+            },
+            |book, chapter| {
+                conn.and_then(|c| bible_app_db::max_verse(c, book, chapter).ok())
+                    .unwrap_or(nav::END)
+            },
+        )
+    }
+
+    fn word_study_label(&self, id: TabId) -> String {
+        match self.workspace.tab(id).map(|t| &t.kind) {
+            Some(TabKind::WordStudy { range, .. }) => self.format_word_range(*range),
+            _ => String::new(),
+        }
+    }
+
+    fn word_study_range(&mut self, id: TabId, text: &str) {
+        let current = self.at_in(self.window_of(id));
+        let parsed = nav::parse_range(text, &self.books, current);
+        let checked = parsed
+            .ok_or_else(|| word_study::RANGE_HINT.to_string())
+            .and_then(|range| {
+                let last = self
+                    .conn
+                    .as_ref()
+                    .and_then(|c| bible_app_db::max_chapter(c, range.from.book).ok())
+                    .unwrap_or(0);
+                if range.from.chapter > last {
+                    let name = self
+                        .books
+                        .iter()
+                        .find(|b| b.id == range.from.book)
+                        .map(|b| b.name.as_str())
+                        .unwrap_or("That book");
+                    Err(format!("{name} has {last} chapters."))
+                } else {
+                    Ok(range)
+                }
+            });
+        match checked {
+            Ok(range) => {
+                self.workspace.set_word_range(id, range, false);
+                if let Some(pane) = self.word_pane(id) {
+                    pane.show_error(None);
+                }
+                self.show_word_study(id);
+                self.sync_follow_pin(id);
+            }
+            Err(message) => {
+                if let Some(pane) = self.word_pane(id) {
+                    pane.show_error(Some(&message));
+                }
+            }
+        }
+    }
+
+    /// Count the study's range with its current options, off the main thread.
+    fn show_word_study(&mut self, id: TabId) {
+        let Some(TabKind::WordStudy { range, .. }) = self.workspace.tab(id).map(|t| t.kind.clone())
+        else {
+            return;
+        };
+        let label = self.format_word_range(range);
+        let path = self.search_db_path.clone();
+        let Some(pane) = self.word_pane(id) else {
+            return;
+        };
+        let opts = pane.opts();
+        let shown = pane.shown.get();
+        if shown.map(|(r, _)| r) != Some(range) {
+            pane.set_range_text(&label);
+        }
+        if shown == Some((range, opts)) {
+            return;
+        }
+        let gen = pane.gen.get().wrapping_add(1);
+        pane.gen.set(gen);
+        pane.show_counting(&label);
+        let tx = self.msg_tx.clone();
+        match path {
+            Some(path) => {
+                std::thread::spawn(move || {
+                    let stats = search::open_reader(&path)
+                        .ok()
+                        .and_then(|conn| bible_app_db::word_stats(&conn, range.words(), opts).ok())
+                        .unwrap_or_default();
+                    glib::MainContext::default().invoke(move || {
+                        tx.emit(Msg::WordStudyReady {
+                            id,
+                            gen,
+                            range,
+                            opts,
+                            stats,
+                        });
+                    });
+                });
+            }
+            None => {
+                let stats = self
+                    .conn
+                    .as_ref()
+                    .and_then(|conn| bible_app_db::word_stats(conn, range.words(), opts).ok())
+                    .unwrap_or_default();
+                tx.emit(Msg::WordStudyReady {
+                    id,
+                    gen,
+                    range,
+                    opts,
+                    stats,
+                });
+            }
+        }
+        self.sync_tab_title(id);
+    }
+
+    fn apply_word_stats(
+        &mut self,
+        id: TabId,
+        gen: u64,
+        range: VerseRange,
+        opts: bible_app_db::WordOpts,
+        stats: bible_app_db::WordStats,
+    ) {
+        let label = self.format_word_range(range);
+        let Some(pane) = self.word_pane(id) else {
+            return;
+        };
+        if pane.gen.get() != gen {
+            return;
+        }
+        pane.show_stats(range, opts, &label, stats);
+        self.select_word(id);
+        self.sync_tab_title(id);
+    }
+
+    /// Show the selected row's detail and mark its words in the chapter beside it.
+    fn select_word(&mut self, id: TabId) {
+        use bible_app_db::{WordGroup, WordTarget};
+        let Some(conn) = self.conn.as_ref() else {
+            return;
+        };
+        let Some(pane) = self.word_pane(id) else {
+            return;
+        };
+        let row = pane.selected_row();
+        *pane.selected.borrow_mut() = row.as_ref().map(|r| r.key.clone());
+        let (Some(row), Some((range, opts))) = (row, pane.shown.get()) else {
+            pane.clear_detail();
+            self.set_word_mark(id, None);
+            return;
+        };
+        let forms: Vec<String> = match opts.group {
+            WordGroup::Form => vec![row.key.clone()],
+            WordGroup::Family => bible_app_db::family_forms(conn, &row.key).unwrap_or_default(),
+            WordGroup::Strongs => Vec::new(),
+        };
+        let target = match opts.group {
+            WordGroup::Strongs => WordTarget::Code(&row.key),
+            _ => WordTarget::Forms(&forms),
+        };
+        let chapters =
+            bible_app_db::word_distribution(conn, range.words(), target, opts).unwrap_or_default();
+        let codes = row
+            .codes
+            .iter()
+            .map(|(code, count)| word_study::Code {
+                gloss: bible_app_db::lookup_strongs(conn, code)
+                    .ok()
+                    .flatten()
+                    .map(|def| def.lemma)
+                    .unwrap_or_default(),
+                code: code.clone(),
+                count: *count,
+            })
+            .collect();
+        let renderings = if opts.group == WordGroup::Strongs {
+            bible_app_db::code_renderings(conn, range.words(), &row.key).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let paint = passage::WordPaint {
+            forms: forms.into_iter().collect(),
+            code: (opts.group == WordGroup::Strongs).then(|| row.key.clone()),
+            supplied: opts.supplied,
+            titles: opts.titles,
+            range: Some(range),
+        };
+        pane.show_detail(
+            word_study::DetailData {
+                row,
+                group: opts.group,
+                chapters,
+                codes,
+                renderings,
+            },
+            range,
+            &self.books,
+        );
+        self.set_word_mark(id, Some(paint));
+    }
+
+    fn set_word_mark(&mut self, study: TabId, paint: Option<passage::WordPaint>) {
+        let old = self
+            .word_mark
+            .as_ref()
+            .and_then(|mark| self.workspace.passage_beside(mark.study));
+        self.word_mark = paint.map(|paint| WordMark { study, paint });
+        if let Some(p) = old.and_then(|id| self.passage(id)) {
+            p.paint_words(None);
+        }
+        if let Some(passage) = self.workspace.passage_beside(study) {
+            self.repaint_word_mark(passage);
+        }
+    }
+
+    fn repaint_word_mark(&self, passage: TabId) {
+        let Some(mark) = &self.word_mark else {
+            return;
+        };
+        if self.workspace.passage_beside(mark.study) != Some(passage) {
+            return;
+        }
+        if let Some(p) = self.passage(passage) {
+            p.paint_words(Some(&mark.paint));
+        }
+    }
+
+    fn word_study_search(&mut self, id: TabId) {
+        use bible_app_db::WordGroup;
+        let Some(pane) = self.word_pane(id) else {
+            return;
+        };
+        let (Some(row), Some((range, opts))) = (pane.selected_row(), pane.shown.get()) else {
+            return;
+        };
+        let query = word_study::search_query(&row, opts.group, &self.books, range);
+        let capitals = row.key.chars().filter(|c| c.is_alphabetic()).count() >= 2
+            && !row.key.chars().any(char::is_lowercase);
+        let (mode, match_case) = match opts.group {
+            WordGroup::Form => (MatchMode::ExactWord, capitals),
+            WordGroup::Family => (MatchMode::AnyWord, false),
+            WordGroup::Strongs => (MatchMode::Phrase, false),
+        };
+        // Open with this mode without changing the saved Search preference.
+        let saved = (self.search_mode, self.search_match_case);
+        self.search_mode = mode;
+        self.search_match_case = match_case;
+        let window = self.window_of(id);
+        let search = self.in_current_tabs(|app| app.open_search_tab(window));
+        (self.search_mode, self.search_match_case) = saved;
+        let Some(search) = search else {
+            return;
+        };
+        if let Some(pane) = self.search_mut(search) {
+            pane.query = query.clone();
+            pane.chip = search::BookChip::AllBooks;
+            pane.entry.set_text(&query);
+        }
+        self.schedule_search(search, false);
+    }
+
+    fn word_study_chapter(&mut self, id: TabId, book: u8, chapter: u8) {
+        let at = Ref {
+            book,
+            chapter,
+            verse: 1,
+        };
+        self.open_note_verse(id, at);
+        if let Some(passage) = self.workspace.passage_beside(id) {
+            self.repaint_word_mark(passage);
+        }
+    }
+
     fn open_library(&mut self, module: &str, headword: Option<&str>) -> Option<TabId> {
         if self.error.is_some() {
             return None;
@@ -2520,6 +2941,14 @@ impl App {
     }
 
     fn present_study(&mut self, id: TabId, at: Ref, memory: PlaceMemory) {
+        if self
+            .workspace
+            .tab(id)
+            .is_some_and(|t| t.kind.is_word_study())
+        {
+            self.show_word_study(id);
+            return;
+        }
         self.workspace.set_study_at(id, at);
         let Some(conn) = self.conn.as_ref() else {
             return;
@@ -2565,6 +2994,16 @@ impl App {
         for (id, at) in following {
             self.present_study(id, at, PlaceMemory::Retarget);
         }
+        let words: Vec<TabId> = self
+            .workspace
+            .tabs()
+            .iter()
+            .filter(|tab| Some(tab.id) != except && tab.kind.is_word_study())
+            .map(|tab| tab.id)
+            .collect();
+        for id in words {
+            self.show_word_study(id);
+        }
     }
 
     fn reload_passage(&mut self, id: TabId, highlight: bool) {
@@ -2595,6 +3034,7 @@ impl App {
                 }
             }
         }
+        self.repaint_word_mark(id);
         self.sync_tab_title(id);
     }
 
@@ -2839,6 +3279,10 @@ impl App {
             launcher::Launch::Bookmarks => {
                 let _ = self.ensure_bookmarks();
             }
+            launcher::Launch::WordStudy => {
+                let at = self.at_in(window);
+                let _ = self.open_word_study(VerseRange::chapter(at.book, at.chapter), false);
+            }
         }
         self.open_beside = true;
         self.filling_blank = None;
@@ -2858,6 +3302,7 @@ impl App {
             TabKind::Notes => "Notes".into(),
             TabKind::Note { at } => format!("Note · {}", nav::format_ref(&self.books, *at)),
             TabKind::Search => "Search".into(),
+            TabKind::WordStudy { .. } => word_study::title(&self.word_study_label(id)),
             TabKind::Blank => "New".into(),
         })
     }
@@ -2969,6 +3414,16 @@ impl App {
         }
         if self.search_mark.as_ref().is_some_and(|mark| mark.tab == id) {
             self.search_mark = None;
+        }
+        let marked = self.word_mark.as_ref().map(|mark| mark.study);
+        let unmark = marked.and_then(|study| self.workspace.passage_beside(study));
+        if marked == Some(id) || unmark == Some(id) {
+            self.word_mark = None;
+            if let Some(passage) = unmark.filter(|&p| p != id) {
+                if let Some(p) = self.passage(passage) {
+                    p.paint_words(None);
+                }
+            }
         }
         let _ = self.workspace.close(id);
         for guest in guests {
@@ -3478,6 +3933,14 @@ impl App {
 
     fn set_follow(&mut self, id: TabId, on: bool) {
         self.workspace.set_follow(id, on);
+        if self
+            .workspace
+            .tab(id)
+            .is_some_and(|t| t.kind.is_word_study())
+        {
+            self.show_word_study(id);
+            return;
+        }
         if on {
             let at = self
                 .workspace
@@ -3523,6 +3986,7 @@ impl App {
             Some(TabKind::Notes) => "Notes".into(),
             Some(TabKind::Note { .. }) => "Note".into(),
             Some(TabKind::Search) => "Search".into(),
+            Some(TabKind::WordStudy { .. }) => "Words".into(),
             Some(TabKind::Blank) => "New".into(),
             None => String::new(),
         }
@@ -3536,6 +4000,7 @@ impl App {
             // The picker identifies the dictionary; a stable heading does not
             // go stale when that picker changes.
             Some(TabKind::Library { .. }) => "Library".into(),
+            Some(TabKind::WordStudy { .. }) => "Word Study".into(),
             _ => self.tab_label(id),
         }
     }
@@ -3565,6 +4030,26 @@ impl App {
     }
 
     fn sync_follow_pin(&self, id: TabId) {
+        if let Some(TabContent::WordStudy(pane)) = self.hosted.get(&id).map(|h| &h.content) {
+            let beside = self
+                .workspace
+                .tab(id)
+                .and_then(|t| t.host)
+                .is_some_and(|host| {
+                    self.workspace
+                        .tab(host)
+                        .is_some_and(|t| t.kind.is_passage())
+                });
+            let on = self
+                .workspace
+                .tab(id)
+                .is_some_and(|t| t.kind.follows_verse());
+            pane.follow.set_visible(beside);
+            pane.follow_syncing.set(true);
+            pane.follow.set_active(beside && on);
+            pane.follow_syncing.set(false);
+            return;
+        }
         let show = self
             .workspace
             .tab(id)
@@ -3734,9 +4219,7 @@ impl App {
         if self.open_beside {
             if let Some(id) = self.reuse_stack_guest(window, TabKind::is_note) {
                 self.workspace.set_note_at(id, at);
-                if let Some(TabContent::Note(widgets)) =
-                    self.hosted.get(&id).map(|h| &h.content)
-                {
+                if let Some(TabContent::Note(widgets)) = self.hosted.get(&id).map(|h| &h.content) {
                     marks::show_note_pane(widgets, &self.books, at, &text);
                 }
                 self.sync_tab_title(id);
@@ -4325,6 +4808,7 @@ fn build_app_menu(modules: &[DictModule]) -> gio::Menu {
     let study = gio::Menu::new();
     study.append(Some("Matthew Henry"), Some("win.mhc"));
     study.append(Some("Treasury of Scripture Knowledge"), Some("win.tsk"));
+    study.append(Some("Word Study"), Some("win.word-study"));
     if lexicons.n_items() > 0 {
         study.append_submenu(Some("Lexicon"), &lexicons);
     }
@@ -4797,6 +5281,8 @@ relm4::new_stateful_action!(
 );
 relm4::new_stateless_action!(AddNoteAction, WindowActionGroup, "add-note");
 relm4::new_stateless_action!(OpenMhcHereAction, WindowActionGroup, "open-mhc-here");
+relm4::new_stateless_action!(WordStudyAction, WindowActionGroup, "word-study");
+relm4::new_stateless_action!(WordStudyHereAction, WindowActionGroup, "word-study-here");
 relm4::new_stateless_action!(DetachTabAction, WindowActionGroup, "tab-detach");
 relm4::new_stateless_action!(BesideTabAction, WindowActionGroup, "tab-open-beside");
 

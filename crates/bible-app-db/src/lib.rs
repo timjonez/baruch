@@ -1,5 +1,6 @@
 mod occurrences;
 mod search;
+mod words;
 
 use rusqlite::{Connection, OptionalExtension};
 use std::path::Path;
@@ -18,7 +19,14 @@ pub use search::{
     SearchScope, VerseFilter, WordMatch, DEFAULT_LIMIT, SEARCH_PREFIX_MIN,
 };
 
-pub const SCHEMA_VERSION: i32 = 6;
+pub use words::{
+    code_renderings, ensure_word_index, family_forms, keyness, rebuild_word_index, term_of,
+    tokenize, tokenize_chars, word_distribution, word_stats, Baseline, ChapterCount, Region, Token,
+    WordGroup, WordOpts, WordRange, WordRow, WordStats, WordTarget, SUPPLIED, UNTAGGED,
+    WORD_INDEX_VERSION,
+};
+
+pub const SCHEMA_VERSION: i32 = 7;
 
 #[derive(Debug, Error)]
 pub enum DbError {
@@ -51,6 +59,7 @@ pub fn open(path: &Path) -> Result<Connection, DbError> {
     ensure_verses_fts(&conn)?;
     ensure_resources_fts(&conn)?;
     ensure_entries_fts(&conn)?;
+    ensure_word_index(&conn)?;
     Ok(conn)
 }
 
@@ -175,6 +184,7 @@ pub fn init_schema(conn: &Connection) -> Result<(), DbError> {
         );
         "#,
     )?;
+    conn.execute_batch(words::WORD_SCHEMA)?;
     conn.execute(
         "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?1)",
         [SCHEMA_VERSION.to_string()],

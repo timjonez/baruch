@@ -145,6 +145,7 @@ pub fn verse_menu_model(has_note: bool, has_mhc: bool) -> gio::Menu {
     if has_mhc {
         menu.append(Some("Matthew Henry"), Some("win.open-mhc-here"));
     }
+    menu.append(Some("Word Study"), Some("win.word-study-here"));
     menu
 }
 
@@ -884,7 +885,9 @@ mod tests {
     #[test]
     fn verse_menu_keeps_bookmark_label_and_shows_mhc_when_present() {
         let plain = super::verse_menu_model(false, false);
-        assert_eq!(plain.n_items(), 4);
+        assert_eq!(plain.n_items(), 5);
+        assert_eq!(item_attr(&plain, 4, "label"), "Word Study");
+        assert_eq!(item_attr(&plain, 4, "action"), "win.word-study-here");
         assert_eq!(item_attr(&plain, 0, "label"), "Copy");
         assert_eq!(item_attr(&plain, 0, "action"), "win.copy-verse-here");
         assert_eq!(item_attr(&plain, 0, "accel"), "<Control>c");
@@ -897,13 +900,14 @@ mod tests {
         assert_eq!(item_attr(&plain, 3, "accel"), "<Control><Shift>n");
 
         let noted = super::verse_menu_model(true, false);
-        assert_eq!(noted.n_items(), 4);
+        assert_eq!(noted.n_items(), 5);
         assert_eq!(item_attr(&noted, 1, "label"), "Bookmark");
         assert_eq!(item_attr(&noted, 3, "label"), "Edit note");
 
         let mhc = super::verse_menu_model(false, true);
-        assert_eq!(mhc.n_items(), 5);
+        assert_eq!(mhc.n_items(), 6);
         assert_eq!(item_attr(&mhc, 4, "label"), "Matthew Henry");
         assert_eq!(item_attr(&mhc, 4, "action"), "win.open-mhc-here");
+        assert_eq!(item_attr(&mhc, 5, "label"), "Word Study");
     }
 }

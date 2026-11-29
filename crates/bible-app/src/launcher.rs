@@ -17,6 +17,7 @@ pub enum Launch {
     Library,
     Notes,
     Bookmarks,
+    WordStudy,
 }
 
 pub struct BlankPage {
@@ -176,6 +177,12 @@ pub fn choices(library: bool, marks: bool) -> Vec<Choice> {
             icon: "view-list-bullet-symbolic",
             launch: Launch::Tsk,
         },
+        Choice {
+            title: "Word Study",
+            subtitle: "How often each English word appears in a passage",
+            icon: "format-justify-left-symbolic",
+            launch: Launch::WordStudy,
+        },
     ];
     if library {
         out.push(Choice {
@@ -244,7 +251,10 @@ mod tests {
     #[test]
     fn choices_always_offer_search_and_commentaries() {
         let launches: Vec<Launch> = choices(false, false).iter().map(|c| c.launch).collect();
-        assert_eq!(launches, vec![Launch::Search, Launch::Mhc, Launch::Tsk]);
+        assert_eq!(
+            launches,
+            vec![Launch::Search, Launch::Mhc, Launch::Tsk, Launch::WordStudy]
+        );
     }
 
     #[test]
@@ -256,6 +266,7 @@ mod tests {
                 Launch::Search,
                 Launch::Mhc,
                 Launch::Tsk,
+                Launch::WordStudy,
                 Launch::Library,
                 Launch::Notes,
                 Launch::Bookmarks,

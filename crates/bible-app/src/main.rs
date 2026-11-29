@@ -21,6 +21,7 @@ mod theme;
 mod tsk;
 mod tsk_parse;
 mod user_db;
+mod word_study;
 mod workspace;
 
 fn main() {
