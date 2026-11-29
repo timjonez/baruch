@@ -223,104 +223,6 @@ impl VerseRange {
     }
 }
 
-/// Parse a passage for Word Study: "John 15", "John 13-17", "Gen 1:1-2:3",
-/// "Ps 23:1-4", "Romans" (whole book), "Gen 1 - Exod 20", or "15:1-8"
-/// in the current book. En and em dashes work as well as hyphens.
-pub fn parse_range(input: &str, books: &[Book], current: Ref) -> Option<VerseRange> {
-    let input = input.trim();
-    if input.is_empty() {
-        return None;
-    }
-    let (left, right) = match input.find(['-', '–', '—']) {
-        Some(i) => {
-            let dash = input[i..].chars().next()?.len_utf8();
-            (input[..i].trim(), Some(input[i + dash..].trim()))
-        }
-        None => (input, None),
-    };
-    let start = parse_point(left, books, current.book)?;
-    let book = start.book?;
-    let from = Ref {
-        book,
-        chapter: start.chapter.unwrap_or(1),
-        verse: start.verse.unwrap_or(1),
-    };
-    let to = match right {
-        None => Ref {
-            book,
-            chapter: start.chapter.unwrap_or(END),
-            verse: start.verse.unwrap_or(END),
-        },
-        Some(right) => {
-            let end = parse_point(right, books, book)?;
-            match (end.named, end.chapter, end.verse) {
-                (true, chapter, verse) => Ref {
-                    book: end.book?,
-                    chapter: chapter.unwrap_or(END),
-                    verse: verse.unwrap_or(END),
-                },
-                (false, Some(chapter), Some(verse)) => Ref {
-                    book,
-                    chapter,
-                    verse,
-                },
-                (false, Some(n), None) if start.verse.is_some() => Ref {
-                    book,
-                    chapter: from.chapter,
-                    verse: n,
-                },
-                (false, Some(n), None) => Ref {
-                    book,
-                    chapter: n,
-                    verse: END,
-                },
-                (false, None, _) => return None,
-            }
-        }
-    };
-    let key = |r: Ref| (r.book, r.chapter, r.verse);
-    (key(from) <= key(to)).then_some(VerseRange { from, to })
-}
-
-struct Point {
-    book: Option<u8>,
-    /// The text named a book, rather than only numbers.
-    named: bool,
-    chapter: Option<u8>,
-    verse: Option<u8>,
-}
-
-fn parse_point(text: &str, books: &[Book], current_book: u8) -> Option<Point> {
-    let (book_part, nums) = split_book_and_nums(text);
-    let (book, named) = if book_part.is_empty() {
-        (Some(current_book), false)
-    } else {
-        (Some(match_book(book_part, books)?), true)
-    };
-    let nums = nums.replace('.', ":");
-    let parts: Vec<&str> = nums
-        .split(':')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect();
-    let num = |s: &str| s.parse::<u8>().ok().filter(|n| *n > 0 && *n < END);
-    let (chapter, verse) = match parts.as_slice() {
-        [] => (None, None),
-        [c] => (Some(num(c)?), None),
-        [c, v] => (Some(num(c)?), Some(num(v)?)),
-        _ => return None,
-    };
-    if !named && chapter.is_none() {
-        return None;
-    }
-    Some(Point {
-        book,
-        named,
-        chapter,
-        verse,
-    })
-}
-
 /// "John 15", "John 13–17", "John 15:1–8", "Genesis 1:1–2:3", "Romans",
 /// or "Genesis 1 – Exodus 20". `last_verse` resolves [`END`] for display.
 pub fn format_range(
@@ -549,30 +451,6 @@ mod tests {
             chapter,
             verse,
         }
-    }
-
-    fn range(text: &str) -> Option<(Ref, Ref)> {
-        parse_range(text, &books(), r(43, 3, 1)).map(|v| (v.from, v.to))
-    }
-
-    #[test]
-    fn parses_word_study_ranges() {
-        assert_eq!(range("John 15"), Some((r(43, 15, 1), r(43, 15, END))));
-        assert_eq!(range("John 13-17"), Some((r(43, 13, 1), r(43, 17, END))));
-        assert_eq!(range("John 15:1–8"), Some((r(43, 15, 1), r(43, 15, 8))));
-        assert_eq!(range("Gen 1:1-2:3"), Some((r(1, 1, 1), r(1, 2, 3))));
-        assert_eq!(range("1 John"), Some((r(62, 1, 1), r(62, END, END))));
-        assert_eq!(range("1 John 4:7 - 5:3"), Some((r(62, 4, 7), r(62, 5, 3))));
-        assert_eq!(
-            range("Genesis 50 — John 2"),
-            Some((r(1, 50, 1), r(43, 2, END)))
-        );
-        assert_eq!(range("15:1-8"), Some((r(43, 15, 1), r(43, 15, 8))));
-        assert_eq!(range("John 3:16"), Some((r(43, 3, 16), r(43, 3, 16))));
-        assert_eq!(range("John 5-3"), None);
-        assert_eq!(range("Nowhere 1"), None);
-        assert_eq!(range(""), None);
-        assert_eq!(range("John 15-"), None);
     }
 
     #[test]

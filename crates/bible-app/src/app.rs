@@ -272,7 +272,7 @@ pub enum Msg {
     OpenWordStudy,
     /// Verse menu: Word Study beside the chapter.
     OpenWordStudyHere,
-    WordStudyRange(TabId, String),
+    WordStudyPick(TabId, word_study::Pick),
     WordStudyOptions(TabId),
     WordStudyReady {
         id: TabId,
@@ -1160,7 +1160,7 @@ impl SimpleComponent for App {
                 let (range, follow) = self.word_study_target(true);
                 let _ = self.open_word_study(range, follow);
             }
-            Msg::WordStudyRange(id, text) => self.word_study_range(id, &text),
+            Msg::WordStudyPick(id, pick) => self.word_study_pick(id, pick),
             Msg::WordStudyOptions(id) => self.show_word_study(id),
             Msg::WordStudyReady {
                 id,
@@ -2490,44 +2490,33 @@ impl App {
         }
     }
 
-    fn word_study_range(&mut self, id: TabId, text: &str) {
-        let current = self.at_in(self.window_of(id));
-        let parsed = nav::parse_range(text, &self.books, current);
-        let checked = parsed
-            .ok_or_else(|| word_study::RANGE_HINT.to_string())
-            .and_then(|range| {
-                let last = self
-                    .conn
-                    .as_ref()
-                    .and_then(|c| bible_app_db::max_chapter(c, range.from.book).ok())
-                    .unwrap_or(0);
-                if range.from.chapter > last {
-                    let name = self
-                        .books
-                        .iter()
-                        .find(|b| b.id == range.from.book)
-                        .map(|b| b.name.as_str())
-                        .unwrap_or("That book");
-                    Err(format!("{name} has {last} chapters."))
-                } else {
-                    Ok(range)
-                }
-            });
-        match checked {
-            Ok(range) => {
-                self.workspace.set_word_range(id, range, false);
-                if let Some(pane) = self.word_pane(id) {
-                    pane.show_error(None);
-                }
-                self.show_word_study(id);
-                self.sync_follow_pin(id);
-            }
-            Err(message) => {
-                if let Some(pane) = self.word_pane(id) {
-                    pane.show_error(Some(&message));
-                }
-            }
-        }
+    /// A passage menu changed. Picking a range stops following the chapter.
+    fn word_study_pick(&mut self, id: TabId, pick: word_study::Pick) {
+        let Some(picked) = self.word_pane(id).and_then(|pane| pane.picked()) else {
+            return;
+        };
+        let range = word_study::apply_pick(pick, picked);
+        self.workspace.set_word_range(id, range, false);
+        self.show_word_study(id);
+        self.sync_follow_pin(id);
+    }
+
+    /// Chapters and verses the passage menus need for `range`.
+    fn word_range_counts(&self, range: VerseRange) -> [u8; 4] {
+        let Some(conn) = self.conn.as_ref() else {
+            return [1; 4];
+        };
+        let chapters = |book| bible_app_db::max_chapter(conn, book).unwrap_or(1);
+        let verses = |book, chapter: u8| {
+            let chapter = chapter.min(chapters(book));
+            bible_app_db::max_verse(conn, book, chapter).unwrap_or(1)
+        };
+        [
+            chapters(range.from.book),
+            verses(range.from.book, range.from.chapter),
+            chapters(range.to.book),
+            verses(range.to.book, range.to.chapter),
+        ]
     }
 
     /// Count the study's range with its current options, off the main thread.
@@ -2537,15 +2526,14 @@ impl App {
             return;
         };
         let label = self.format_word_range(range);
+        let counts = self.word_range_counts(range);
         let path = self.search_db_path.clone();
         let Some(pane) = self.word_pane(id) else {
             return;
         };
         let opts = pane.opts();
         let shown = pane.shown.get();
-        if shown.map(|(r, _)| r) != Some(range) {
-            pane.set_range_text(&label);
-        }
+        pane.show_range(range, counts);
         if shown == Some((range, opts)) {
             return;
         }
