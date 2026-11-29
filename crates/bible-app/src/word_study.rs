@@ -120,15 +120,19 @@ impl PlacePicker {
         }
     }
 
-    fn row(&self, grid: &gtk::Grid, y: i32, label: &str) {
+    /// "From" or "To", then the book, chapter, and verse menus.
+    fn group(&self, label: &str) -> gtk::Box {
         let text = gtk::Label::new(Some(label));
-        text.set_xalign(0.0);
         text.add_css_class("dim-label");
-        grid.attach(&text, 0, y, 1, 1);
+        text.set_width_chars(4);
+        text.set_xalign(0.0);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        row.append(&text);
         self.book.set_hexpand(true);
-        grid.attach(&self.book, 1, y, 1, 1);
-        grid.attach(&self.chapter, 2, y, 1, 1);
-        grid.attach(&self.verse, 3, y, 1, 1);
+        row.append(&self.book);
+        row.append(&self.chapter);
+        row.append(&self.verse);
+        row
     }
 
     fn picked(&self, books: &[Book]) -> Option<(Ref, bool)> {
@@ -231,17 +235,15 @@ pub fn build(id: TabId, tx: Tx, books: &[Book]) -> Pane {
     let follow = shell::follow_pin();
     follow.set_valign(gtk::Align::Center);
 
-    let bar = gtk::Grid::new();
-    bar.set_row_spacing(6);
-    bar.set_column_spacing(6);
+    // From and To share a line when the pane is wide enough, else stack.
+    let bar = wrapping_row(2, 18);
     bar.set_margin_top(6);
     bar.set_margin_bottom(6);
     bar.set_margin_start(12);
     bar.set_margin_end(12);
-    from.row(&bar, 0, "From");
-    to.row(&bar, 1, "To");
-    follow.set_margin_start(6);
-    bar.attach(&follow, 4, 0, 1, 2);
+    bar.append(&from.group("From"));
+    bar.append(&to.group("To"));
+    unfocus_children(&bar);
 
     let group = dropdown(&GROUPS.map(|(_, l)| l), "Count by");
     group.set_tooltip_text(Some(
@@ -267,10 +269,13 @@ pub fn build(id: TabId, tx: Tx, books: &[Book]) -> Pane {
     baseline.set_hexpand(true);
     selects.append(&group);
     selects.append(&baseline);
-    let checks = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    // The switches wrap too, so a narrow pane can still stack From and To.
+    let checks = wrapping_row(4, 12);
     checks.append(&common);
     checks.append(&supplied);
     checks.append(&titles);
+    checks.append(&follow);
+    unfocus_children(&checks);
 
     let status = gtk::Label::new(None);
     status.set_xalign(0.0);
@@ -630,6 +635,29 @@ impl Pane {
         } else {
             d.forms.set_visible(false);
         }
+    }
+}
+
+/// Children sit side by side up to `max` per line and wrap when the row is
+/// too narrow for them.
+fn wrapping_row(max: u32, spacing: u32) -> gtk::FlowBox {
+    let row = gtk::FlowBox::new();
+    row.set_selection_mode(gtk::SelectionMode::None);
+    row.set_homogeneous(false);
+    row.set_min_children_per_line(1);
+    row.set_max_children_per_line(max);
+    row.set_column_spacing(spacing);
+    row.set_row_spacing(6);
+    row
+}
+
+/// Flow box children are focus stops of their own; let focus go straight to
+/// the controls inside them.
+fn unfocus_children(row: &gtk::FlowBox) {
+    let mut child = row.first_child();
+    while let Some(widget) = child {
+        widget.set_focusable(false);
+        child = widget.next_sibling();
     }
 }
 
@@ -1136,7 +1164,8 @@ pub fn install_css() {
         ".word-study-pane .word-chip { padding: 2px 8px; border-radius: 999px; \
          background: alpha(currentColor, 0.08); }\n\
          .word-study-pane button.pill.small { padding: 2px 10px; min-height: 24px; }\n\
-         .word-study-table { background: transparent; }",
+         .word-study-table { background: transparent; }\n\
+         .word-study-pane dropdown.passage-picker { min-width: 8em; }",
     );
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::style_context_add_provider_for_display(
