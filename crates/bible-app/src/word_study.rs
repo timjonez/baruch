@@ -1,6 +1,7 @@
 //! Word Study: English word counts for a range of verses, with where each
 //! word falls in the book and the Strong's numbers behind it.
-use crate::nav::VerseRange;
+use crate::nav::{Ref, VerseRange, END};
+use crate::picker;
 use crate::shell;
 use crate::workspace::TabId;
 use adw::prelude::*;
@@ -30,11 +31,131 @@ const NOTABLE: f64 = 3.84;
 /// Breakdown chips shown before the rest are summed into one.
 const CHIPS: usize = 8;
 
-pub const RANGE_HINT: &str = "Type a passage such as John 15, John 13–17, or Gen 1:1–2:3.";
+/// Which of the six passage menus changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    FromBook,
+    FromChapter,
+    FromVerse,
+    ToBook,
+    ToChapter,
+    ToVerse,
+}
+
+impl Pick {
+    fn is_from(self) -> bool {
+        matches!(self, Self::FromBook | Self::FromChapter | Self::FromVerse)
+    }
+}
+
+/// What the passage menus show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Picked {
+    pub from: Ref,
+    pub to: Ref,
+    /// The end verse menu is on the chapter's last verse.
+    pub to_last: bool,
+}
+
+/// The range after one menu changed. A new book starts at its first chapter;
+/// a new chapter runs from its first verse (start) or to its end (end). If the
+/// start passes the end, the other side moves to the same chapter.
+pub fn apply_pick(pick: Pick, picked: Picked) -> VerseRange {
+    let Picked { from, to, to_last } = picked;
+    let mut from = match pick {
+        Pick::FromBook => Ref {
+            book: from.book,
+            chapter: 1,
+            verse: 1,
+        },
+        Pick::FromChapter => Ref { verse: 1, ..from },
+        _ => from,
+    };
+    let mut to = match pick {
+        Pick::ToBook => Ref {
+            book: to.book,
+            chapter: 1,
+            verse: END,
+        },
+        Pick::ToChapter => Ref { verse: END, ..to },
+        _ if to_last => Ref { verse: END, ..to },
+        _ => to,
+    };
+    let key = |r: Ref| (r.book, r.chapter, r.verse);
+    if key(from) > key(to) {
+        if pick.is_from() {
+            to = Ref { verse: END, ..from };
+        } else {
+            from = Ref { verse: 1, ..to };
+        }
+    }
+    VerseRange { from, to }
+}
+
+/// Book, chapter, and verse menus for one end of the range.
+struct PlacePicker {
+    book: gtk::DropDown,
+    chapter: gtk::DropDown,
+    verse: gtk::DropDown,
+}
+
+impl PlacePicker {
+    fn new(books: &[Book], side: &str) -> Self {
+        let book = picker::book_dropdown();
+        let chapter = picker::chapter_dropdown();
+        let verse = picker::chapter_dropdown();
+        picker::prepare(&book, gtk::StringFilterMatchMode::Substring);
+        picker::prepare(&chapter, gtk::StringFilterMatchMode::Prefix);
+        picker::prepare(&verse, gtk::StringFilterMatchMode::Prefix);
+        picker::fill_books(&book, books);
+        for (dd, what) in [(&book, "book"), (&chapter, "chapter"), (&verse, "verse")] {
+            let label = format!("{side} {what}");
+            dd.set_tooltip_text(Some(&label));
+            dd.update_property(&[gtk::accessible::Property::Label(&label)]);
+        }
+        Self {
+            book,
+            chapter,
+            verse,
+        }
+    }
+
+    fn row(&self, grid: &gtk::Grid, y: i32, label: &str) {
+        let text = gtk::Label::new(Some(label));
+        text.set_xalign(0.0);
+        text.add_css_class("dim-label");
+        grid.attach(&text, 0, y, 1, 1);
+        self.book.set_hexpand(true);
+        grid.attach(&self.book, 1, y, 1, 1);
+        grid.attach(&self.chapter, 2, y, 1, 1);
+        grid.attach(&self.verse, 3, y, 1, 1);
+    }
+
+    fn picked(&self, books: &[Book]) -> Option<(Ref, bool)> {
+        let book = picker::book_id_at(books, self.book.selected())?;
+        let chapter = picker::chapter_from_index(self.chapter.selected())?;
+        let verse = picker::chapter_from_index(self.verse.selected())?;
+        let verses = self.verse.model().map(|m| m.n_items()).unwrap_or(0);
+        Some((
+            Ref {
+                book,
+                chapter,
+                verse,
+            },
+            u32::from(verse) >= verses,
+        ))
+    }
+
+    /// `at` may use [`END`] for its chapter or verse: the last one is selected.
+    fn show(&self, books: &[Book], at: Ref, chapters: u8, verses: u8) {
+        picker::select_book(&self.book, books, at.book);
+        picker::sync_chapters(&self.chapter, chapters, at.chapter.min(chapters));
+        picker::sync_chapters(&self.verse, verses, at.verse.min(verses));
+    }
+}
 
 pub struct Pane {
     pub root: gtk::Widget,
-    pub entry: gtk::Entry,
     pub follow: gtk::ToggleButton,
     pub follow_syncing: Rc<Cell<bool>>,
     group: gtk::DropDown,
@@ -42,7 +163,9 @@ pub struct Pane {
     common: gtk::CheckButton,
     supplied: gtk::CheckButton,
     titles: gtk::CheckButton,
-    error: gtk::Label,
+    from: PlacePicker,
+    to: PlacePicker,
+    books: Vec<Book>,
     status: gtk::Label,
     stack: gtk::Stack,
     empty: adw::StatusPage,
@@ -103,30 +226,22 @@ pub struct DetailData {
 }
 
 pub fn build(id: TabId, tx: Tx, books: &[Book]) -> Pane {
-    let entry = gtk::Entry::new();
-    entry.set_placeholder_text(Some("Passage, e.g. John 13–17"));
-    entry.set_tooltip_text(Some(
-        "Any passage: a chapter, a few verses, several chapters, or a whole book. Press Enter to count.",
-    ));
-    entry.set_hexpand(true);
-    entry.set_width_chars(16);
-    entry.set_valign(gtk::Align::Center);
-    entry.update_property(&[gtk::accessible::Property::Label("Passage to study")]);
+    let from = PlacePicker::new(books, "Start");
+    let to = PlacePicker::new(books, "End");
     let follow = shell::follow_pin();
+    follow.set_valign(gtk::Align::Center);
 
-    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let bar = gtk::Grid::new();
+    bar.set_row_spacing(6);
+    bar.set_column_spacing(6);
     bar.set_margin_top(6);
     bar.set_margin_bottom(6);
     bar.set_margin_start(12);
     bar.set_margin_end(12);
-    bar.append(&entry);
-    bar.append(&follow);
-
-    let error = gtk::Label::new(Some(RANGE_HINT));
-    error.set_xalign(0.0);
-    error.set_wrap(true);
-    error.add_css_class("error");
-    error.set_visible(false);
+    from.row(&bar, 0, "From");
+    to.row(&bar, 1, "To");
+    follow.set_margin_start(6);
+    bar.attach(&follow, 4, 0, 1, 2);
 
     let group = dropdown(&GROUPS.map(|(_, l)| l), "Count by");
     group.set_tooltip_text(Some(
@@ -230,7 +345,6 @@ pub fn build(id: TabId, tx: Tx, books: &[Book]) -> Pane {
     content.set_margin_end(12);
     content.set_margin_top(10);
     content.set_margin_bottom(12);
-    content.append(&error);
     content.append(&selects);
     content.append(&checks);
     content.append(&status);
@@ -242,7 +356,6 @@ pub fn build(id: TabId, tx: Tx, books: &[Book]) -> Pane {
 
     let pane = Pane {
         root: page.upcast(),
-        entry,
         follow,
         follow_syncing: Rc::new(Cell::new(false)),
         group,
@@ -250,7 +363,9 @@ pub fn build(id: TabId, tx: Tx, books: &[Book]) -> Pane {
         common,
         supplied,
         titles,
-        error,
+        from,
+        to,
+        books: books.to_vec(),
         status,
         stack,
         empty,
@@ -274,10 +389,23 @@ pub fn build(id: TabId, tx: Tx, books: &[Book]) -> Pane {
 impl Pane {
     fn wire(&self, id: TabId, tx: Tx) {
         use crate::app::Msg;
-        let t = tx.clone();
-        self.entry.connect_activate(move |entry| {
-            t.emit(Msg::WordStudyRange(id, entry.text().to_string()));
-        });
+        let menus = [
+            (&self.from.book, Pick::FromBook),
+            (&self.from.chapter, Pick::FromChapter),
+            (&self.from.verse, Pick::FromVerse),
+            (&self.to.book, Pick::ToBook),
+            (&self.to.chapter, Pick::ToChapter),
+            (&self.to.verse, Pick::ToVerse),
+        ];
+        for (dd, pick) in menus {
+            let t = tx.clone();
+            let syncing = self.syncing.clone();
+            dd.connect_selected_notify(move |dd| {
+                if !syncing.get() && dd.selected() != gtk::INVALID_LIST_POSITION {
+                    t.emit(Msg::WordStudyPick(id, pick));
+                }
+            });
+        }
         let t = tx.clone();
         let syncing = self.follow_syncing.clone();
         self.follow.connect_toggled(move |btn| {
@@ -334,25 +462,21 @@ impl Pane {
         }
     }
 
-    pub fn set_range_text(&self, text: &str) {
-        if self.entry.text() != text {
-            self.entry.set_text(text);
-        }
-        self.show_error(None);
+    /// The six passage menus, or `None` while one has no selection.
+    pub fn picked(&self) -> Option<Picked> {
+        let (from, _) = self.from.picked(&self.books)?;
+        let (to, to_last) = self.to.picked(&self.books)?;
+        Some(Picked { from, to, to_last })
     }
 
-    pub fn show_error(&self, message: Option<&str>) {
-        match message {
-            Some(text) => {
-                self.error.set_label(text);
-                self.error.set_visible(true);
-                self.entry.add_css_class("error");
-            }
-            None => {
-                self.error.set_visible(false);
-                self.entry.remove_css_class("error");
-            }
-        }
+    /// Point the menus at `range`. `counts` holds the chapters in the start
+    /// book, verses in the start chapter, then the same for the end.
+    pub fn show_range(&self, range: VerseRange, counts: [u8; 4]) {
+        self.syncing.set(true);
+        self.from
+            .show(&self.books, range.from, counts[0], counts[1]);
+        self.to.show(&self.books, range.to, counts[2], counts[3]);
+        self.syncing.set(false);
     }
 
     pub fn show_counting(&self, label: &str) {
@@ -1068,7 +1192,6 @@ pub fn title(label: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::nav::Ref;
 
     fn row(key: &str, count: i64) -> WordRow {
         WordRow {
@@ -1193,5 +1316,50 @@ mod tests {
         assert_eq!(strip_chapter_at(&chapters, 400, 399).unwrap().chapter, 4);
         assert_eq!(strip_chapter_at(&chapters, 400, 150).unwrap().chapter, 2);
         assert!(strip_chapter_at(&[], 400, 10).is_none());
+    }
+
+    fn at(book: u8, chapter: u8, verse: u8) -> Ref {
+        Ref {
+            book,
+            chapter,
+            verse,
+        }
+    }
+
+    fn picked(from: Ref, to: Ref, to_last: bool) -> Picked {
+        Picked { from, to, to_last }
+    }
+
+    #[test]
+    fn picking_a_book_or_chapter_resets_the_rest_of_that_end() {
+        let r = apply_pick(Pick::FromBook, picked(at(45, 4, 9), at(45, 8, 39), true));
+        assert_eq!((r.from, r.to), (at(45, 1, 1), at(45, 8, END)));
+        let r = apply_pick(
+            Pick::FromChapter,
+            picked(at(43, 14, 9), at(43, 17, 26), true),
+        );
+        assert_eq!(r.from, at(43, 14, 1));
+        let r = apply_pick(Pick::ToChapter, picked(at(43, 13, 1), at(43, 16, 5), false));
+        assert_eq!(r.to, at(43, 16, END));
+        let r = apply_pick(Pick::ToVerse, picked(at(43, 15, 1), at(43, 15, 8), false));
+        assert_eq!(r.to, at(43, 15, 8));
+        let r = apply_pick(Pick::ToBook, picked(at(1, 50, 1), at(2, 3, 9), false));
+        assert_eq!(r.to, at(2, 1, END));
+    }
+
+    #[test]
+    fn a_start_past_the_end_moves_the_other_side() {
+        let r = apply_pick(
+            Pick::FromChapter,
+            picked(at(43, 18, 1), at(43, 17, 26), true),
+        );
+        assert_eq!((r.from, r.to), (at(43, 18, 1), at(43, 18, END)));
+        let r = apply_pick(
+            Pick::ToChapter,
+            picked(at(43, 15, 1), at(43, 12, 50), false),
+        );
+        assert_eq!((r.from, r.to), (at(43, 12, 1), at(43, 12, END)));
+        let r = apply_pick(Pick::FromVerse, picked(at(43, 15, 9), at(43, 15, 8), false));
+        assert_eq!((r.from, r.to), (at(43, 15, 9), at(43, 15, END)));
     }
 }
