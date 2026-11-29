@@ -154,6 +154,13 @@ pub fn paint_buffer(buffer: &gtk::TextBuffer) {
     set_underline(buffer, "user-bookmark", &palette.orange);
     set_underline(buffer, crate::passage::WORD_HOVER_TAG, &palette.muted);
     set_bg(buffer, crate::passage::WORD_OPEN_TAG, &palette.accent, 0.24);
+    set_bg(
+        buffer,
+        crate::passage::WORD_STUDY_TAG,
+        &palette.accent,
+        0.16,
+    );
+    set_underline(buffer, crate::passage::WORD_STUDY_TAG, &palette.accent);
     set_underline(buffer, crate::passage::WORD_OPEN_TAG, &palette.accent);
 }
 

@@ -170,6 +170,210 @@ pub fn section_offset(verses: &[u8], offsets: &[i32], verse: u8) -> Option<i32> 
     chosen.or_else(|| offsets.first().copied())
 }
 
+/// Verse or chapter number meaning "to the end" of the chapter or book.
+pub const END: u8 = u8::MAX;
+
+/// An inclusive run of verses. `to` may use [`END`] for its chapter or verse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerseRange {
+    pub from: Ref,
+    pub to: Ref,
+}
+
+impl VerseRange {
+    pub fn chapter(book: u8, chapter: u8) -> Self {
+        Self {
+            from: Ref {
+                book,
+                chapter,
+                verse: 1,
+            },
+            to: Ref {
+                book,
+                chapter,
+                verse: END,
+            },
+        }
+    }
+
+    /// The whole chapter, starting at verse 1 and running to the end.
+    pub fn is_chapter(&self) -> bool {
+        self.from.book == self.to.book
+            && self.from.chapter == self.to.chapter
+            && self.from.verse == 1
+            && self.to.verse == END
+    }
+
+    pub fn contains(&self, at: Ref) -> bool {
+        let key = |r: Ref| (r.book, r.chapter, r.verse);
+        key(at) >= key(self.from) && key(at) <= key(self.to)
+    }
+
+    /// Does any verse of `book` `chapter` fall in this range?
+    pub fn touches_chapter(&self, book: u8, chapter: u8) -> bool {
+        (book, chapter) >= (self.from.book, self.from.chapter)
+            && (book, chapter) <= (self.to.book, self.to.chapter)
+    }
+
+    pub fn words(&self) -> bible_app_db::WordRange {
+        bible_app_db::WordRange {
+            from: (self.from.book, self.from.chapter, self.from.verse),
+            to: (self.to.book, self.to.chapter, self.to.verse),
+        }
+    }
+}
+
+/// Parse a passage for Word Study: "John 15", "John 13-17", "Gen 1:1-2:3",
+/// "Ps 23:1-4", "Romans" (whole book), "Gen 1 - Exod 20", or "15:1-8"
+/// in the current book. En and em dashes work as well as hyphens.
+pub fn parse_range(input: &str, books: &[Book], current: Ref) -> Option<VerseRange> {
+    let input = input.trim();
+    if input.is_empty() {
+        return None;
+    }
+    let (left, right) = match input.find(['-', '–', '—']) {
+        Some(i) => {
+            let dash = input[i..].chars().next()?.len_utf8();
+            (input[..i].trim(), Some(input[i + dash..].trim()))
+        }
+        None => (input, None),
+    };
+    let start = parse_point(left, books, current.book)?;
+    let book = start.book?;
+    let from = Ref {
+        book,
+        chapter: start.chapter.unwrap_or(1),
+        verse: start.verse.unwrap_or(1),
+    };
+    let to = match right {
+        None => Ref {
+            book,
+            chapter: start.chapter.unwrap_or(END),
+            verse: start.verse.unwrap_or(END),
+        },
+        Some(right) => {
+            let end = parse_point(right, books, book)?;
+            match (end.named, end.chapter, end.verse) {
+                (true, chapter, verse) => Ref {
+                    book: end.book?,
+                    chapter: chapter.unwrap_or(END),
+                    verse: verse.unwrap_or(END),
+                },
+                (false, Some(chapter), Some(verse)) => Ref {
+                    book,
+                    chapter,
+                    verse,
+                },
+                (false, Some(n), None) if start.verse.is_some() => Ref {
+                    book,
+                    chapter: from.chapter,
+                    verse: n,
+                },
+                (false, Some(n), None) => Ref {
+                    book,
+                    chapter: n,
+                    verse: END,
+                },
+                (false, None, _) => return None,
+            }
+        }
+    };
+    let key = |r: Ref| (r.book, r.chapter, r.verse);
+    (key(from) <= key(to)).then_some(VerseRange { from, to })
+}
+
+struct Point {
+    book: Option<u8>,
+    /// The text named a book, rather than only numbers.
+    named: bool,
+    chapter: Option<u8>,
+    verse: Option<u8>,
+}
+
+fn parse_point(text: &str, books: &[Book], current_book: u8) -> Option<Point> {
+    let (book_part, nums) = split_book_and_nums(text);
+    let (book, named) = if book_part.is_empty() {
+        (Some(current_book), false)
+    } else {
+        (Some(match_book(book_part, books)?), true)
+    };
+    let nums = nums.replace('.', ":");
+    let parts: Vec<&str> = nums
+        .split(':')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let num = |s: &str| s.parse::<u8>().ok().filter(|n| *n > 0 && *n < END);
+    let (chapter, verse) = match parts.as_slice() {
+        [] => (None, None),
+        [c] => (Some(num(c)?), None),
+        [c, v] => (Some(num(c)?), Some(num(v)?)),
+        _ => return None,
+    };
+    if !named && chapter.is_none() {
+        return None;
+    }
+    Some(Point {
+        book,
+        named,
+        chapter,
+        verse,
+    })
+}
+
+/// "John 15", "John 13–17", "John 15:1–8", "Genesis 1:1–2:3", "Romans",
+/// or "Genesis 1 – Exodus 20". `last_verse` resolves [`END`] for display.
+pub fn format_range(
+    books: &[Book],
+    range: VerseRange,
+    last_chapter: impl Fn(u8) -> u8,
+    last_verse: impl Fn(u8, u8) -> u8,
+) -> String {
+    let VerseRange { from, mut to } = range;
+    if to.chapter == END {
+        to.chapter = last_chapter(to.book);
+    }
+    let to_end = to.verse == END || to.verse >= last_verse(to.book, to.chapter);
+    if to.verse == END {
+        to.verse = last_verse(to.book, to.chapter);
+    }
+    let name = book_name(books, from.book);
+    let whole_chapters = from.verse == 1 && to_end;
+    if from.book != to.book {
+        let left = if from.verse == 1 {
+            format!("{name} {}", from.chapter)
+        } else {
+            format!("{name} {}:{}", from.chapter, from.verse)
+        };
+        let right_name = book_name(books, to.book);
+        let right = if to_end {
+            format!("{right_name} {}", to.chapter)
+        } else {
+            format!("{right_name} {}:{}", to.chapter, to.verse)
+        };
+        return format!("{left} – {right}");
+    }
+    if whole_chapters {
+        if from.chapter == 1 && to.chapter >= last_chapter(from.book) {
+            return name.to_string();
+        }
+        if from.chapter == to.chapter {
+            return format!("{name} {}", from.chapter);
+        }
+        return format!("{name} {}–{}", from.chapter, to.chapter);
+    }
+    if from.chapter == to.chapter {
+        if from.verse == to.verse {
+            return format!("{name} {}:{}", from.chapter, from.verse);
+        }
+        return format!("{name} {}:{}–{}", from.chapter, from.verse, to.verse);
+    }
+    format!(
+        "{name} {}:{}–{}:{}",
+        from.chapter, from.verse, to.chapter, to.verse
+    )
+}
+
 fn book_name(books: &[Book], book: u8) -> &str {
     books
         .iter()
@@ -337,6 +541,67 @@ mod tests {
         let len = stacked.heading_len[1] as usize;
         let head: String = stacked.text.chars().skip(second).take(len).collect();
         assert_eq!(head, "Genesis 1:3");
+    }
+
+    fn r(book: u8, chapter: u8, verse: u8) -> Ref {
+        Ref {
+            book,
+            chapter,
+            verse,
+        }
+    }
+
+    fn range(text: &str) -> Option<(Ref, Ref)> {
+        parse_range(text, &books(), r(43, 3, 1)).map(|v| (v.from, v.to))
+    }
+
+    #[test]
+    fn parses_word_study_ranges() {
+        assert_eq!(range("John 15"), Some((r(43, 15, 1), r(43, 15, END))));
+        assert_eq!(range("John 13-17"), Some((r(43, 13, 1), r(43, 17, END))));
+        assert_eq!(range("John 15:1–8"), Some((r(43, 15, 1), r(43, 15, 8))));
+        assert_eq!(range("Gen 1:1-2:3"), Some((r(1, 1, 1), r(1, 2, 3))));
+        assert_eq!(range("1 John"), Some((r(62, 1, 1), r(62, END, END))));
+        assert_eq!(range("1 John 4:7 - 5:3"), Some((r(62, 4, 7), r(62, 5, 3))));
+        assert_eq!(
+            range("Genesis 50 — John 2"),
+            Some((r(1, 50, 1), r(43, 2, END)))
+        );
+        assert_eq!(range("15:1-8"), Some((r(43, 15, 1), r(43, 15, 8))));
+        assert_eq!(range("John 3:16"), Some((r(43, 3, 16), r(43, 3, 16))));
+        assert_eq!(range("John 5-3"), None);
+        assert_eq!(range("Nowhere 1"), None);
+        assert_eq!(range(""), None);
+        assert_eq!(range("John 15-"), None);
+    }
+
+    #[test]
+    fn formats_word_study_ranges() {
+        let b = books();
+        let last_ch = |_| 21;
+        let last_v = |_, _| 25;
+        let f = |from, to| format_range(&b, VerseRange { from, to }, last_ch, last_v);
+        assert_eq!(f(r(43, 15, 1), r(43, 15, END)), "John 15");
+        assert_eq!(f(r(43, 13, 1), r(43, 17, 25)), "John 13–17");
+        assert_eq!(f(r(43, 1, 1), r(43, END, END)), "John");
+        assert_eq!(f(r(43, 15, 1), r(43, 15, 8)), "John 15:1–8");
+        assert_eq!(f(r(43, 3, 16), r(43, 3, 16)), "John 3:16");
+        assert_eq!(f(r(1, 1, 1), r(1, 2, 3)), "Genesis 1:1–2:3");
+        assert_eq!(f(r(1, 50, 1), r(43, 2, END)), "Genesis 50 – John 2");
+    }
+
+    #[test]
+    fn verse_range_bounds() {
+        let v = VerseRange {
+            from: r(43, 15, 4),
+            to: r(43, 16, 2),
+        };
+        assert!(v.contains(r(43, 15, 30)));
+        assert!(!v.contains(r(43, 15, 3)));
+        assert!(v.touches_chapter(43, 16));
+        assert!(!v.touches_chapter(43, 17));
+        assert!(VerseRange::chapter(43, 15).is_chapter());
+        assert!(!v.is_chapter());
     }
 
     #[test]

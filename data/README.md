@@ -16,6 +16,7 @@ The database contains:
 - **Easton**, **Smith**, **Hitchcock’s Names**, and the **American Tract Society** dictionaries
 - Topical works (Nave, Torrey, Daily Light, Spurgeon, Josephus, and the rest of that set)
 - An FTS5 index of KJV verses (older unpacked copies are backfilled on open)
+- A Word Study index: English word counts per verse, per book, and per Strong’s number (older unpacked copies are built on open)
 
 To rebuild the Webster module from the DataWar SQL dump:
 
@@ -34,3 +35,13 @@ gzip -9 -c data/bible-app.sqlite > data/bible-app.sqlite.gz
 ```
 
 The importer stores one `entries` row per Strong’s code (`H430`, `G26`) under modules `BDB` and `Thayer` (`kind=lexicon`). HTML is stripped to plain text. BDB comes from Open Scriptures `BrownDriverBriggs.xml` joined through `LexicalIndex.xml`. Thayer comes from the CC0 JSONL; leftover lemmas are matched to Strong’s via the MorphGNT Greek dictionary.
+
+To rebuild the Word Study index (after changing the tokenizer, `kjv-forms.tsv`, or `kjv-stopwords.txt`, bump `WORD_INDEX_VERSION` in `crates/bible-app-db/src/words.rs`):
+
+```bash
+gunzip -k data/bible-app.sqlite.gz   # if you do not already have data/bible-app.sqlite
+cargo run --release -p bible-app-db --example word-index -- data/bible-app.sqlite
+gzip -9 -c data/bible-app.sqlite > data/bible-app.sqlite.gz
+```
+
+`kjv-forms.tsv` maps irregular forms to their word family (`spake` → `speak`, `thee` → `thou`) and stops the suffix rules from folding words such as `evening` into `even`. Regular endings (-eth, -est, -ed, -ing, -s, possessive ’s) are folded when the shorter word also occurs in the KJV and is not a name. `kjv-stopwords.txt` lists the forms hidden by **Hide common words**. Bracketed supplied words, `{notes}`, Psalm titles, and the colophons after the epistles are counted separately (colophons not at all).

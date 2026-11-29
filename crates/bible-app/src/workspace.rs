@@ -1,4 +1,4 @@
-use crate::nav::Ref;
+use crate::nav::{Ref, VerseRange};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -55,6 +55,12 @@ pub enum TabKind {
         at: Ref,
     },
     Search,
+    /// English word counts for a range of verses.
+    WordStudy {
+        range: VerseRange,
+        /// Track the chapter in the passage beside it.
+        follow: bool,
+    },
     /// An empty tab with ways to open a passage or a study view.
     Blank,
 }
@@ -98,7 +104,12 @@ impl TabKind {
         matches!(self, Self::Blank)
     }
 
-    /// Search, Henry, Treasury, library, or a verse note — views that share a split's right pane.
+    pub fn is_word_study(&self) -> bool {
+        matches!(self, Self::WordStudy { .. })
+    }
+
+    /// Search, Henry, Treasury, library, a verse note, or Word Study — views
+    /// that share a split's right pane.
     pub fn is_study_view(&self) -> bool {
         matches!(
             self,
@@ -107,12 +118,15 @@ impl TabKind {
                 | Self::Library { .. }
                 | Self::Note { .. }
                 | Self::Search
+                | Self::WordStudy { .. }
         )
     }
 
     pub fn follows_verse(&self) -> bool {
         match self {
-            Self::Mhc { follow, .. } | Self::Tsk { follow, .. } => *follow,
+            Self::Mhc { follow, .. }
+            | Self::Tsk { follow, .. }
+            | Self::WordStudy { follow, .. } => *follow,
             _ => false,
         }
     }
@@ -630,13 +644,35 @@ impl Workspace {
     }
 
     /// Move a Matthew Henry or Treasury tab without changing whether it follows.
+    /// A following Word Study moves to the chapter of `at`.
     pub fn set_study_at(&mut self, id: TabId, at: Ref) {
         let Some(tab) = self.tab_mut(id) else {
             return;
         };
         match &mut tab.kind {
             TabKind::Mhc { at: slot, .. } | TabKind::Tsk { at: slot, .. } => *slot = at,
+            TabKind::WordStudy {
+                range,
+                follow: true,
+            } if !(range.is_chapter() && range.touches_chapter(at.book, at.chapter)) => {
+                *range = VerseRange::chapter(at.book, at.chapter);
+            }
             _ => {}
+        }
+    }
+
+    /// Point a Word Study at `range`. A typed range stops following.
+    pub fn set_word_range(&mut self, id: TabId, range: VerseRange, follow: bool) {
+        let follow = follow && self.paired_with_passage(id);
+        if let Some(tab) = self.tab_mut(id) {
+            if let TabKind::WordStudy {
+                range: slot,
+                follow: on,
+            } = &mut tab.kind
+            {
+                *slot = range;
+                *on = follow;
+            }
         }
     }
 
@@ -669,6 +705,12 @@ impl Workspace {
 
     pub fn set_follow(&mut self, id: TabId, follow: bool) {
         let last_at = self.last_at;
+        let host_at = self
+            .tab(id)
+            .and_then(|t| t.host)
+            .and_then(|host| self.tab(host))
+            .and_then(|t| t.kind.at())
+            .unwrap_or(last_at);
         let follow = follow && self.paired_with_passage(id);
         if let Some(tab) = self.tab_mut(id) {
             match &mut tab.kind {
@@ -681,6 +723,15 @@ impl Workspace {
                     *slot = follow;
                     if follow {
                         *at = last_at;
+                    }
+                }
+                TabKind::WordStudy {
+                    follow: slot,
+                    range,
+                } => {
+                    *slot = follow;
+                    if follow {
+                        *range = VerseRange::chapter(host_at.book, host_at.chapter);
                     }
                 }
                 _ => {}
@@ -767,6 +818,12 @@ impl Workspace {
                 *slot = at;
             }
         }
+    }
+
+    pub fn open_word_study(&mut self, range: VerseRange, follow: bool) -> OpenResult {
+        let window = self.focused_window();
+        let id = self.add_tab(TabKind::WordStudy { range, follow }, window);
+        OpenResult { id, created: true }
     }
 
     pub fn open_blank(&mut self, window: WindowId) -> OpenResult {
@@ -1059,6 +1116,47 @@ mod tests {
         assert_eq!(ws.visible().len(), 1);
         assert_eq!(ws.focused_passage_ref(), Some(r(1, 1, 1)));
         assert!(ws.tabs()[0].kind.is_passage());
+    }
+
+    fn word_range(id: TabId, ws: &Workspace) -> (VerseRange, bool) {
+        match ws.tab(id).unwrap().kind {
+            TabKind::WordStudy { range, follow } => (range, follow),
+            _ => panic!("not a word study"),
+        }
+    }
+
+    #[test]
+    fn following_word_study_tracks_the_chapter_beside_it() {
+        let mut ws = Workspace::new(r(43, 15, 1));
+        let passage = ws.focused();
+        let study = ws.open_word_study(VerseRange::chapter(43, 15), false).id;
+        assert!(ws.tab(study).unwrap().kind.is_study_view());
+        assert!(ws.place_in_study_stack(study));
+        ws.set_follow(study, true);
+        assert_eq!(word_range(study, &ws), (VerseRange::chapter(43, 15), true));
+
+        ws.set_passage_verse(passage, 9);
+        assert_eq!(word_range(study, &ws).0, VerseRange::chapter(43, 15));
+        ws.navigate_passage(passage, r(43, 16, 1));
+        assert_eq!(word_range(study, &ws).0, VerseRange::chapter(43, 16));
+
+        let typed = VerseRange {
+            from: r(43, 13, 1),
+            to: r(43, 17, crate::nav::END),
+        };
+        ws.set_word_range(study, typed, false);
+        ws.navigate_passage(passage, r(1, 1, 1));
+        assert_eq!(word_range(study, &ws), (typed, false));
+    }
+
+    #[test]
+    fn word_study_in_its_own_tab_cannot_follow() {
+        let mut ws = start();
+        let study = ws.open_word_study(VerseRange::chapter(1, 1), false).id;
+        ws.set_follow(study, true);
+        assert!(!word_range(study, &ws).1);
+        ws.set_word_range(study, VerseRange::chapter(1, 2), true);
+        assert_eq!(word_range(study, &ws), (VerseRange::chapter(1, 2), false));
     }
 
     #[test]
@@ -1653,8 +1751,16 @@ mod tests {
         assert!(shows_column_edges(&treasury, false, false));
         assert!(shows_column_edges(&library, false, false));
         assert!(shows_column_edges(&TabKind::Notes, false, false));
-        assert!(shows_column_edges(&TabKind::Note { at: r(1, 1, 1) }, false, false));
-        assert!(!shows_column_edges(&TabKind::Note { at: r(1, 1, 1) }, true, false));
+        assert!(shows_column_edges(
+            &TabKind::Note { at: r(1, 1, 1) },
+            false,
+            false
+        ));
+        assert!(!shows_column_edges(
+            &TabKind::Note { at: r(1, 1, 1) },
+            true,
+            false
+        ));
         assert!(!shows_column_edges(&TabKind::Search, false, false));
         assert!(!shows_column_edges(&TabKind::Bookmarks, false, false));
         assert!(!shows_column_edges(&TabKind::Blank, false, false));

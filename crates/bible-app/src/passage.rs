@@ -3,7 +3,7 @@ use crate::column;
 use crate::history::History;
 use crate::layout::{self, ChapterLayout};
 use crate::marks;
-use crate::nav::Ref;
+use crate::nav::{Ref, VerseRange};
 use crate::picker;
 use crate::strongs;
 use crate::theme;
@@ -16,7 +16,7 @@ use gtk::glib;
 use relm4::{adw, gtk};
 use rusqlite::Connection;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 pub struct ChapterCtx<'a> {
@@ -523,6 +523,40 @@ impl PassageView {
         }
     }
 
+    /// Mark a Word Study row's words in this chapter. `None` clears them.
+    pub fn paint_words(&self, paint: Option<&WordPaint>) {
+        let Some(tag) = self.buffer.tag_table().lookup(WORD_STUDY_TAG) else {
+            return;
+        };
+        let start = self.buffer.start_iter();
+        let end = self.buffer.end_iter();
+        self.buffer.remove_tag(&tag, &start, &end);
+        let Some(paint) = paint else {
+            return;
+        };
+        let at = self.at;
+        let verses: Vec<u8> = self
+            .layout
+            .verse_body
+            .iter()
+            .map(|(v, _)| *v)
+            .filter(|&verse| {
+                paint.range.is_none_or(|range| {
+                    // A chapter outside the studied range shows every hit.
+                    !range.touches_chapter(at.book, at.chapter)
+                        || range.contains(Ref {
+                            book: at.book,
+                            chapter: at.chapter,
+                            verse,
+                        })
+                })
+            })
+            .collect();
+        for span in word_paint_spans(&self.layout, &verses, paint) {
+            self.apply_tag(WORD_STUDY_TAG, span);
+        }
+    }
+
     pub fn apply_current_verse_tag(&self, verse: u8) {
         let Some(tag) = self.buffer.tag_table().lookup("current-verse") else {
             return;
@@ -822,6 +856,78 @@ mod hover_widget_tests {
 }
 
 pub const WORD_HOVER_TAG: &str = "word-hover";
+pub const WORD_STUDY_TAG: &str = "word-study-hit";
+
+/// Words a Word Study row marks: forms (lowercase, or capitals for LORD),
+/// or one Strong's code.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WordPaint {
+    pub forms: HashSet<String>,
+    pub code: Option<String>,
+    pub supplied: bool,
+    pub titles: bool,
+    /// Verses studied. Hits elsewhere in a chapter it covers stay unmarked.
+    pub range: Option<VerseRange>,
+}
+
+/// Display spans for `paint` in `verses`, skipping cross-reference letters,
+/// note daggers, and interlinear lemmas set between the words.
+fn word_paint_spans(
+    layout: &layout::ChapterLayout,
+    verses: &[u8],
+    paint: &WordPaint,
+) -> Vec<layout::Span> {
+    let mut out = Vec::new();
+    if let Some(code) = &paint.code {
+        for word in &layout.words {
+            let in_range = layout::verse_at_offset(&layout.verse_start, word.span.start)
+                .is_some_and(|v| verses.contains(&v));
+            if in_range && word.codes.iter().any(|c| c.eq_ignore_ascii_case(code)) {
+                out.push(word.span);
+            }
+        }
+        return out;
+    }
+    if paint.forms.is_empty() {
+        return out;
+    }
+    let chars: Vec<char> = layout.text.chars().collect();
+    let mut skip = mark_spans(layout);
+    skip.extend(layout.apparatus.iter().copied());
+    for &(verse, body) in &layout.verse_body {
+        if !verses.contains(&verse) {
+            continue;
+        }
+        let Some(&(_, end)) = layout.verse_end.iter().find(|(v, _)| *v == verse) else {
+            continue;
+        };
+        let mut kept = Vec::new();
+        let mut at = Vec::new();
+        for pos in body.max(0)..end.min(chars.len() as i32) {
+            if skip.iter().any(|s| s.contains(pos)) {
+                continue;
+            }
+            kept.push(chars[pos as usize]);
+            at.push(pos);
+        }
+        for token in bible_app_db::tokenize_chars(&kept) {
+            match token.region {
+                bible_app_db::Region::Subscription => continue,
+                bible_app_db::Region::Title if !paint.titles => continue,
+                _ => {}
+            }
+            let start = at[token.start];
+            let stop = at[token.end - 1] + 1;
+            if !paint.supplied && layout.italics.iter().any(|s| s.contains(start)) {
+                continue;
+            }
+            if paint.forms.contains(&bible_app_db::term_of(&token.surface)) {
+                out.push(layout::Span { start, end: stop });
+            }
+        }
+    }
+    out
+}
 pub const WORD_OPEN_TAG: &str = "word-open";
 
 pub fn install_buffer_tags(buffer: &gtk::TextBuffer) {
@@ -870,6 +976,9 @@ pub fn install_buffer_tags(buffer: &gtk::TextBuffer) {
     let word_hover = gtk::TextTag::new(Some(WORD_HOVER_TAG));
     word_hover.set_underline(gtk::pango::Underline::Single);
     buffer.tag_table().add(&word_hover);
+    let word_study = gtk::TextTag::new(Some(WORD_STUDY_TAG));
+    word_study.set_underline(gtk::pango::Underline::Single);
+    buffer.tag_table().add(&word_study);
     let word_open = gtk::TextTag::new(Some(WORD_OPEN_TAG));
     word_open.set_underline(gtk::pango::Underline::Single);
     buffer.tag_table().add(&word_open);
@@ -886,6 +995,7 @@ pub fn install_buffer_tags(buffer: &gtk::TextBuffer) {
     tsk_sup.set_priority(2);
     note_mark.set_priority(2);
     search_hit.set_priority(3);
+    word_study.set_priority(3);
     word_hover.set_priority(3);
     word_open.set_priority(4);
 }
@@ -1026,6 +1136,78 @@ fn neighbor_char(
 #[cfg(test)]
 mod token_span_tests {
     use super::*;
+
+    fn paint_layout(text: &str) -> layout::ChapterLayout {
+        let n = text.chars().count() as i32;
+        layout::ChapterLayout {
+            text: text.to_string(),
+            verse_start: vec![(1, 0)],
+            verse_body: vec![(1, 2)],
+            verse_end: vec![(1, n)],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn word_paint_marks_forms_and_skips_marks_and_italics() {
+        // "1 Abideᵃ in me: [it is] the LORD, and the Lord abideth."
+        let mut lay = paint_layout("1 Abideᵃ in me: it is the LORD, and the Lord abideth.");
+        lay.tsk.push(layout::TskMark {
+            span: layout::Span { start: 7, end: 8 },
+            verse: 1,
+            letter: "a".into(),
+            heading: String::new(),
+            dests: Vec::new(),
+        });
+        lay.italics.push(layout::Span { start: 16, end: 21 });
+        let paint = WordPaint {
+            forms: ["abide", "abideth", "it"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            ..Default::default()
+        };
+        let spans = word_paint_spans(&lay, &[1], &paint);
+        assert_eq!(
+            spans,
+            vec![
+                layout::Span { start: 2, end: 7 },
+                layout::Span { start: 45, end: 52 },
+            ]
+        );
+        let lord = WordPaint {
+            forms: ["LORD".to_string()].into_iter().collect(),
+            ..Default::default()
+        };
+        assert_eq!(
+            word_paint_spans(&lay, &[1], &lord),
+            vec![layout::Span { start: 26, end: 30 }]
+        );
+        assert!(word_paint_spans(&lay, &[2], &lord).is_empty());
+    }
+
+    #[test]
+    fn word_paint_by_code_uses_tagged_words() {
+        let mut lay = paint_layout("1 love and love");
+        lay.words.push(layout::WordSpan {
+            span: layout::Span { start: 2, end: 6 },
+            lemma_span: None,
+            codes: vec!["G25".into()],
+        });
+        lay.words.push(layout::WordSpan {
+            span: layout::Span { start: 11, end: 15 },
+            lemma_span: None,
+            codes: vec!["G26".into()],
+        });
+        let paint = WordPaint {
+            code: Some("G26".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            word_paint_spans(&lay, &[1], &paint),
+            vec![layout::Span { start: 11, end: 15 }]
+        );
+    }
 
     #[test]
     fn search_matches_a_word_before_a_cross_reference_letter() {
