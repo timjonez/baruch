@@ -271,6 +271,8 @@ pub fn render_search(
                     )
                     .child(
                         text(snippet)
+                            .w_full()
+                            .wrap()
                             .font(TextStyle::new(13.0, 400.0).lh(19.0))
                             .color(palette.fg()),
                     ),
@@ -348,6 +350,8 @@ pub fn render_search(
                     )
                     .child(
                         text(hit.snippet.clone())
+                            .w_full()
+                            .wrap()
                             .font(TextStyle::new(13.0, 400.0).lh(19.0))
                             .color(palette.fg()),
                     ),

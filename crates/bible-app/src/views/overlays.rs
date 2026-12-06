@@ -993,6 +993,8 @@ fn render_tsk_popover(
         )
         .child(
             text(tsk.preview_text.clone())
+                .w_full()
+                .wrap()
                 .font(rich_text::serif_style(s.config.font_size))
                 .color(palette.fg())
                 .selectable(true),
@@ -1083,6 +1085,8 @@ fn render_translator_note(verse: u8, body: &str, palette: &Palette, kit: &Kit) -
         )
         .child(
             text(body.to_owned())
+                .w_full()
+                .wrap()
                 .font(TextStyle::new(13.5, 400.0).lh(20.0))
                 .color(palette.fg())
                 .selectable(true),

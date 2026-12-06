@@ -87,6 +87,8 @@ pub fn render_bookmarks(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                             )
                             .child(
                                 text(quote)
+                                    .w_full()
+                                    .wrap()
                                     .font(TextStyle::new(13.0, 400.0).lh(19.0))
                                     .color(palette.fg()),
                             ),
@@ -189,6 +191,8 @@ pub fn render_notes(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                     )
                     .child(
                         text(note.text.clone())
+                            .w_full()
+                            .wrap()
                             .font(TextStyle::new(13.5, 400.0).lh(20.0))
                             .color(palette.fg()),
                     ),

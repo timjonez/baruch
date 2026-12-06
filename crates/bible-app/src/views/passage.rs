@@ -150,11 +150,11 @@ pub fn render_passage(
 fn column_resize_handle(key: &str, sign: f32, palette: &Palette) -> El {
     el()
         .key(key.to_owned())
-        .w(6.0)
-        .h(160.0)
-        .mt(64.0)
-        .radius(3.0)
-        .fill(palette.border_color())
+        .w(3.0)
+        .h(96.0)
+        .mt(88.0)
+        .radius(2.0)
+        .fill(palette.border_color().alpha(0.35))
         .on_drag(move |s: &mut AppState, drag, _: &mut Tx| {
             let cur = s.effective_column_width();
             let next = (cur + drag.dx * sign * 2.0).round() as i32;
