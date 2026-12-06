@@ -1,15 +1,17 @@
-//! KJV chapter reader view with resizable reading column, prose/verse modes,
-//! clickable Strong's words, TSK superscripts, translator note daggers, and verse actions.
+//! KJV chapter reader view with per-pane navigation bar, calm centered reading column,
+//! invisible edge resize handles, prose/verse modes, clickable Strong's words, TSK
+//! superscripts, translator note daggers, and verse actions.
 
 use crate::icons;
-use crate::nav::{self, Ref};
+use crate::nav::Ref;
 use crate::rich_text;
 use crate::state::{AppState, Overlay, Tab};
 use crate::theme::Palette;
+use crate::views::h_rule;
 use crate::workspace::TabKind;
 use rune::tok::TextStyle;
-use rune::{El, PointerPress, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
+use rune::{El, PointerPress, ScrollSpec, TextEdit, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 pub fn render_passage(
     s: &AppState,
@@ -20,9 +22,103 @@ pub fn render_passage(
     palette: &Palette,
     kit: &Kit,
 ) -> El {
-    let chapter_title = nav::format_chapter(&s.books, at.book, at.chapter);
     let col_w = s.effective_column_width();
     let show_handles = !is_guest && !in_split;
+    let book_name = s
+        .books
+        .iter()
+        .find(|b| b.id == at.book)
+        .map(|b| b.name.clone())
+        .unwrap_or_else(|| "Genesis".into());
+    let can_back = tab.history.can_back();
+    let can_fwd = tab.history.can_forward();
+
+    // Per-pane navigation bar: history arrows on left, centered < [Book] [Chapter] >
+    let nav_bar = row()
+        .key("toolbar")
+        .w_full()
+        .h(40.0)
+        .px(12.0)
+        .center_y()
+        .justify_between()
+        .fill(palette.bg())
+        .child(
+            row()
+                .gap(2.0)
+                .center_y()
+                .child(
+                    IconButton::new(&icons::ARROW_LEFT)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Small)
+                        .disabled(!can_back)
+                        .help("Back in history (Alt+Shift+←)")
+                        .on_press(|s: &mut AppState| s.history_back())
+                        .build(kit)
+                        .key("nav-back"),
+                )
+                .child(
+                    IconButton::new(&icons::ARROW_RIGHT)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Small)
+                        .disabled(!can_fwd)
+                        .help("Forward in history (Alt+Shift+→)")
+                        .on_press(|s: &mut AppState| s.history_forward())
+                        .build(kit)
+                        .key("nav-forward"),
+                ),
+        )
+        .child(
+            row()
+                .gap(6.0)
+                .center_y()
+                .child(
+                    IconButton::new(&icons::CHEVRON_LEFT)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Small)
+                        .help("Previous chapter (Alt+←)")
+                        .on_press(|s: &mut AppState| s.step_chapter(false))
+                        .build(kit)
+                        .key("prev-chapter"),
+                )
+                .child(
+                    Button::new(format!("{book_name} ▾"))
+                        .variant(ButtonVariant::Neutral)
+                        .control_size(ControlSize::Small)
+                        .on_press(move |s: &mut AppState| {
+                            let mut filter = TextEdit::new("");
+                            filter.focused = true;
+                            s.overlay = Overlay::BookPicker {
+                                filter,
+                                for_guest: is_guest,
+                            };
+                        })
+                        .build(kit)
+                        .key("book-picker-btn"),
+                )
+                .child(
+                    Button::new(format!("{} ▾", at.chapter))
+                        .variant(ButtonVariant::Neutral)
+                        .control_size(ControlSize::Small)
+                        .on_press(move |s: &mut AppState| {
+                            s.overlay = Overlay::ChapterPicker {
+                                book: at.book,
+                                for_guest: is_guest,
+                            };
+                        })
+                        .build(kit)
+                        .key("chapter-picker-btn"),
+                )
+                .child(
+                    IconButton::new(&icons::CHEVRON_RIGHT)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Small)
+                        .help("Next chapter (Alt+→)")
+                        .on_press(|s: &mut AppState| s.step_chapter(true))
+                        .build(kit)
+                        .key("next-chapter"),
+                ),
+        )
+        .child(el().w(60.0)); // balance left history arrows so book/chapter stays visually centered
 
     let open_word_idx = match &s.overlay {
         Overlay::WordLookup(wl) => Some(wl.word_idx),
@@ -56,105 +152,50 @@ pub fn render_passage(
             .color(palette.muted_color())
     };
 
-    let header = row()
-        .w_full()
-        .justify_between()
-        .center_y()
-        .pb(16.0)
-        .child(
-            text(chapter_title)
-                .font(
-                    TextStyle::new((s.config.font_size as f32 * 1.45).max(20.0), 600.0)
-                        .family(rich_text::SERIF_FAMILY),
-                )
-                .color(palette.fg()),
-        )
-        .child(
-            row()
-                .gap(6.0)
-                .child(
-                    Button::new("Henry")
-                        .variant(ButtonVariant::Ghost)
-                        .control_size(ControlSize::Mini)
-                        .on_press(move |s: &mut AppState| {
-                            s.open_beside(TabKind::Mhc { at, follow: true });
-                        })
-                        .build(kit)
-                        .key(format!("passage-open-mhc-{}", tab.id)),
-                )
-                .child(
-                    Button::new("Treasury")
-                        .variant(ButtonVariant::Ghost)
-                        .control_size(ControlSize::Mini)
-                        .on_press(move |s: &mut AppState| {
-                            s.open_beside(TabKind::Tsk { at, follow: true });
-                        })
-                        .build(kit)
-                        .key(format!("passage-open-tsk-{}", tab.id)),
-                ),
-        );
-
-    let footer = row()
-        .w_full()
-        .pt(28.0)
-        .pb(48.0)
-        .justify_between()
-        .child(
-            Button::new("Previous chapter")
-                .variant(ButtonVariant::Neutral)
-                .control_size(ControlSize::Small)
-                .icon(&icons::CHEVRON_LEFT)
-                .on_press(|s: &mut AppState| s.step_chapter(false))
-                .build(kit)
-                .key(format!("passage-prev-{}", tab.id)),
-        )
-        .child(
-            Button::new("Next chapter")
-                .variant(ButtonVariant::Neutral)
-                .control_size(ControlSize::Small)
-                .icon(&icons::CHEVRON_RIGHT)
-                .on_press(|s: &mut AppState| s.step_chapter(true))
-                .build(kit)
-                .key(format!("passage-next-{}", tab.id)),
-        );
-
     let column = col()
         .key(format!("passage-col-{}", tab.id))
         .w_full()
         .max_w(col_w)
-        .px(24.0)
-        .pt(24.0)
-        .child(header)
-        .child(body)
-        .child(footer);
+        .px(28.0)
+        .pt(20.0)
+        .pb(48.0)
+        .child(body);
 
     let mut content_row = row().w_full().justify_center().items_start();
     if show_handles {
         content_row = content_row
-            .child(column_resize_handle("col-handle-left", -1.0, palette))
+            .child(column_resize_handle("col-handle-left", -1.0))
             .child(column)
-            .child(column_resize_handle("col-handle-right", 1.0, palette));
+            .child(column_resize_handle("col-handle-right", 1.0));
     } else {
         content_row = content_row.child(column);
     }
 
-    col()
+    let scroll_area = col()
         .key(format!("passage-scroll-{}", tab.id))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .scroll(rune::ScrollSpec::default())
-        .child(content_row)
+        .scroll(ScrollSpec::default())
+        .child(content_row);
+
+    col()
+        .key(format!("passage-pane-{}", tab.id))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(nav_bar)
+        .child(h_rule(palette))
+        .child(scroll_area)
 }
 
-fn column_resize_handle(key: &str, sign: f32, palette: &Palette) -> El {
+/// Invisible drag zone along each edge of the reading column (drag to widen/narrow).
+fn column_resize_handle(key: &str, sign: f32) -> El {
     el()
         .key(key.to_owned())
-        .w(3.0)
-        .h(96.0)
-        .mt(88.0)
-        .radius(2.0)
-        .fill(palette.border_color().alpha(0.35))
+        .w(12.0)
+        .h(360.0)
+        .mt(24.0)
         .on_drag(move |s: &mut AppState, drag, _: &mut Tx| {
             let cur = s.effective_column_width();
             let next = (cur + drag.dx * sign * 2.0).round() as i32;
@@ -163,6 +204,7 @@ fn column_resize_handle(key: &str, sign: f32, palette: &Palette) -> El {
 }
 
 fn handle_chapter_link(s: &mut AppState, link_id: &str, rect: Option<[f32; 4]>) {
+    s.popover_drag = [0.0, 0.0];
     if let Some(idx_str) = link_id.strip_prefix("word:") {
         if let Ok(idx) = idx_str.parse::<usize>() {
             s.open_word_lookup(idx, rect);
@@ -203,6 +245,7 @@ fn handle_chapter_link(s: &mut AppState, link_id: &str, rect: Option<[f32; 4]>) 
 }
 
 fn handle_chapter_secondary(s: &mut AppState, link_id: &str, pos: [f32; 2]) {
+    s.popover_drag = [0.0, 0.0];
     if let Some(v_str) = link_id.strip_prefix("verse:") {
         if let Ok(v) = v_str.parse::<u8>() {
             s.open_verse_menu(v, pos);

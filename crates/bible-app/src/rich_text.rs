@@ -18,10 +18,11 @@ pub const SERIF_FAMILY: Family =
     Family::Named("Georgia, 'Liberation Serif', 'Noto Serif', 'Times New Roman', serif");
 
 pub fn serif_style(font_size: i32) -> TextStyle {
-    let size = font_size.clamp(layout::MIN_FONT, layout::MAX_FONT) as f32;
+    // Match 96-DPI CSS pt scaling (~1.28x) so 14pt renders as comfortable book prose.
+    let size = (font_size.clamp(layout::MIN_FONT, layout::MAX_FONT) as f32 * 1.28).round();
     TextStyle::new(size, 400.0)
         .family(SERIF_FAMILY)
-        .lh(size * 1.62)
+        .lh((size * 1.58).round())
 }
 
 /// Map char indices (`0..=chars().count()`) to UTF-8 byte offsets in `s`.
@@ -61,9 +62,9 @@ pub fn render_chapter_text<S: 'static>(
     on_link_secondary: impl Fn(&mut S, &str, PointerPress, &mut Tx) + 'static,
 ) -> El {
     let map = char_to_byte_map(&chapter.text);
-    let base_size = font_size.clamp(layout::MIN_FONT, layout::MAX_FONT) as f32;
-    let sup_size = (base_size * 0.68).max(9.5);
-    let sup_offset = base_size * 0.30;
+    let base_size = (font_size.clamp(layout::MIN_FONT, layout::MAX_FONT) as f32 * 1.28).round();
+    let sup_size = (base_size * 0.62).max(10.0);
+    let sup_offset = base_size * 0.28;
 
     let mut spans: Vec<Span> = Vec::new();
     let mut baseline_offsets: Vec<(Range<usize>, f32)> = Vec::new();
@@ -307,4 +308,64 @@ pub fn render_cited_text<S: 'static>(
         el = el.link(link);
     }
     el
+}
+
+/// Render a search snippet: strips `[supplied]` brackets into italic spans, strips trailing
+/// `{translator notes}`, and bolds/highlights any matched query tokens.
+pub fn render_search_snippet(
+    key: &str,
+    raw: &str,
+    tokens: &[String],
+    match_case: bool,
+    palette: &Palette,
+) -> El {
+    let (no_notes, _) = layout::split_notes(raw);
+    let (clean, italics) = layout::strip_supplied(&no_notes);
+    let map = char_to_byte_map(&clean);
+    let mut spans: Vec<Span> = Vec::new();
+
+    for sp in &italics {
+        if let Some(r) = span_bytes(&map, sp.start, sp.end) {
+            spans.push(Span::new(r.start, r.end).italic());
+        }
+    }
+
+    let hay = if match_case {
+        clean.clone()
+    } else {
+        clean.to_lowercase()
+    };
+    if hay.len() == clean.len() {
+        for tok in tokens {
+            let needle = if match_case {
+                tok.clone()
+            } else {
+                tok.to_lowercase()
+            };
+            if needle.is_empty() {
+                continue;
+            }
+            let mut from = 0;
+            while let Some(rel) = hay[from..].find(&needle) {
+                let start = from + rel;
+                let end = start + needle.len();
+                if clean.is_char_boundary(start) && clean.is_char_boundary(end) {
+                    spans.push(
+                        Span::new(start, end)
+                            .weight(700.0)
+                            .bg(palette.search_hit_bg(), 1.0),
+                    );
+                }
+                from = end.max(start + 1);
+            }
+        }
+    }
+
+    text(clean)
+        .key(key.to_owned())
+        .w_full()
+        .wrap()
+        .font(TextStyle::new(13.0, 400.0).lh(19.5))
+        .color(palette.fg())
+        .spans(spans)
 }

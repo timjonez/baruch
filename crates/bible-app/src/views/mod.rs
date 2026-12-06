@@ -1,5 +1,5 @@
-//! Top-level Rune window layout: tab strip, toolbar, primary + split study pane,
-//! toast notifications, and anchored overlays.
+//! Top-level Rune window layout: unified tab/header bar (tabs + new tab on left,
+//! search + app menu on right), primary + split study pane, toast bar, and overlays.
 
 pub mod library;
 pub mod marks;
@@ -10,12 +10,11 @@ pub mod study;
 pub mod word_study;
 
 use crate::icons;
-use crate::nav;
 use crate::state::{AppState, Overlay, Tab};
 use crate::theme::Palette;
 use crate::workspace::TabKind;
 use rune::tok::TextStyle;
-use rune::{Cx, El, TextEdit, Tx, col, el, row, text};
+use rune::{Cx, El, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 pub fn h_rule(palette: &Palette) -> El {
@@ -34,8 +33,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         return db_error_view(err, &palette, &kit);
     }
 
-    let tab_bar = render_tab_bar(s, &palette, &kit);
-    let toolbar = render_toolbar(s, &palette, &kit);
+    let header = render_header_bar(s, &palette, &kit);
     let body = render_workspace(s, &palette, &kit);
 
     let mut root = col()
@@ -43,9 +41,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .w_full()
         .h_full()
         .fill(palette.bg())
-        .child(tab_bar)
-        .child(h_rule(&palette))
-        .child(toolbar)
+        .child(header)
         .child(h_rule(&palette))
         .child(body);
 
@@ -85,27 +81,24 @@ fn db_error_view(err: &str, palette: &Palette, _kit: &Kit) -> El {
                 )
                 .child(
                     text(err.to_owned())
+                        .w_full()
+                        .wrap()
                         .font(TextStyle::new(13.5, 400.0).lh(20.0))
                         .color(palette.muted_color()),
                 ),
         )
 }
 
-fn render_tab_bar(s: &AppState, palette: &Palette, kit: &Kit) -> El {
-    let mut strip = row()
-        .key("tab-strip")
-        .w_full()
-        .h(36.0)
-        .px(8.0)
-        .gap(4.0)
-        .center_y()
-        .fill(palette.header_color());
+/// Unified top bar matching the original shell: tabs + '+' on the left,
+/// Search and App Menu on the right.
+fn render_header_bar(s: &AppState, palette: &Palette, kit: &Kit) -> El {
+    let mut tabs_row = row().gap(4.0).center_y();
 
     for (idx, tab) in s.tabs.iter().enumerate() {
         let active = idx == s.active_tab;
         let title = tab.title(&s.books);
         let tab_bg = if active {
-            palette.bg()
+            palette.elevated_color()
         } else {
             palette.header_color()
         };
@@ -117,140 +110,44 @@ fn render_tab_bar(s: &AppState, palette: &Palette, kit: &Kit) -> El {
 
         let item = row()
             .key(format!("tab-{}", tab.id))
-            .h(28.0)
-            .px(10.0)
-            .gap(6.0)
+            .h(30.0)
+            .px(12.0)
+            .gap(8.0)
             .center_y()
-            .radius(6.0)
+            .radius(7.0)
             .fill(tab_bg)
             .border(if active { 1.0 } else { 0.0 }, palette.border_color())
             .on_press(move |s: &mut AppState| s.switch_tab(idx))
             .child(
                 text(title)
-                    .font(TextStyle::new(12.5, if active { 600.0 } else { 400.0 }))
+                    .font(TextStyle::new(13.0, if active { 600.0 } else { 400.0 }))
                     .color(tab_fg)
-                    .max_w(180.0)
+                    .max_w(190.0)
                     .truncate(),
             )
             .child(
                 IconButton::new(&icons::CLOSE)
                     .variant(IconButtonVariant::GhostMuted)
                     .control_size(ControlSize::Mini)
-                    .help("Close tab")
+                    .help("Close tab (Ctrl+W)")
                     .on_press(move |s: &mut AppState| s.close_tab(idx))
                     .build(kit)
                     .key(format!("tab-close-{}", tab.id)),
             );
-        strip = strip.child(item);
+        tabs_row = tabs_row.child(item);
     }
 
-    strip = strip.child(
+    tabs_row = tabs_row.child(
         IconButton::new(&icons::PLUS)
             .variant(IconButtonVariant::GhostMuted)
-            .control_size(ControlSize::Mini)
+            .control_size(ControlSize::Small)
             .help("New tab (Ctrl+T)")
             .on_press(|s: &mut AppState| s.new_tab(TabKind::Blank))
             .build(kit)
             .key("new-tab-btn"),
     );
 
-    strip
-}
-
-fn render_toolbar(s: &AppState, palette: &Palette, kit: &Kit) -> El {
-    let cur = s.current_tab();
-    let at = s.active_ref();
-    let book_name = s
-        .books
-        .iter()
-        .find(|b| b.id == at.book)
-        .map(|b| b.name.clone())
-        .unwrap_or_else(|| "Genesis".into());
-    let can_back = cur.history.can_back();
-    let can_fwd = cur.history.can_forward();
-
-    let left = row()
-        .gap(4.0)
-        .center_y()
-        .child(
-            IconButton::new(&icons::ARROW_LEFT)
-                .variant(IconButtonVariant::GhostMuted)
-                .control_size(ControlSize::Small)
-                .disabled(!can_back)
-                .help("Back in history (Alt+Shift+←)")
-                .on_press(|s: &mut AppState| s.history_back())
-                .build(kit)
-                .key("nav-back"),
-        )
-        .child(
-            IconButton::new(&icons::ARROW_RIGHT)
-                .variant(IconButtonVariant::GhostMuted)
-                .control_size(ControlSize::Small)
-                .disabled(!can_fwd)
-                .help("Forward in history (Alt+Shift+→)")
-                .on_press(|s: &mut AppState| s.history_forward())
-                .build(kit)
-                .key("nav-forward"),
-        )
-        .child(
-            IconButton::new(&icons::CHEVRON_LEFT)
-                .variant(IconButtonVariant::GhostMuted)
-                .control_size(ControlSize::Small)
-                .help("Previous chapter (Alt+←)")
-                .on_press(|s: &mut AppState| s.step_chapter(false))
-                .build(kit)
-                .key("prev-chapter"),
-        )
-        .child(
-            Button::new(book_name)
-                .variant(ButtonVariant::Neutral)
-                .control_size(ControlSize::Small)
-                .on_press(|s: &mut AppState| {
-                    let mut filter = TextEdit::new("");
-                    filter.focused = true;
-                    s.overlay = Overlay::BookPicker {
-                        filter,
-                        for_guest: false,
-                    };
-                })
-                .build(kit)
-                .key("book-picker-btn"),
-        )
-        .child(
-            Button::new(format!("Ch. {}", at.chapter))
-                .variant(ButtonVariant::Neutral)
-                .control_size(ControlSize::Small)
-                .on_press(move |s: &mut AppState| {
-                    s.overlay = Overlay::ChapterPicker {
-                        book: at.book,
-                        for_guest: false,
-                    };
-                })
-                .build(kit)
-                .key("chapter-picker-btn"),
-        )
-        .child(
-            IconButton::new(&icons::CHEVRON_RIGHT)
-                .variant(IconButtonVariant::GhostMuted)
-                .control_size(ControlSize::Small)
-                .help("Next chapter (Alt+→)")
-                .on_press(|s: &mut AppState| s.step_chapter(true))
-                .build(kit)
-                .key("next-chapter"),
-        );
-
-    let center = Button::new(format!("Go to · {}", nav::format_ref(&s.books, at)))
-        .variant(ButtonVariant::Ghost)
-        .control_size(ControlSize::Small)
-        .on_press(|s: &mut AppState| {
-            let mut input = TextEdit::new("");
-            input.focused = true;
-            s.overlay = Overlay::GotoDialog { input };
-        })
-        .build(kit)
-        .key("goto-btn");
-
-    let right = row()
+    let trailing = row()
         .gap(4.0)
         .center_y()
         .child(
@@ -263,24 +160,10 @@ fn render_toolbar(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                 .key("toolbar-search"),
         )
         .child(
-            Button::new("Study")
-                .variant(ButtonVariant::Neutral)
-                .control_size(ControlSize::Small)
-                .on_press(|s: &mut AppState| {
-                    s.overlay = if matches!(s.overlay, Overlay::StudyMenu) {
-                        Overlay::None
-                    } else {
-                        Overlay::StudyMenu
-                    };
-                })
-                .build(kit)
-                .key("study-menu-btn"),
-        )
-        .child(
             IconButton::new(&icons::MENU)
                 .variant(IconButtonVariant::GhostMuted)
                 .control_size(ControlSize::Small)
-                .help("Reading options & shortcuts")
+                .help("Main menu")
                 .on_press(|s: &mut AppState| {
                     s.overlay = if matches!(s.overlay, Overlay::AppMenu) {
                         Overlay::None
@@ -293,16 +176,15 @@ fn render_toolbar(s: &AppState, palette: &Palette, kit: &Kit) -> El {
         );
 
     row()
-        .key("toolbar")
+        .key("tab-strip")
         .w_full()
-        .h(44.0)
-        .px(12.0)
+        .h(42.0)
+        .px(10.0)
         .center_y()
         .justify_between()
         .fill(palette.header_color())
-        .child(left)
-        .child(center)
-        .child(right)
+        .child(tabs_row)
+        .child(trailing)
 }
 
 fn render_workspace(s: &AppState, palette: &Palette, kit: &Kit) -> El {
@@ -406,7 +288,7 @@ fn render_guest_header(s: &AppState, guest: &Tab, palette: &Palette, kit: &Kit) 
     row()
         .key("guest-header")
         .w_full()
-        .h(36.0)
+        .h(38.0)
         .px(12.0)
         .center_y()
         .justify_between()

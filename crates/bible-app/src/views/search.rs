@@ -1,14 +1,15 @@
 //! Full-text, Strong's, NEAR/N, and reference search view with book filter chips,
-//! match mode, match-case toggle, and open-beside workflow.
+//! grouped results by book/source, rich italic/bold snippets, pagination, and open-beside.
 
 use crate::nav::{self, Ref};
+use crate::rich_text;
 use crate::state::{AppState, Tab};
 use crate::theme::Palette;
 use crate::views::h_rule;
 use crate::workspace::TabKind;
-use bible_app_db::{MatchMode, SearchScope};
+use bible_app_db::{LibraryKind, MatchMode, SearchScope};
 use rune::tok::TextStyle;
-use rune::{El, Tx, col, row, text};
+use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
 
 pub fn render_search(
@@ -187,8 +188,8 @@ pub fn render_search(
         .grow(1.0)
         .min_h(0.0)
         .padding(12.0)
-        .gap(8.0)
-        .scroll(rune::ScrollSpec::default());
+        .gap(4.0)
+        .scroll(ScrollSpec::default());
 
     if let Some(go_ref) = st.goto_ref {
         let label = nav::format_ref(&s.books, go_ref);
@@ -232,31 +233,45 @@ pub fn render_search(
     if let Some(code) = &st.strongs_code {
         results = results.child(
             text(format!(
-                "Strong’s {code} — {} occurrences (showing {})",
+                "Strong’s {code} — {} verses (showing {})",
                 st.strongs_total,
                 st.strongs_hits.len()
             ))
-            .font(TextStyle::new(12.5, 600.0))
+            .font(TextStyle::new(12.0, 600.0))
             .color(palette.muted_color()),
         );
+        let mut last_book = 0u8;
         for (idx, occ) in st.strongs_hits.iter().enumerate() {
+            if occ.book != last_book {
+                last_book = occ.book;
+                let bname = s
+                    .books
+                    .iter()
+                    .find(|b| b.id == occ.book)
+                    .map(|b| b.name.clone())
+                    .unwrap_or_default();
+                results = results.child(
+                    text(bname)
+                        .pt(8.0)
+                        .pb(2.0)
+                        .font(TextStyle::new(12.0, 700.0))
+                        .color(palette.muted_color()),
+                );
+            }
             let at = Ref {
                 book: occ.book,
                 chapter: occ.chapter,
                 verse: occ.verse,
             };
-            let title = nav::format_ref(&s.books, at);
-            let snippet =
-                crate::layout::strip_supplied(&crate::layout::split_notes(&occ.text).0).0;
             results = results.child(
-                col()
+                row()
                     .key(format!("strongs-hit-{idx}"))
                     .w_full()
-                    .padding(10.0)
-                    .gap(4.0)
-                    .radius(8.0)
-                    .fill(palette.elevated_color())
-                    .border(1.0, palette.border_color())
+                    .px(8.0)
+                    .py(7.0)
+                    .gap(10.0)
+                    .radius(6.0)
+                    .items_start()
                     .on_press(move |s: &mut AppState| {
                         if is_guest {
                             s.navigate_to(at, true);
@@ -265,69 +280,118 @@ pub fn render_search(
                         }
                     })
                     .child(
-                        text(title)
-                            .font(TextStyle::new(13.0, 600.0))
+                        text(format!("{}:{}", occ.chapter, occ.verse))
+                            .w(44.0)
+                            .font(TextStyle::new(12.5, 600.0))
                             .color(palette.accent_color()),
                     )
                     .child(
-                        text(snippet)
-                            .w_full()
-                            .wrap()
-                            .font(TextStyle::new(13.0, 400.0).lh(19.0))
-                            .color(palette.fg()),
+                        col().grow(1.0).min_w(0.0).child(
+                            rich_text::render_search_snippet(
+                                &format!("strongs-snip-{idx}"),
+                                &occ.text,
+                                &[],
+                                false,
+                                palette,
+                            ),
+                        ),
                     ),
             );
         }
     } else if st.hits.is_empty() {
         let msg = if st.query.text.trim().is_empty() {
-            "Type a word, phrase, Strong’s code (H430 / G2316), or reference to search."
+            "Type a word or phrase, Strong’s code (H430), reference (John 3:16), or book/query (John/light)."
         } else {
             "No matching results."
         };
         results = results.child(
             text(msg)
-                .font(TextStyle::new(13.5, 400.0))
+                .w_full()
+                .wrap()
+                .font(TextStyle::new(13.0, 400.0))
                 .color(palette.muted_color()),
         );
     } else {
         results = results.child(
-            text(format!("{} results (showing {})", st.total, st.hits.len()))
+            text(format!("{} of {} results", st.hits.len(), st.total))
+                .pb(4.0)
                 .font(TextStyle::new(12.0, 600.0))
                 .color(palette.muted_color()),
         );
+
+        let mut last_group = String::new();
+        let tokens = st.query_tokens.clone();
+        let match_case = st.match_case;
+
         for (idx, hit) in st.hits.iter().enumerate() {
+            let group = if st.scope == SearchScope::All {
+                match hit.kind {
+                    LibraryKind::Verse => "Verses".to_string(),
+                    LibraryKind::Commentary => "Commentary".to_string(),
+                    LibraryKind::Dictionary => "Dictionaries".to_string(),
+                    LibraryKind::Topic => "Topics".to_string(),
+                    LibraryKind::Lexicon => "Lexicons".to_string(),
+                    LibraryKind::Note => "Notes".to_string(),
+                }
+            } else if let Some(b_id) = hit.book {
+                s.books
+                    .iter()
+                    .find(|b| b.id == b_id)
+                    .map(|b| b.name.clone())
+                    .unwrap_or_else(|| hit.title.clone())
+            } else {
+                hit.title.clone()
+            };
+
+            if group != last_group {
+                last_group = group.clone();
+                results = results.child(
+                    text(group)
+                        .pt(if idx == 0 { 2.0 } else { 10.0 })
+                        .pb(2.0)
+                        .font(TextStyle::new(12.0, 700.0))
+                        .color(palette.muted_color()),
+                );
+            }
+
             let ref_opt = hit.book.zip(hit.chapter).map(|(b, c)| Ref {
                 book: b,
                 chapter: c,
                 verse: hit.verse.unwrap_or(1),
             });
-            let heading = if let Some(r) = ref_opt {
-                if hit.module == "KJV" {
+            let short_ref = if let Some(r) = ref_opt {
+                if st.scope == SearchScope::All {
                     nav::format_ref(&s.books, r)
                 } else {
-                    format!("{} · {}", hit.title, nav::format_ref(&s.books, r))
+                    format!("{}:{}", r.chapter, r.verse)
                 }
-            } else if let Some(hw) = &hit.headword {
-                format!("{} · {hw}", hit.title)
             } else {
-                hit.title.clone()
+                hit.headword.clone().unwrap_or_else(|| hit.title.clone())
             };
+
             let hit_module = hit.module.clone();
             let hit_hw = hit.headword.clone();
+            let click_tokens = tokens.clone();
 
             results = results.child(
-                col()
+                row()
                     .key(format!("search-hit-{}-{idx}", tab.id))
                     .w_full()
-                    .padding(10.0)
-                    .gap(4.0)
-                    .radius(8.0)
-                    .fill(palette.elevated_color())
-                    .border(1.0, palette.border_color())
+                    .px(8.0)
+                    .py(7.0)
+                    .gap(10.0)
+                    .radius(6.0)
+                    .items_start()
+                    .fill(if idx % 2 == 0 {
+                        palette.elevated_color()
+                    } else {
+                        palette.bg()
+                    })
                     .on_press(move |s: &mut AppState| {
                         if let Some(at) = ref_opt {
                             if is_guest {
                                 s.navigate_to(at, true);
+                                s.highlight_tokens_in_passage(&click_tokens, match_case);
                             } else {
                                 s.open_beside(TabKind::Passage { at });
                             }
@@ -344,17 +408,35 @@ pub fn render_search(
                         }
                     })
                     .child(
-                        text(heading)
-                            .font(TextStyle::new(13.0, 600.0))
-                            .color(palette.accent_color()),
+                        text(short_ref)
+                            .w(if st.scope == SearchScope::All { 88.0 } else { 48.0 })
+                            .font(TextStyle::new(12.5, 600.0))
+                            .color(palette.accent_color())
+                            .truncate(),
                     )
                     .child(
-                        text(hit.snippet.clone())
-                            .w_full()
-                            .wrap()
-                            .font(TextStyle::new(13.0, 400.0).lh(19.0))
-                            .color(palette.fg()),
+                        col().grow(1.0).min_w(0.0).child(
+                            rich_text::render_search_snippet(
+                                &format!("search-snip-{}-{idx}", tab.id),
+                                &hit.snippet,
+                                &tokens,
+                                match_case,
+                                palette,
+                            ),
+                        ),
                     ),
+            );
+        }
+
+        if (st.hits.len() as i64) < st.total {
+            results = results.child(
+                row().w_full().py(10.0).justify_center().child(
+                    Button::new(format!("Show more ({} remaining)", st.total - st.hits.len() as i64))
+                        .variant(ButtonVariant::Neutral)
+                        .control_size(ControlSize::Small)
+                        .on_press(move |s: &mut AppState| s.load_more_search(is_guest))
+                        .build(kit),
+                ),
             );
         }
     }

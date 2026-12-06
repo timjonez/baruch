@@ -1,13 +1,14 @@
 //! Library view: dictionaries, lexicons, and topical works (BDB, Thayer,
-//! Webster 1828, Easton, Smith, Hitchcock, ATS, Nave, Torrey, Spurgeon, Josephus).
+//! Webster 1828, Easton, Smith, Hitchcock, ATS, Nave, Torrey, Spurgeon, Josephus)
+//! with a clean single-row module dropdown picker.
 
 use crate::icons;
 use crate::rich_text;
-use crate::state::{AppState, Tab};
+use crate::state::{AppState, Overlay, Tab};
 use crate::theme::Palette;
 use crate::views::{h_rule, overlays, v_rule};
 use rune::tok::TextStyle;
-use rune::{El, Tx, col, row, text};
+use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
 
 pub fn render_library(
@@ -18,26 +19,58 @@ pub fn render_library(
     kit: &Kit,
 ) -> El {
     let lib = &tab.library;
+    let active_mod_title = s
+        .dict_modules
+        .iter()
+        .find(|m| m.id == lib.module)
+        .map(|m| m.title.clone())
+        .unwrap_or_else(|| "Select dictionary".into());
 
-    let mut mod_bar = row().w_full().px(12.0).py(8.0).gap(4.0).wrap();
-
-    for m in &s.dict_modules {
-        let active = lib.module == m.id;
-        let mod_id = m.id.clone();
-        mod_bar = mod_bar.child(
-            Button::new(m.title.clone())
-                .variant(if active {
-                    ButtonVariant::Contrast
-                } else {
-                    ButtonVariant::Ghost
-                })
-                .control_size(ControlSize::Mini)
+    let top_bar = row()
+        .w_full()
+        .h(40.0)
+        .px(12.0)
+        .gap(8.0)
+        .center_y()
+        .fill(palette.bg())
+        .child(
+            Button::new(format!("{active_mod_title} ▾"))
+                .variant(ButtonVariant::Neutral)
+                .control_size(ControlSize::Small)
                 .on_press(move |s: &mut AppState| {
-                    s.select_library_module(&mod_id, is_guest);
+                    s.overlay = Overlay::LibraryModulePicker {
+                        for_guest: is_guest,
+                    };
                 })
-                .build(kit),
+                .build(kit)
+                .key(format!("lib-mod-btn-{}", tab.id)),
+        )
+        .child(
+            row()
+                .gap(4.0)
+                .child(
+                    Button::new("Prev")
+                        .variant(ButtonVariant::Ghost)
+                        .control_size(ControlSize::Mini)
+                        .icon(&icons::CHEVRON_LEFT)
+                        .disabled(lib.entry_index.is_none())
+                        .on_press(move |s: &mut AppState| {
+                            s.step_library_entry(false, is_guest);
+                        })
+                        .build(kit),
+                )
+                .child(
+                    Button::new("Next")
+                        .variant(ButtonVariant::Ghost)
+                        .control_size(ControlSize::Mini)
+                        .icon(&icons::CHEVRON_RIGHT)
+                        .disabled(lib.entry_index.is_none())
+                        .on_press(move |s: &mut AppState| {
+                            s.step_library_entry(true, is_guest);
+                        })
+                        .build(kit),
+                ),
         );
-    }
 
     let filter_input = TextInput::new(&lib.filter)
         .placeholder("Filter headwords…")
@@ -61,7 +94,7 @@ pub fn render_library(
         .min_h(0.0)
         .gap(2.0)
         .padding(8.0)
-        .scroll(rune::ScrollSpec::default());
+        .scroll(ScrollSpec::default());
 
     let cur_mod = lib.module.clone();
     for (idx, hit) in lib.hits.iter().enumerate() {
@@ -105,12 +138,6 @@ pub fn render_library(
 
     let col_w = s.effective_column_width();
     let article = if let (Some(hw), Some(body)) = (&lib.entry_headword, &lib.entry_body) {
-        let mod_title = s
-            .dict_modules
-            .iter()
-            .find(|m| m.id == lib.module)
-            .map(|m| m.title.clone())
-            .unwrap_or_else(|| lib.module.clone());
         let inner = col()
             .w_full()
             .max_w(col_w)
@@ -118,51 +145,17 @@ pub fn render_library(
             .py(20.0)
             .gap(12.0)
             .child(
-                row()
-                    .w_full()
-                    .justify_between()
-                    .center_y()
-                    .pb(4.0)
+                col()
+                    .gap(2.0)
                     .child(
-                        col()
-                            .gap(2.0)
-                            .child(
-                                text(hw.clone())
-                                    .font(
-                                        TextStyle::new(19.0, 600.0)
-                                            .family(rich_text::SERIF_FAMILY),
-                                    )
-                                    .color(palette.fg()),
-                            )
-                            .child(
-                                text(mod_title)
-                                    .font(TextStyle::new(12.0, 500.0))
-                                    .color(palette.muted_color()),
-                            ),
+                        text(hw.clone())
+                            .font(TextStyle::new(20.0, 600.0).family(rich_text::SERIF_FAMILY))
+                            .color(palette.fg()),
                     )
                     .child(
-                        row()
-                            .gap(4.0)
-                            .child(
-                                Button::new("Prev")
-                                    .variant(ButtonVariant::Ghost)
-                                    .control_size(ControlSize::Mini)
-                                    .icon(&icons::CHEVRON_LEFT)
-                                    .on_press(move |s: &mut AppState| {
-                                        s.step_library_entry(false, is_guest);
-                                    })
-                                    .build(kit),
-                            )
-                            .child(
-                                Button::new("Next")
-                                    .variant(ButtonVariant::Ghost)
-                                    .control_size(ControlSize::Mini)
-                                    .icon(&icons::CHEVRON_RIGHT)
-                                    .on_press(move |s: &mut AppState| {
-                                        s.step_library_entry(true, is_guest);
-                                    })
-                                    .build(kit),
-                            ),
+                        text(active_mod_title)
+                            .font(TextStyle::new(12.0, 500.0))
+                            .color(palette.muted_color()),
                     ),
             )
             .child(h_rule(palette))
@@ -182,7 +175,7 @@ pub fn render_library(
             .min_w(0.0)
             .min_h(0.0)
             .h_full()
-            .scroll(rune::ScrollSpec::default())
+            .scroll(ScrollSpec::default())
             .child(row().w_full().justify_center().child(inner))
     } else {
         col()
@@ -194,14 +187,13 @@ pub fn render_library(
             .gap(8.0)
             .child(
                 text("Library")
-                    .font(
-                        TextStyle::new(22.0, 600.0)
-                            .family(rich_text::SERIF_FAMILY),
-                    )
+                    .font(TextStyle::new(22.0, 600.0).family(rich_text::SERIF_FAMILY))
                     .color(palette.fg()),
             )
             .child(
                 text("Pick a dictionary, lexicon, or topical work above and choose an entry on the left.")
+                    .w_full()
+                    .wrap()
                     .font(TextStyle::new(13.5, 400.0))
                     .color(palette.muted_color()),
             )
@@ -212,7 +204,7 @@ pub fn render_library(
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(mod_bar)
+        .child(top_bar)
         .child(h_rule(palette))
         .child(
             row()

@@ -7,9 +7,9 @@ use crate::nav::{self, Ref, VerseRange};
 use crate::user_db::{self, Bookmark, Note, VerseMarks};
 use crate::workspace::TabKind;
 use bible_app_db::{
-    self as db, Baseline, Book, BookCount, ClickedDict, DictEntry, DictHit, DictModule,
-    LibraryHit, MatchMode, Occurrence, SearchScope, StrongDef, Verse, VerseFilter, WordGroup,
-    WordOpts, WordStats,
+    self as db, Baseline, Book, BookCount, ChapterCount, ClickedDict, DictEntry, DictHit,
+    DictModule, LibraryHit, MatchMode, Occurrence, SearchCursor, SearchScope, StrongDef, Verse,
+    VerseFilter, WordGroup, WordOpts, WordRow, WordStats, WordTarget,
 };
 use rune::TextEdit;
 use rusqlite::Connection;
@@ -49,6 +49,8 @@ pub struct SearchState {
     pub by_book: Vec<BookCount>,
     pub total: i64,
     pub hits: Vec<LibraryHit>,
+    pub cursor: Option<SearchCursor>,
+    pub query_tokens: Vec<String>,
     pub strongs_code: Option<String>,
     pub strongs_hits: Vec<Occurrence>,
     pub strongs_total: usize,
@@ -67,6 +69,8 @@ impl Default for SearchState {
             by_book: Vec::new(),
             total: 0,
             hits: Vec::new(),
+            cursor: None,
+            query_tokens: Vec::new(),
             strongs_code: None,
             strongs_hits: Vec::new(),
             strongs_total: 0,
@@ -99,12 +103,33 @@ impl Default for LibraryState {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum WordSortCol {
+    Word,
+    #[default]
+    Count,
+    PerK,
+    Keyness,
+    Strongs,
+}
+
+#[derive(Clone)]
+pub struct WordDetail {
+    pub row: WordRow,
+    pub chapters: Vec<ChapterCount>,
+    pub codes: Vec<(String, String, i64)>, // (code, lemma, count)
+    pub renderings: Vec<(String, i64)>,
+}
+
 #[derive(Clone)]
 pub struct WordStudyState {
     pub opts: WordOpts,
     pub stats: WordStats,
     pub loaded_range: Option<VerseRange>,
     pub selected_key: Option<String>,
+    pub sort_col: WordSortCol,
+    pub sort_desc: bool,
+    pub detail: Option<WordDetail>,
 }
 
 impl Default for WordStudyState {
@@ -114,8 +139,21 @@ impl Default for WordStudyState {
             stats: WordStats::default(),
             loaded_range: None,
             selected_key: None,
+            sort_col: WordSortCol::Count,
+            sort_desc: true,
+            detail: None,
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum WsPickTarget {
+    FromBook,
+    FromChapter,
+    FromVerse,
+    ToBook,
+    ToChapter,
+    ToVerse,
 }
 
 pub struct Tab {
@@ -271,8 +309,10 @@ pub enum Overlay {
         pos: [f32; 2],
     },
     WordStudyRangePicker {
-        is_end: bool,
-        picking_book: bool,
+        target: WsPickTarget,
+        for_guest: bool,
+    },
+    LibraryModulePicker {
         for_guest: bool,
     },
 }
@@ -290,10 +330,12 @@ pub struct AppState {
     pub split_ratio: f32,
     pub theme_override: Option<bool>,
     pub overlay: Overlay,
+    pub popover_drag: [f32; 2],
     pub toast: Option<String>,
     pub bookmarks_cache: Vec<Bookmark>,
     pub notes_cache: Vec<Note>,
     pub window_width: f32,
+    pub window_height: f32,
 }
 
 impl AppState {
@@ -349,10 +391,12 @@ impl AppState {
             split_ratio: 0.56,
             theme_override: None,
             overlay: Overlay::None,
+            popover_drag: [0.0, 0.0],
             toast: None,
             bookmarks_cache: Vec::new(),
             notes_cache: Vec::new(),
-            window_width: 1200.0,
+            window_width: 1280.0,
+            window_height: 840.0,
         };
         app.reload_marks_lists();
         app.ensure_active_loaded();
@@ -391,6 +435,7 @@ impl AppState {
 
     pub fn close_overlay(&mut self) {
         self.overlay = Overlay::None;
+        self.popover_drag = [0.0, 0.0];
     }
 
     pub fn reload_marks_lists(&mut self) {
@@ -646,6 +691,8 @@ impl AppState {
         let raw = tab.search.query.text.trim().to_string();
         tab.search.goto_ref = nav::parse_ref(&raw, &books, cur_ref);
         tab.search.hits.clear();
+        tab.search.cursor = None;
+        tab.search.query_tokens.clear();
         tab.search.strongs_hits.clear();
         tab.search.strongs_code = None;
         tab.search.strongs_total = 0;
@@ -736,6 +783,18 @@ impl AppState {
         else {
             return;
         };
+        tab.search.query_tokens = query_text
+            .split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-')
+            .filter(|t| {
+                !t.is_empty()
+                    && !matches!(
+                        t.to_ascii_uppercase().as_str(),
+                        "AND" | "OR" | "NOT"
+                    )
+                    && !t.to_ascii_uppercase().starts_with("NEAR")
+            })
+            .map(str::to_string)
+            .collect();
         let mut filter = VerseFilter::default();
         if let Some(b) = forced_book {
             filter.book = Some(b);
@@ -748,12 +807,271 @@ impl AppState {
             filter,
             chip,
             None,
-            db::DEFAULT_LIMIT,
+            80,
         ) {
             tab.search.hits = page.hits;
             tab.search.total = page.total;
             tab.search.by_book = page.by_book;
+            tab.search.cursor = Some(page.next);
         }
+    }
+
+    pub fn load_more_search(&mut self, for_guest: bool) {
+        let Some(db) = self.db.clone() else { return };
+        let cur_ref = self.active_ref();
+        let books = self.books.clone();
+        let tab = if for_guest {
+            match self.current_tab_mut().guest.as_deref_mut() {
+                Some(g) => g,
+                None => return,
+            }
+        } else {
+            self.current_tab_mut()
+        };
+        let Some(cursor) = tab.search.cursor else {
+            return;
+        };
+        let raw = tab.search.query.text.trim().to_string();
+        let (query_text, forced_book) = if let Some((lhs, rhs)) = raw.split_once('/') {
+            if let Some(r) = nav::parse_ref(&format!("{} 1:1", lhs.trim()), &books, cur_ref) {
+                (rhs.trim().to_string(), Some(r.book))
+            } else {
+                (raw, None)
+            }
+        } else {
+            (raw, None)
+        };
+        let Some(compiled) =
+            db::compile_query_with_case(&query_text, tab.search.mode, tab.search.match_case)
+        else {
+            return;
+        };
+        let mut filter = VerseFilter::default();
+        if let Some(b) = forced_book {
+            filter.book = Some(b);
+        }
+        let chip = forced_book.or(tab.search.book_chip);
+        if let Ok(page) = db::search_filtered(
+            &db,
+            &compiled,
+            tab.search.scope,
+            filter,
+            chip,
+            Some(cursor),
+            80,
+        ) {
+            tab.search.hits.extend(page.hits);
+            tab.search.cursor = Some(page.next);
+        }
+    }
+
+    /// Highlight occurrences of `tokens` inside the current passage tab's chapter layout.
+    pub fn highlight_tokens_in_passage(&mut self, tokens: &[String], match_case: bool) {
+        let tab = self.current_tab_mut();
+        let Some(ch) = &tab.chapter else { return };
+        let text = &ch.layout.text;
+        let hay = if match_case {
+            text.clone()
+        } else {
+            text.to_lowercase()
+        };
+        if hay.len() != text.len() {
+            return;
+        }
+        let mut ranges: Vec<(i32, i32)> = Vec::new();
+        for tok in tokens {
+            let needle = if match_case {
+                tok.clone()
+            } else {
+                tok.to_lowercase()
+            };
+            if needle.is_empty() {
+                continue;
+            }
+            let mut from = 0;
+            while let Some(rel) = hay[from..].find(&needle) {
+                let start_b = from + rel;
+                let end_b = start_b + needle.len();
+                let start_c = text[..start_b].chars().count() as i32;
+                let end_c = start_c + text[start_b..end_b].chars().count() as i32;
+                ranges.push((start_c, end_c));
+                from = end_b.max(start_b + 1);
+            }
+        }
+        tab.highlight_ranges = ranges;
+    }
+
+    pub fn delete_note(&mut self, at: Ref) {
+        let Some(udb) = &self.user_db else { return };
+        let _ = user_db::delete_note(udb, at);
+        self.reload_marks_lists();
+        self.invalidate_chapter_caches();
+        self.ensure_active_loaded();
+        self.set_toast(format!("Deleted note for {}", nav::format_ref(&self.books, at)));
+    }
+
+    pub fn toggle_word_study_sort(&mut self, col: WordSortCol, for_guest: bool) {
+        let tab = if for_guest {
+            match self.current_tab_mut().guest.as_deref_mut() {
+                Some(g) => g,
+                None => return,
+            }
+        } else {
+            self.current_tab_mut()
+        };
+        if tab.word_study.sort_col == col {
+            tab.word_study.sort_desc = !tab.word_study.sort_desc;
+        } else {
+            tab.word_study.sort_col = col;
+            tab.word_study.sort_desc = !matches!(col, WordSortCol::Word | WordSortCol::Strongs);
+        }
+    }
+
+    pub fn select_word_study_row(&mut self, key: &str, for_guest: bool) {
+        let Some(db) = self.db.clone() else { return };
+        let (range, opts, row_opt) = {
+            let tab = if for_guest {
+                match self.current_tab().guest.as_deref() {
+                    Some(g) => g,
+                    None => return,
+                }
+            } else {
+                self.current_tab()
+            };
+            let range = match tab.kind {
+                TabKind::WordStudy { range, .. } => range,
+                _ => return,
+            };
+            let row = tab
+                .word_study
+                .stats
+                .rows
+                .iter()
+                .find(|r| r.key == key)
+                .cloned();
+            (range, tab.word_study.opts, row)
+        };
+        let Some(row) = row_opt else { return };
+
+        let forms_vec: Vec<String> = if opts.group == WordGroup::Family {
+            db::family_forms(&db, &row.key).unwrap_or_else(|_| vec![row.key.clone()])
+        } else {
+            vec![row.key.clone()]
+        };
+        let target = match opts.group {
+            WordGroup::Strongs => WordTarget::Code(&row.key),
+            WordGroup::Form | WordGroup::Family => WordTarget::Forms(&forms_vec),
+        };
+        let chapters = db::word_distribution(&db, range.words(), target, opts).unwrap_or_default();
+        let mut codes = Vec::new();
+        for (c, cnt) in row.codes.iter().take(8) {
+            let gloss = if c.is_empty() || c == db::SUPPLIED {
+                String::new()
+            } else {
+                db::lookup_strongs(&db, c)
+                    .ok()
+                    .flatten()
+                    .map(|d| d.lemma)
+                    .unwrap_or_default()
+            };
+            codes.push((c.clone(), gloss, *cnt));
+        }
+        let renderings = if opts.group == WordGroup::Strongs {
+            db::code_renderings(&db, range.words(), &row.key).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+
+        // Highlight matching forms in the passage beside it
+        if for_guest {
+            let hl_tokens: Vec<String> = if opts.group == WordGroup::Strongs {
+                renderings.iter().map(|(w, _)| w.clone()).collect()
+            } else {
+                forms_vec.clone()
+            };
+            self.highlight_tokens_in_passage(&hl_tokens, false);
+        }
+
+        let tab = if for_guest {
+            match self.current_tab_mut().guest.as_deref_mut() {
+                Some(g) => g,
+                None => return,
+            }
+        } else {
+            self.current_tab_mut()
+        };
+        tab.word_study.selected_key = Some(key.to_string());
+        tab.word_study.detail = Some(WordDetail {
+            row,
+            chapters,
+            codes,
+            renderings,
+        });
+    }
+
+    pub fn apply_ws_pick(&mut self, target: WsPickTarget, value: u8, for_guest: bool) {
+        let Some(db) = self.db.clone() else { return };
+        let cur_range = {
+            let tab = if for_guest {
+                s_guest_or_none(self)
+            } else {
+                Some(self.current_tab())
+            };
+            match tab.map(|t| &t.kind) {
+                Some(TabKind::WordStudy { range, .. }) => *range,
+                _ => return,
+            }
+        };
+        let mut from = cur_range.from;
+        let mut to = cur_range.to;
+        match target {
+            WsPickTarget::FromBook => {
+                from = Ref {
+                    book: value,
+                    chapter: 1,
+                    verse: 1,
+                };
+            }
+            WsPickTarget::FromChapter => {
+                from.chapter = value;
+                from.verse = 1;
+            }
+            WsPickTarget::FromVerse => {
+                from.verse = value;
+            }
+            WsPickTarget::ToBook => {
+                let max_ch = db::max_chapter(&db, value).unwrap_or(1);
+                to = Ref {
+                    book: value,
+                    chapter: max_ch,
+                    verse: nav::END,
+                };
+            }
+            WsPickTarget::ToChapter => {
+                to.chapter = value;
+                to.verse = nav::END;
+            }
+            WsPickTarget::ToVerse => {
+                let max_v = db::max_verse(&db, to.book, to.chapter).unwrap_or(1);
+                to.verse = if value >= max_v { nav::END } else { value };
+            }
+        }
+        let key = |r: Ref| (r.book, r.chapter, r.verse);
+        if key(from) > key(to) {
+            if matches!(
+                target,
+                WsPickTarget::FromBook | WsPickTarget::FromChapter | WsPickTarget::FromVerse
+            ) {
+                to = Ref {
+                    verse: nav::END,
+                    ..from
+                };
+            } else {
+                from = Ref { verse: 1, ..to };
+            }
+        }
+        self.set_word_study_range(VerseRange { from, to }, for_guest);
+        self.close_overlay();
     }
 
     pub fn open_word_lookup(&mut self, word_idx: usize, rect: Option<[f32; 4]>) {
@@ -1368,17 +1686,21 @@ fn load_single_tab(
     }
 }
 
+fn s_guest_or_none(s: &AppState) -> Option<&Tab> {
+    s.current_tab().guest.as_deref()
+}
+
 pub fn word_group_label(g: WordGroup) -> &'static str {
     match g {
-        WordGroup::Form => "Forms",
-        WordGroup::Family => "Families",
-        WordGroup::Strongs => "Strong's",
+        WordGroup::Form => "Word",
+        WordGroup::Family => "Word family",
+        WordGroup::Strongs => "Strong’s number",
     }
 }
 
 pub fn baseline_label(b: Baseline) -> &'static str {
     match b {
-        Baseline::Book => "vs Book",
-        Baseline::Bible => "vs Bible",
+        Baseline::Book => "Compare with book",
+        Baseline::Bible => "Compare with Bible",
     }
 }

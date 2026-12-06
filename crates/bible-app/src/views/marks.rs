@@ -182,11 +182,27 @@ pub fn render_notes(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                                     .color(palette.accent_color()),
                             )
                             .child(
-                                Button::new("Open verse")
-                                    .variant(ButtonVariant::Ghost)
-                                    .control_size(ControlSize::Mini)
-                                    .on_press(move |s: &mut AppState| s.navigate_to(at, true))
-                                    .build(kit),
+                                row()
+                                    .gap(4.0)
+                                    .child(
+                                        Button::new("Open verse")
+                                            .variant(ButtonVariant::Ghost)
+                                            .control_size(ControlSize::Mini)
+                                            .on_press(move |s: &mut AppState| {
+                                                s.navigate_to(at, true);
+                                            })
+                                            .build(kit),
+                                    )
+                                    .child(
+                                        IconButton::new(&icons::CLOSE)
+                                            .variant(IconButtonVariant::GhostMuted)
+                                            .control_size(ControlSize::Mini)
+                                            .help("Delete note")
+                                            .on_press(move |s: &mut AppState| {
+                                                s.delete_note(at);
+                                            })
+                                            .build(kit),
+                                    ),
                             ),
                     )
                     .child(

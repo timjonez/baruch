@@ -152,6 +152,20 @@ fn scene_word_study(s: &mut AppState) {
         range: VerseRange::chapter(at.book, at.chapter),
         follow: true,
     });
+    let first_key = s
+        .current_tab()
+        .guest
+        .as_deref()
+        .and_then(|g| g.word_study.stats.rows.first())
+        .map(|r| r.key.clone());
+    if let Some(k) = first_key {
+        s.select_word_study_row(&k, true);
+    }
+}
+
+fn scene_word_lookup(s: &mut AppState) {
+    scene_light(s);
+    s.open_word_lookup(14, Some([440.0, 195.0, 52.0, 22.0]));
 }
 
 fn scene_shortcuts(s: &mut AppState) {
@@ -168,6 +182,7 @@ fn main() {
             ("split-mhc", scene_split_mhc),
             ("search", scene_search),
             ("word-study", scene_word_study),
+            ("word-lookup", scene_word_lookup),
             ("shortcuts", scene_shortcuts),
         ],
         ..AppSpec::new("Bible", (1220.0, 820.0), AppState::init, views::view)
@@ -216,7 +231,12 @@ mod headless_tests {
     #[test]
     fn opens_split_mhc_and_moves_to_tab() {
         let mut rt = make_runtime();
-        let (x, y) = rt.find("passage-open-mhc-1").expect("Henry button");
+        let (x, y) = rt.find("app-menu-btn").expect("App menu button");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+
+        let (x, y) = rt.find("study-mhc").expect("Matthew Henry menu item");
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(1.0 / 60.0);
