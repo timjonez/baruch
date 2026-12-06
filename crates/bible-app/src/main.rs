@@ -1,32 +1,344 @@
-mod app;
-mod callout;
-mod cite;
-mod column;
+//! Cross-platform KJV Bible reader and study library built with Rune.
+
 mod config;
-mod dict;
 mod history;
-mod launcher;
+mod icons;
 mod layout;
-mod marks;
-mod mhc;
 mod nav;
 mod occurrences;
-mod passage;
-mod picker;
-mod search;
-mod shell;
+mod rich_text;
 mod shortcuts;
-mod strongs;
+mod state;
 mod theme;
-mod tsk;
 mod tsk_parse;
 mod user_db;
-mod word_study;
+mod views;
 mod workspace;
 
+use nav::{Ref, VerseRange};
+use rune::{App, AppSpec, Key, KeyEvent, TextEdit, Tx};
+use state::{AppState, Overlay};
+use workspace::TabKind;
+
+fn on_key_capture(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    // Escape dismisses any open overlay first
+    if ev.key == Key::Escape && !matches!(s.overlay, Overlay::None) {
+        s.close_overlay();
+        return true;
+    }
+
+    // Primary-modifier (Ctrl on Linux/Windows, Cmd on macOS) shortcuts
+    if ev.is_command('l') {
+        let mut input = TextEdit::new("");
+        input.focused = true;
+        s.overlay = Overlay::GotoDialog { input };
+        return true;
+    }
+    if ev.is_command('f') {
+        s.open_search_with_query("", true);
+        return true;
+    }
+    if ev.is_command('t') {
+        s.new_tab(TabKind::Blank);
+        return true;
+    }
+    if ev.is_command('w') {
+        let idx = s.active_tab;
+        s.close_tab(idx);
+        return true;
+    }
+    if ev.is_command('d') {
+        let at = s.active_ref();
+        s.toggle_bookmark(at);
+        return true;
+    }
+    if ev.is_command('n') && ev.mods.shift {
+        let at = s.active_ref();
+        s.open_note_for(at);
+        return true;
+    }
+    if ev.is_command('=') || ev.is_command('+') {
+        s.change_font_size(true);
+        return true;
+    }
+    if ev.is_command('-') {
+        s.change_font_size(false);
+        return true;
+    }
+    if ev.is_command('?') || (ev.is_command('/') && ev.mods.shift) {
+        s.overlay = if matches!(s.overlay, Overlay::ShortcutsDialog) {
+            Overlay::None
+        } else {
+            Overlay::ShortcutsDialog
+        };
+        return true;
+    }
+
+    // Copy current verse with citation when no text selection and no input is focused
+    if ev.is_command('c') && !tx.text_focused() && tx.text_selection().is_none() {
+        let at = s.active_ref();
+        if let Some(txt) = s.copy_verse_citation(at) {
+            tx.copy(txt);
+            s.set_toast(format!("Copied {}", nav::format_ref(&s.books, at)));
+            return true;
+        }
+    }
+
+    // Alt+Left / Alt+Right for chapters; Alt+Shift+Left / Right for history
+    if ev.mods.alt && !ev.mods.ctrl && !ev.mods.cmd {
+        match ev.key {
+            Key::Left => {
+                if ev.mods.shift {
+                    s.history_back();
+                } else {
+                    s.step_chapter(false);
+                }
+                return true;
+            }
+            Key::Right => {
+                if ev.mods.shift {
+                    s.history_forward();
+                } else {
+                    s.step_chapter(true);
+                }
+                return true;
+            }
+            _ => {}
+        }
+    }
+
+    false
+}
+
+fn scene_light(s: &mut AppState) {
+    s.theme_override = Some(false);
+    s.navigate_to(
+        Ref {
+            book: 43, // John
+            chapter: 3,
+            verse: 16,
+        },
+        false,
+    );
+}
+
+fn scene_dark(s: &mut AppState) {
+    s.theme_override = Some(true);
+    s.navigate_to(
+        Ref {
+            book: 43, // John
+            chapter: 3,
+            verse: 16,
+        },
+        false,
+    );
+}
+
+fn scene_split_mhc(s: &mut AppState) {
+    scene_light(s);
+    let at = s.active_ref();
+    s.open_beside(TabKind::Mhc { at, follow: true });
+}
+
+fn scene_search(s: &mut AppState) {
+    scene_light(s);
+    s.open_search_with_query("light", true);
+}
+
+fn scene_word_study(s: &mut AppState) {
+    scene_light(s);
+    let at = s.active_ref();
+    s.open_beside(TabKind::WordStudy {
+        range: VerseRange::chapter(at.book, at.chapter),
+        follow: true,
+    });
+}
+
+fn scene_shortcuts(s: &mut AppState) {
+    scene_dark(s);
+    s.overlay = Overlay::ShortcutsDialog;
+}
+
 fn main() {
-    let id = std::env::var("BIBLE_APP_ID")
-        .unwrap_or_else(|_| "io.github.timjonez.bible-app".to_string());
-    let app = relm4::RelmApp::new(&id);
-    app.run::<app::App>(());
+    rune::prewarm_gpu();
+    App::new(AppSpec::<AppState> {
+        scenes: &[
+            ("light", scene_light),
+            ("dark", scene_dark),
+            ("split-mhc", scene_split_mhc),
+            ("search", scene_search),
+            ("word-study", scene_word_study),
+            ("shortcuts", scene_shortcuts),
+        ],
+        ..AppSpec::new("Bible", (1220.0, 820.0), AppState::init, views::view)
+    })
+    .on_key_capture(on_key_capture)
+    .run();
+}
+
+#[cfg(test)]
+mod headless_tests {
+    use super::*;
+    use rune::{Env, Mods, Runtime};
+
+    fn make_runtime() -> Runtime<AppState> {
+        let mut state = AppState::init();
+        state.navigate_to(
+            Ref {
+                book: 43, // John
+                chapter: 3,
+                verse: 16,
+            },
+            false,
+        );
+        let env = Env::new(false, 1.0);
+        let mut rt = Runtime::new(state, views::view, (1220.0, 820.0), env);
+        rt.frame(0.0);
+        rt
+    }
+
+    #[test]
+    fn renders_chapter_and_steps_to_next_chapter() {
+        let mut rt = make_runtime();
+        assert!(rt.presented("toolbar").is_some());
+        assert!(rt.presented("tab-strip").is_some());
+        assert!(rt.presented("workspace-single").is_some());
+
+        let (x, y) = rt.find("next-chapter").expect("next-chapter button");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+
+        assert_eq!(rt.state.active_ref().book, 43);
+        assert_eq!(rt.state.active_ref().chapter, 4);
+    }
+
+    #[test]
+    fn opens_split_mhc_and_moves_to_tab() {
+        let mut rt = make_runtime();
+        let (x, y) = rt.find("passage-open-mhc-1").expect("Henry button");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+
+        let left = rt.presented("split-left").expect("split-left").0;
+        let right = rt.presented("split-right").expect("split-right").0;
+        assert!(left[2] > 200.0, "left pane width {}", left[2]);
+        assert!(right[2] > 200.0, "right pane width {}", right[2]);
+        assert!(rt.presented("guest-header").is_some());
+
+        let (x, y) = rt.find("guest-move-tab").expect("Move to tab button");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+
+        assert_eq!(rt.state.tabs.len(), 2);
+        assert!(rt.state.current_tab().kind.is_mhc());
+    }
+
+    #[test]
+    fn opens_word_lookup_and_tsk_popovers() {
+        let mut rt = make_runtime();
+        if rt.state.db.is_none() {
+            return;
+        }
+        rt.state.open_word_lookup(0, None);
+        let mut rt2 = Runtime::new(rt.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt2.frame(0.0);
+        assert!(rt2.presented("word-lookup-popover").is_some());
+
+        rt2.state.close_overlay();
+        rt2.state.open_tsk_popover(0, None);
+        let mut rt3 = Runtime::new(rt2.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt3.frame(0.0);
+        assert!(rt3.presented("tsk-popover").is_some());
+    }
+
+    #[test]
+    fn search_and_word_study_populate_and_layout() {
+        let mut rt = make_runtime();
+        if rt.state.db.is_none() {
+            return;
+        }
+        rt.state.open_search_with_query("only begotten", true);
+        let guest = rt.state.current_tab().guest.as_ref().expect("search guest");
+        assert!(!guest.search.hits.is_empty(), "expected KJV hits");
+
+        rt.state.open_search_with_query("H430", true);
+        let guest = rt.state.current_tab().guest.as_ref().expect("strongs guest");
+        assert!(guest.search.strongs_total > 0, "expected H430 occurrences");
+
+        let at = rt.state.active_ref();
+        rt.state.open_beside(TabKind::WordStudy {
+            range: VerseRange::chapter(at.book, at.chapter),
+            follow: true,
+        });
+        let mut rt2 = Runtime::new(rt.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt2.frame(0.0);
+        let guest = rt2.state.current_tab().guest.as_ref().expect("ws guest");
+        assert!(guest.word_study.stats.words > 0);
+        assert!(!guest.word_study.stats.rows.is_empty());
+        assert!(rt2.presented("split-right").is_some());
+    }
+
+    #[test]
+    fn keyboard_shortcuts_and_overlays_work() {
+        let mut rt = make_runtime();
+        let initial_font = rt.state.config.font_size;
+
+        let mut tx = rune::Tx::default();
+        let cmd = Mods {
+            ctrl: true,
+            ..Mods::default()
+        };
+
+        // Ctrl++ increases font size
+        assert!(on_key_capture(
+            &mut rt.state,
+            &KeyEvent {
+                key: Key::Command('+'),
+                mods: cmd,
+            },
+            &mut tx
+        ));
+        assert!(rt.state.config.font_size > initial_font);
+
+        // Ctrl+? opens Shortcuts dialog
+        assert!(on_key_capture(
+            &mut rt.state,
+            &KeyEvent {
+                key: Key::Command('?'),
+                mods: cmd,
+            },
+            &mut tx
+        ));
+        let mut rt2 = Runtime::new(rt.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt2.frame(0.0);
+        assert!(rt2.presented("shortcuts-dialog").is_some());
+
+        // Escape dismisses it
+        assert!(on_key_capture(
+            &mut rt2.state,
+            &KeyEvent {
+                key: Key::Escape,
+                mods: Mods::default(),
+            },
+            &mut tx
+        ));
+        assert!(matches!(rt2.state.overlay, Overlay::None));
+
+        // Ctrl+T opens a Blank tab with launcher
+        assert!(on_key_capture(
+            &mut rt2.state,
+            &KeyEvent {
+                key: Key::Command('t'),
+                mods: cmd,
+            },
+            &mut tx
+        ));
+        let mut rt3 = Runtime::new(rt2.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt3.frame(0.0);
+        assert_eq!(rt3.state.tabs.len(), 2);
+        assert!(rt3.presented("blank-launcher").is_some());
+    }
 }

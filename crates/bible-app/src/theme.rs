@@ -1,19 +1,13 @@
-//! Window and reading colors.
+//! Cross-platform window and reading colors for Rune.
 //!
-//! On Omarchy the palette is `colors.toml` from the current theme
-//! (`$XDG_STATE_HOME/omarchy/current/theme/colors.toml`). `omarchy theme set`
-//! replaces that directory; the app reloads when it changes.
-//! `BIBLE_APP_THEME` can point at another `colors.toml`.
-//! Without either file, chrome stays with libadwaita and the reading colors
-//! follow its dark/light scheme and accent.
+//! Supports:
+//! - Optional `BIBLE_APP_THEME` path to an Omarchy-style `colors.toml`
+//! - Omarchy current theme (`$XDG_STATE_HOME/omarchy/current/theme/colors.toml`) on Linux
+//! - Automatic OS light/dark fallback (`cx.system_dark()`) with refined warm book-reading palettes
 
-use adw::prelude::*;
-use relm4::{adw, gtk};
-use std::cell::{Cell, RefCell};
+use rune::Color;
+use rune_kit::{Kit, PaletteSeed};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
-use std::sync::Mutex;
-use std::time::Duration;
 
 const MIN_INK: f32 = 3.0;
 const MIN_FILL: f32 = 4.5;
@@ -21,8 +15,7 @@ const MIN_FILL: f32 = 4.5;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Palette {
     pub dark: bool,
-    /// Recolor window chrome from this palette. False follows libadwaita.
-    pub chrome: bool,
+    pub custom: bool,
     pub background: String,
     pub foreground: String,
     pub accent: String,
@@ -42,249 +35,180 @@ pub struct Palette {
     pub warning_fg: String,
 }
 
-pub struct Watch {
-    _provider: gtk::CssProvider,
-    _monitors: Vec<gtk::gio::FileMonitor>,
-    _reload: Rc<Reload>,
-}
-
-static CURRENT: Mutex<Option<Palette>> = Mutex::new(None);
-
-pub fn current() -> Palette {
-    CURRENT
-        .lock()
-        .expect("theme lock")
-        .clone()
-        .unwrap_or_else(adwaita_dark)
-}
-
-struct Reload {
-    gen: Cell<u64>,
-    slot: RefCell<Option<gtk::gio::FileMonitor>>,
-    provider: gtk::CssProvider,
-    on_change: Box<dyn Fn()>,
-}
-
-impl Reload {
-    fn kick(self: &Rc<Self>) {
-        let n = self.gen.get().wrapping_add(1);
-        self.gen.set(n);
-        let this = Rc::clone(self);
-        gtk::glib::timeout_add_local(Duration::from_millis(200), move || {
-            if this.gen.get() != n {
-                return gtk::glib::ControlFlow::Break;
-            }
-            match publish(&this.provider, true) {
-                Publish::Changed => (this.on_change)(),
-                Publish::Same => {}
-                Publish::Wait => {
-                    let retry = Rc::clone(&this);
-                    gtk::glib::timeout_add_local(Duration::from_millis(300), move || {
-                        if retry.gen.get() != n {
-                            return gtk::glib::ControlFlow::Break;
-                        }
-                        if publish(&retry.provider, false) == Publish::Changed {
-                            (retry.on_change)();
-                        }
-                        gtk::glib::ControlFlow::Break
-                    });
+impl Palette {
+    pub fn resolve(system_dark: bool, override_dark: Option<bool>) -> Self {
+        if let Some(path) = theme_override_path() {
+            if path.is_file() {
+                if let Some(palette) = read_palette(&path) {
+                    return palette;
                 }
             }
-            let rearm = Rc::clone(&this);
-            gtk::glib::idle_add_local(move || {
-                arm_color_file(&rearm);
-                gtk::glib::ControlFlow::Break
-            });
-            gtk::glib::ControlFlow::Break
-        });
-    }
-}
-
-pub fn install(on_change: impl Fn() + 'static) -> Watch {
-    let provider = gtk::CssProvider::new();
-    if let Some(display) = gtk::gdk::Display::default() {
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk::STYLE_PROVIDER_PRIORITY_USER + 50,
-        );
-    }
-
-    let reload = Rc::new(Reload {
-        gen: Cell::new(0),
-        slot: RefCell::new(None),
-        provider: provider.clone(),
-        on_change: Box::new(on_change),
-    });
-    arm_color_file(&reload);
-    let monitors = arm_directories(&reload);
-    let style = adw::StyleManager::default();
-    let on_dark = Rc::clone(&reload);
-    style.connect_dark_notify(move |_| on_dark.kick());
-    let on_accent = Rc::clone(&reload);
-    style.connect_accent_color_notify(move |_| on_accent.kick());
-
-    publish(&provider, false);
-
-    Watch {
-        _provider: provider,
-        _monitors: monitors,
-        _reload: reload,
-    }
-}
-
-pub fn paint_buffer(buffer: &gtk::TextBuffer) {
-    let palette = current();
-    set_fg(buffer, "verse-num", &palette.muted);
-    set_fg(buffer, "note", &palette.dim);
-    set_fg(buffer, "note-mark", &palette.dim);
-    set_fg(buffer, "apparatus", &palette.muted);
-    set_fg(buffer, "xref", &palette.accent);
-    set_fg(buffer, "cite", &palette.accent);
-    set_fg(buffer, "mhc-num", &palette.accent);
-    set_fg(buffer, "tsk-sup", &palette.accent);
-    set_fg(buffer, "lemma", &palette.dim);
-    set_fg(buffer, "current-verse", &palette.accent);
-    set_bg(buffer, "search-hit", &palette.yellow, 0.45);
-    set_bg(buffer, "hl-gold", &palette.yellow, 0.34);
-    set_bg(buffer, "hl-green", &palette.green, 0.30);
-    set_bg(buffer, "hl-blue", &palette.blue, 0.30);
-    set_bg(buffer, "hl-rose", &palette.red, 0.26);
-    set_bg(buffer, "user-note", &palette.magenta, 0.34);
-    set_underline(buffer, "user-bookmark", &palette.orange);
-    set_underline(buffer, crate::passage::WORD_HOVER_TAG, &palette.muted);
-    set_bg(buffer, crate::passage::WORD_OPEN_TAG, &palette.accent, 0.24);
-    set_bg(
-        buffer,
-        crate::passage::WORD_STUDY_TAG,
-        &palette.accent,
-        0.16,
-    );
-    set_underline(buffer, crate::passage::WORD_STUDY_TAG, &palette.accent);
-    set_underline(buffer, crate::passage::WORD_OPEN_TAG, &palette.accent);
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Publish {
-    Changed,
-    Same,
-    Wait,
-}
-
-fn publish(provider: &gtk::CssProvider, sticky: bool) -> Publish {
-    let Some(palette) = load(sticky) else {
-        return Publish::Wait;
-    };
-    let mut guard = CURRENT.lock().expect("theme lock");
-    if guard.as_ref() == Some(&palette) {
-        return Publish::Same;
-    }
-    let css = if palette.chrome {
-        format!("{}{SURFACE_CSS}", chrome_css(&palette))
-    } else {
-        SURFACE_CSS.to_string()
-    };
-    let scheme = if palette.chrome {
-        if palette.dark {
-            adw::ColorScheme::ForceDark
+        }
+        let colors = omarchy_colors_file();
+        if colors.is_file() {
+            if let Some(palette) = read_palette(&colors) {
+                return palette;
+            }
+        }
+        let dark = override_dark.unwrap_or(system_dark);
+        if dark {
+            default_dark()
         } else {
-            adw::ColorScheme::ForceLight
-        }
-    } else {
-        adw::ColorScheme::Default
-    };
-    *guard = Some(palette);
-    drop(guard);
-    provider.load_from_string(&css);
-    let style = adw::StyleManager::default();
-    if style.color_scheme() != scheme {
-        style.set_color_scheme(scheme);
-    }
-    Publish::Changed
-}
-
-fn load(sticky: bool) -> Option<Palette> {
-    if let Some(path) = theme_override_path() {
-        if path.is_file() {
-            if let Some(palette) = read_palette(&path) {
-                return Some(palette);
-            }
-            if sticky {
-                return None;
-            }
+            default_light()
         }
     }
-    let colors = omarchy_colors_file();
-    if let Some(palette) = read_palette(&colors) {
-        return Some(palette);
+
+    pub fn to_kit(&self) -> Kit {
+        Kit::from_palette(PaletteSeed {
+            bg: self.bg(),
+            fg: self.fg(),
+            accent: self.accent_color(),
+        })
     }
-    if sticky && omarchy_current_dir().is_dir() {
-        if let Some(palette) = CURRENT.lock().expect("theme lock").clone() {
-            if palette.chrome {
-                return None;
-            }
+
+    pub fn bg(&self) -> Color {
+        parse_hex(&self.background, 1.0)
+    }
+
+    pub fn fg(&self) -> Color {
+        parse_hex(&self.foreground, 1.0)
+    }
+
+    pub fn accent_color(&self) -> Color {
+        parse_hex(&self.accent, 1.0)
+    }
+
+    pub fn accent_fg_color(&self) -> Color {
+        parse_hex(&self.accent_fg, 1.0)
+    }
+
+    pub fn muted_color(&self) -> Color {
+        parse_hex(&self.muted, 1.0)
+    }
+
+    pub fn dim_color(&self) -> Color {
+        parse_hex(&self.dim, 1.0)
+    }
+
+    pub fn header_color(&self) -> Color {
+        parse_hex(&self.header, 1.0)
+    }
+
+    pub fn elevated_color(&self) -> Color {
+        parse_hex(&self.elevated, 1.0)
+    }
+
+    pub fn border_color(&self) -> Color {
+        parse_hex(&self.foreground, if self.dark { 0.14 } else { 0.12 })
+    }
+
+    pub fn highlight_color(&self, name: &str) -> Color {
+        match name {
+            "gold" => parse_hex(&self.yellow, 0.34),
+            "green" => parse_hex(&self.green, 0.30),
+            "blue" => parse_hex(&self.blue, 0.30),
+            "rose" => parse_hex(&self.red, 0.26),
+            _ => parse_hex(&self.yellow, 0.34),
         }
     }
-    Some(desktop())
+
+    pub fn search_hit_bg(&self) -> Color {
+        parse_hex(&self.yellow, 0.45)
+    }
+
+    pub fn note_wash_bg(&self) -> Color {
+        parse_hex(&self.magenta, 0.34)
+    }
+
+    pub fn bookmark_underline(&self) -> Color {
+        parse_hex(&self.orange, 1.0)
+    }
+
+    pub fn word_open_bg(&self) -> Color {
+        parse_hex(&self.accent, 0.24)
+    }
+
+    pub fn word_study_bg(&self) -> Color {
+        parse_hex(&self.accent, 0.16)
+    }
+
+    pub fn yellow_color(&self) -> Color {
+        parse_hex(&self.yellow, 1.0)
+    }
+
+    pub fn green_color(&self) -> Color {
+        parse_hex(&self.green, 1.0)
+    }
+
+    pub fn blue_color(&self) -> Color {
+        parse_hex(&self.blue, 1.0)
+    }
+
+    pub fn red_color(&self) -> Color {
+        parse_hex(&self.red, 1.0)
+    }
+
+    pub fn orange_color(&self) -> Color {
+        parse_hex(&self.orange, 1.0)
+    }
+
+    pub fn magenta_color(&self) -> Color {
+        parse_hex(&self.magenta, 1.0)
+    }
 }
 
-fn desktop() -> Palette {
-    let style = adw::StyleManager::default();
-    let dark = style.is_dark();
-    let accent = hex_from_rgba(&style.accent_color_rgba());
-    let mut palette = if dark {
-        adwaita_dark()
-    } else {
-        adwaita_light()
-    };
-    palette.accent = ensure(&accent, &palette.background, MIN_INK);
-    palette.accent_fg = on_fill(&palette.accent, &palette.background, &palette.foreground);
-    palette.chrome = false;
-    palette
+pub fn parse_hex(hex: &str, alpha: f32) -> Color {
+    let (r, g, b) = hex_rgb(hex).unwrap_or((128, 128, 128));
+    Color {
+        r: f32::from(r) / 255.0,
+        g: f32::from(g) / 255.0,
+        b: f32::from(b) / 255.0,
+        a: alpha,
+    }
 }
 
-fn adwaita_dark() -> Palette {
+pub fn default_dark() -> Palette {
     Palette {
         dark: true,
-        chrome: false,
-        background: "#241f31".into(),
-        foreground: "#ffffff".into(),
-        accent: "#1c71d8".into(),
-        accent_fg: "#ffffff".into(),
-        muted: "#9a9996".into(),
-        dim: "#77767b".into(),
-        header: "#241f31".into(),
-        elevated: "#3d3846".into(),
-        yellow: "#e5a50a".into(),
-        green: "#57e389".into(),
-        blue: "#62a0ea".into(),
-        red: "#ed333b".into(),
-        orange: "#c64600".into(),
-        magenta: "#c061cb".into(),
-        destructive_fg: "#ffffff".into(),
-        success_fg: "#ffffff".into(),
+        custom: false,
+        background: "#1c1b22".into(),
+        foreground: "#ebe9e4".into(),
+        accent: "#6ea8fe".into(),
+        accent_fg: "#141416".into(),
+        muted: "#9d9b95".into(),
+        dim: "#77756f".into(),
+        header: "#16151b".into(),
+        elevated: "#26252e".into(),
+        yellow: "#e5b84c".into(),
+        green: "#57d98c".into(),
+        blue: "#6ea8fe".into(),
+        red: "#f0656d".into(),
+        orange: "#e88d4f".into(),
+        magenta: "#d28ae0".into(),
+        destructive_fg: "#141416".into(),
+        success_fg: "#141416".into(),
         warning_fg: "#141416".into(),
     }
 }
 
-fn adwaita_light() -> Palette {
+pub fn default_light() -> Palette {
     Palette {
         dark: false,
-        chrome: false,
-        background: "#ffffff".into(),
-        foreground: "#1e1e1e".into(),
-        accent: "#1c71d8".into(),
+        custom: false,
+        background: "#fbfaf7".into(),
+        foreground: "#1e1d1a".into(),
+        accent: "#1f5fbf".into(),
         accent_fg: "#ffffff".into(),
-        muted: "#5e5c64".into(),
-        dim: "#77767b".into(),
-        header: "#ffffff".into(),
-        elevated: "#f6f5f4".into(),
-        yellow: "#e5a50a".into(),
-        green: "#2ec27e".into(),
-        blue: "#1c71d8".into(),
-        red: "#e01b24".into(),
-        orange: "#c64600".into(),
-        magenta: "#c061cb".into(),
+        muted: "#5f5d57".into(),
+        dim: "#76746d".into(),
+        header: "#f3f1ec".into(),
+        elevated: "#ffffff".into(),
+        yellow: "#d99b06".into(),
+        green: "#259f63".into(),
+        blue: "#1f5fbf".into(),
+        red: "#cc2936".into(),
+        orange: "#c65000".into(),
+        magenta: "#9b42b8".into(),
         destructive_fg: "#ffffff".into(),
         success_fg: "#ffffff".into(),
         warning_fg: "#141416".into(),
@@ -293,10 +217,6 @@ fn adwaita_light() -> Palette {
 
 fn omarchy_colors_file() -> PathBuf {
     state_dir().join("omarchy/current/theme/colors.toml")
-}
-
-fn omarchy_current_dir() -> PathBuf {
-    state_dir().join("omarchy/current")
 }
 
 fn state_dir() -> PathBuf {
@@ -358,7 +278,7 @@ pub fn palette_from_toml(text: &str) -> Option<Palette> {
     let magenta = color_key(table, "magenta").unwrap_or_else(|| red.clone());
     Some(Palette {
         dark,
-        chrome: true,
+        custom: true,
         background: background.clone(),
         foreground: foreground.clone(),
         accent: accent.clone(),
@@ -377,217 +297,6 @@ pub fn palette_from_toml(text: &str) -> Option<Palette> {
         success_fg: on_fill(&green, &background, &foreground),
         warning_fg: on_fill(&yellow, &background, &foreground),
     })
-}
-
-pub fn chrome_css(palette: &Palette) -> String {
-    let shade = if palette.dark { 0.42 } else { 0.14 };
-    let border = if palette.dark { 0.16 } else { 0.12 };
-    let p = palette;
-    format!(
-        r#"
-@define-color accent_bg_color {accent};
-@define-color accent_fg_color {accent_fg};
-@define-color accent_color {accent};
-@define-color window_bg_color {bg};
-@define-color window_fg_color {fg};
-@define-color view_bg_color {bg};
-@define-color view_fg_color {fg};
-@define-color headerbar_bg_color {header};
-@define-color headerbar_fg_color {fg};
-@define-color headerbar_backdrop_color {header};
-@define-color headerbar_shade_color alpha(#000000, {shade:.2});
-@define-color headerbar_darker_shade_color alpha(#000000, {shade:.2});
-@define-color headerbar_border_color alpha({fg}, {border:.2});
-@define-color sidebar_bg_color {header};
-@define-color sidebar_fg_color {fg};
-@define-color sidebar_backdrop_color {header};
-@define-color sidebar_shade_color alpha(#000000, {shade:.2});
-@define-color sidebar_border_color alpha({fg}, {border:.2});
-@define-color card_bg_color {elevated};
-@define-color card_fg_color {fg};
-@define-color card_shade_color alpha(#000000, {shade:.2});
-@define-color popover_bg_color {elevated};
-@define-color popover_fg_color {fg};
-@define-color popover_shade_color alpha(#000000, {shade:.2});
-@define-color dialog_bg_color {bg};
-@define-color dialog_fg_color {fg};
-@define-color shade_color alpha(#000000, {shade:.2});
-@define-color destructive_bg_color {red};
-@define-color destructive_fg_color {destructive_fg};
-@define-color success_bg_color {green};
-@define-color success_fg_color {success_fg};
-@define-color warning_bg_color {yellow};
-@define-color warning_fg_color {warning_fg};
-@define-color error_bg_color {red};
-@define-color error_fg_color {destructive_fg};
-@define-color borders alpha({fg}, {border:.2});
-
-window {{
-  --accent-bg-color: {accent};
-  --accent-fg-color: {accent_fg};
-  --accent-color: {accent};
-  --window-bg-color: {bg};
-  --window-fg-color: {fg};
-  --view-bg-color: {bg};
-  --view-fg-color: {fg};
-  --headerbar-bg-color: {header};
-  --headerbar-fg-color: {fg};
-  --sidebar-bg-color: {header};
-  --sidebar-fg-color: {fg};
-  --card-bg-color: {elevated};
-  --card-fg-color: {fg};
-  --popover-bg-color: {elevated};
-  --popover-fg-color: {fg};
-  --dialog-bg-color: {bg};
-  --dialog-fg-color: {fg};
-  --destructive-bg-color: {red};
-  --destructive-fg-color: {destructive_fg};
-  --success-bg-color: {green};
-  --success-fg-color: {success_fg};
-  --warning-bg-color: {yellow};
-  --warning-fg-color: {warning_fg};
-  --error-bg-color: {red};
-  --error-fg-color: {destructive_fg};
-}}
-"#,
-        accent = p.accent,
-        accent_fg = p.accent_fg,
-        bg = p.background,
-        fg = p.foreground,
-        header = p.header,
-        elevated = p.elevated,
-        red = p.red,
-        green = p.green,
-        yellow = p.yellow,
-        destructive_fg = p.destructive_fg,
-        success_fg = p.success_fg,
-        warning_fg = p.warning_fg,
-        shade = shade,
-        border = border,
-    )
-}
-
-const SURFACE_CSS: &str = r#"
-textview {
-  background-color: var(--view-bg-color);
-  color: var(--view-fg-color);
-}
-textview text {
-  color: var(--view-fg-color);
-}
-textview text selection {
-  background-color: color-mix(in srgb, var(--accent-bg-color) 32%, transparent);
-  color: var(--view-fg-color);
-}
-"#;
-
-fn arm_directories(reload: &Rc<Reload>) -> Vec<gtk::gio::FileMonitor> {
-    let mut monitors = Vec::new();
-    let mut dirs = Vec::new();
-    let current = omarchy_current_dir();
-    if current.is_dir() {
-        dirs.push(current);
-    }
-    if let Some(path) = theme_override_path() {
-        if let Some(parent) = path.parent() {
-            if parent.is_dir() {
-                dirs.push(parent.to_path_buf());
-            }
-        }
-    }
-    for dir in dirs {
-        let file = gtk::gio::File::for_path(&dir);
-        let Ok(monitor) = file.monitor_directory(
-            gtk::gio::FileMonitorFlags::WATCH_MOVES,
-            None::<&gtk::gio::Cancellable>,
-        ) else {
-            continue;
-        };
-        let reload = Rc::clone(reload);
-        monitor.connect_changed(move |_, file, other, _| {
-            if event_is_theme(file) || other.is_some_and(event_is_theme) {
-                reload.kick();
-            }
-        });
-        monitors.push(monitor);
-    }
-    monitors
-}
-
-fn arm_color_file(reload: &Rc<Reload>) {
-    // In-place edits. Directory monitors catch `omarchy theme set` replacing the folder.
-    // The override wins when it is set; otherwise watch the Omarchy file.
-    let path = if let Some(path) = theme_override_path().filter(|path| path.is_file()) {
-        Some(path)
-    } else {
-        let omarchy = omarchy_colors_file();
-        if omarchy.is_file() {
-            Some(omarchy)
-        } else {
-            None
-        }
-    };
-    let Some(path) = path else {
-        reload.slot.borrow_mut().take();
-        return;
-    };
-    let file = gtk::gio::File::for_path(&path);
-    let Ok(monitor) = file.monitor_file(
-        gtk::gio::FileMonitorFlags::NONE,
-        None::<&gtk::gio::Cancellable>,
-    ) else {
-        reload.slot.borrow_mut().take();
-        return;
-    };
-    let kick = Rc::clone(reload);
-    monitor.connect_changed(move |_, _, _, event| {
-        if event == gtk::gio::FileMonitorEvent::Changed
-            || event == gtk::gio::FileMonitorEvent::ChangesDoneHint
-            || event == gtk::gio::FileMonitorEvent::Created
-            || event == gtk::gio::FileMonitorEvent::Deleted
-        {
-            kick.kick();
-        }
-    });
-    *reload.slot.borrow_mut() = Some(monitor);
-}
-
-fn event_is_theme(file: &gtk::gio::File) -> bool {
-    let Some(path) = file.path() else {
-        return false;
-    };
-    if theme_override_path().is_some_and(|override_path| path == override_path) {
-        return true;
-    }
-    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    name == "colors.toml" || name == "theme" || name == "theme.name"
-}
-
-fn set_fg(buffer: &gtk::TextBuffer, name: &str, color: &str) {
-    let Some(tag) = buffer.tag_table().lookup(name) else {
-        return;
-    };
-    tag.set_foreground(Some(color));
-}
-
-fn set_bg(buffer: &gtk::TextBuffer, name: &str, hex: &str, alpha: f32) {
-    let Some(tag) = buffer.tag_table().lookup(name) else {
-        return;
-    };
-    let Ok(mut color) = gtk::gdk::RGBA::parse(hex) else {
-        return;
-    };
-    color.set_alpha(alpha);
-    tag.set_background_rgba(Some(&color));
-}
-
-fn set_underline(buffer: &gtk::TextBuffer, name: &str, hex: &str) {
-    let Some(tag) = buffer.tag_table().lookup(name) else {
-        return;
-    };
-    if let Ok(color) = gtk::gdk::RGBA::parse(hex) {
-        tag.set_underline_rgba(Some(&color));
-    }
 }
 
 fn color_key(table: &toml::map::Map<String, toml::Value>, key: &str) -> Option<String> {
@@ -618,16 +327,6 @@ fn hex_rgb(hex: &str) -> Option<(u8, u8, u8)> {
         ((n >> 8) & 0xff) as u8,
         (n & 0xff) as u8,
     ))
-}
-
-fn hex_from_rgba(color: &gtk::gdk::RGBA) -> String {
-    let channel = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    format!(
-        "#{:02x}{:02x}{:02x}",
-        channel(color.red()),
-        channel(color.green()),
-        channel(color.blue())
-    )
 }
 
 fn channel_linear(c: u8) -> f32 {
@@ -727,21 +426,16 @@ blue = "#1a1a1a"
 "##;
 
     #[test]
-    fn catppuccin_palette_recolors_chrome_and_keeps_accent_readable() {
+    fn catppuccin_palette_keeps_accent_readable() {
         let palette = palette_from_toml(CATPPUCCIN).unwrap();
         assert!(palette.dark);
-        assert!(palette.chrome);
+        assert!(palette.custom);
         assert_eq!(palette.background, "#1e1e2e");
         assert_eq!(palette.accent, "#89b4fa");
         assert_eq!(palette.header, "#161622");
         assert_eq!(palette.elevated, "#313244");
         assert!(contrast(&palette.accent_fg, &palette.accent) >= MIN_FILL);
         assert!(contrast(&palette.muted, &palette.background) >= MIN_INK);
-        let css = chrome_css(&palette);
-        assert!(css.contains("@define-color accent_bg_color #89b4fa;"));
-        assert!(css.contains("--window-bg-color: #1e1e2e;"));
-        assert!(css.contains("--headerbar-bg-color: #161622;"));
-        assert!(css.contains("--popover-bg-color: #313244;"));
     }
 
     #[test]

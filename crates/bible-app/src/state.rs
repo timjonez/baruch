@@ -1,0 +1,1384 @@
+//! Application state and domain actions for the Rune Bible reader.
+
+use crate::config;
+use crate::history::History;
+use crate::layout::{self, ChapterLayout, LayoutOpts};
+use crate::nav::{self, Ref, VerseRange};
+use crate::user_db::{self, Bookmark, Note, VerseMarks};
+use crate::workspace::TabKind;
+use bible_app_db::{
+    self as db, Baseline, Book, BookCount, ClickedDict, DictEntry, DictHit, DictModule,
+    LibraryHit, MatchMode, Occurrence, SearchScope, StrongDef, Verse, VerseFilter, WordGroup,
+    WordOpts, WordStats,
+};
+use rune::TextEdit;
+use rusqlite::Connection;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+pub const MHC_MODULE: &str = "MHC";
+pub const TSK_MODULE: &str = "TSK";
+
+#[derive(Clone)]
+pub struct ChapterCache {
+    pub book: u8,
+    pub chapter: u8,
+    pub paragraphs: bool,
+    pub interlinear: bool,
+    pub verses: Vec<Verse>,
+    pub layout: ChapterLayout,
+    pub marks: HashMap<u8, VerseMarks>,
+    pub mhc_verses: Vec<u8>,
+    pub tsk_verses: Vec<u8>,
+}
+
+#[derive(Clone, Default)]
+pub struct StudyCache {
+    pub at: Option<Ref>,
+    pub title: String,
+    pub sections: Vec<(u8, String, String)>, // (verse, heading, body)
+}
+
+#[derive(Clone)]
+pub struct SearchState {
+    pub query: TextEdit,
+    pub scope: SearchScope,
+    pub mode: MatchMode,
+    pub match_case: bool,
+    pub book_chip: Option<u8>,
+    pub by_book: Vec<BookCount>,
+    pub total: i64,
+    pub hits: Vec<LibraryHit>,
+    pub strongs_code: Option<String>,
+    pub strongs_hits: Vec<Occurrence>,
+    pub strongs_total: usize,
+    pub goto_ref: Option<Ref>,
+    pub selected: usize,
+}
+
+impl Default for SearchState {
+    fn default() -> Self {
+        Self {
+            query: TextEdit::new(""),
+            scope: SearchScope::Kjv,
+            mode: MatchMode::Phrase,
+            match_case: false,
+            book_chip: None,
+            by_book: Vec::new(),
+            total: 0,
+            hits: Vec::new(),
+            strongs_code: None,
+            strongs_hits: Vec::new(),
+            strongs_total: 0,
+            goto_ref: None,
+            selected: 0,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct LibraryState {
+    pub module: String,
+    pub filter: TextEdit,
+    pub hits: Vec<DictHit>,
+    pub entry_index: Option<i32>,
+    pub entry_headword: Option<String>,
+    pub entry_body: Option<String>,
+}
+
+impl Default for LibraryState {
+    fn default() -> Self {
+        Self {
+            module: String::new(),
+            filter: TextEdit::new(""),
+            hits: Vec::new(),
+            entry_index: None,
+            entry_headword: None,
+            entry_body: None,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct WordStudyState {
+    pub opts: WordOpts,
+    pub stats: WordStats,
+    pub loaded_range: Option<VerseRange>,
+    pub selected_key: Option<String>,
+}
+
+impl Default for WordStudyState {
+    fn default() -> Self {
+        Self {
+            opts: WordOpts::default(),
+            stats: WordStats::default(),
+            loaded_range: None,
+            selected_key: None,
+        }
+    }
+}
+
+pub struct Tab {
+    pub id: u64,
+    pub kind: TabKind,
+    pub guest: Option<Box<Tab>>,
+    pub history: History<Ref>,
+    pub chapter: Option<ChapterCache>,
+    pub mhc: StudyCache,
+    pub tsk: StudyCache,
+    pub search: SearchState,
+    pub library: LibraryState,
+    pub word_study: WordStudyState,
+    pub note_editor: TextEdit,
+    pub highlight_ranges: Vec<(i32, i32)>,
+}
+
+impl Tab {
+    pub fn new(id: u64, kind: TabKind) -> Self {
+        let initial = kind.at().unwrap_or(Ref {
+            book: 1,
+            chapter: 1,
+            verse: 1,
+        });
+        let history = History::new(initial);
+        Self {
+            id,
+            kind,
+            guest: None,
+            history,
+            chapter: None,
+            mhc: StudyCache::default(),
+            tsk: StudyCache::default(),
+            search: SearchState::default(),
+            library: LibraryState::default(),
+            word_study: WordStudyState::default(),
+            note_editor: TextEdit::new(""),
+            highlight_ranges: Vec::new(),
+        }
+    }
+
+    pub fn title(&self, books: &[Book]) -> String {
+        match &self.kind {
+            TabKind::Passage { at } => nav::format_chapter(books, at.book, at.chapter),
+            TabKind::Mhc { at, .. } => {
+                format!("Henry · {}", nav::format_chapter(books, at.book, at.chapter))
+            }
+            TabKind::Tsk { at, .. } => {
+                format!("Treasury · {}", nav::format_chapter(books, at.book, at.chapter))
+            }
+            TabKind::Library { headword, module } => {
+                if let Some(hw) = headword {
+                    format!("{hw} · {module}")
+                } else if !module.is_empty() {
+                    format!("Library · {module}")
+                } else {
+                    "Library".into()
+                }
+            }
+            TabKind::Bookmarks => "Bookmarks".into(),
+            TabKind::Notes => "Notes".into(),
+            TabKind::Note { at } => format!("Note · {}", nav::format_ref(books, *at)),
+            TabKind::Search => {
+                let q = self.search.query.text.trim();
+                if q.is_empty() {
+                    "Search".into()
+                } else {
+                    format!("Search · {q}")
+                }
+            }
+            TabKind::WordStudy { .. } => "Word Study".into(),
+            TabKind::Blank => "New Tab".into(),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct WordSourceTab {
+    pub id: String,
+    pub label: String,
+    pub kind: WordSourceKind,
+}
+
+#[derive(Clone)]
+pub enum WordSourceKind {
+    Strongs {
+        defs: Vec<StrongDef>,
+        counts: Vec<usize>,
+    },
+    Lexicon {
+        entries: Vec<DictEntry>,
+    },
+    Dict {
+        entry: DictEntry,
+    },
+}
+
+#[derive(Clone)]
+pub struct WordLookupState {
+    pub word: String,
+    pub word_idx: usize,
+    pub sources: Vec<WordSourceTab>,
+    pub active_source: usize,
+    pub rect: Option<[f32; 4]>,
+}
+
+#[derive(Clone)]
+pub struct TskPopoverState {
+    pub verse: u8,
+    pub letter: String,
+    pub heading: String,
+    pub dests: Vec<Ref>,
+    pub selected: usize,
+    pub preview_ref: Option<Ref>,
+    pub preview_text: String,
+    pub rect: Option<[f32; 4]>,
+}
+
+pub enum Overlay {
+    None,
+    BookPicker {
+        filter: TextEdit,
+        for_guest: bool,
+    },
+    ChapterPicker {
+        book: u8,
+        for_guest: bool,
+    },
+    GotoDialog {
+        input: TextEdit,
+    },
+    ShortcutsDialog,
+    AppMenu,
+    StudyMenu,
+    WordLookup(WordLookupState),
+    TskPopover(TskPopoverState),
+    TranslatorNote {
+        verse: u8,
+        text: String,
+        rect: Option<[f32; 4]>,
+    },
+    VerseMenu {
+        at: Ref,
+        has_mhc: bool,
+        has_tsk: bool,
+        bookmarked: bool,
+        has_note: bool,
+        highlight: Option<String>,
+        pos: [f32; 2],
+    },
+    CiteMenu {
+        at: Ref,
+        pos: [f32; 2],
+    },
+    WordStudyRangePicker {
+        is_end: bool,
+        picking_book: bool,
+        for_guest: bool,
+    },
+}
+
+pub struct AppState {
+    pub db: Option<Rc<Connection>>,
+    pub user_db: Option<Rc<Connection>>,
+    pub db_error: Option<String>,
+    pub books: Vec<Book>,
+    pub dict_modules: Vec<DictModule>,
+    pub config: config::State,
+    pub tabs: Vec<Tab>,
+    pub active_tab: usize,
+    pub next_tab_id: u64,
+    pub split_ratio: f32,
+    pub theme_override: Option<bool>,
+    pub overlay: Overlay,
+    pub toast: Option<String>,
+    pub bookmarks_cache: Vec<Bookmark>,
+    pub notes_cache: Vec<Note>,
+    pub window_width: f32,
+}
+
+impl AppState {
+    pub fn init() -> Self {
+        let cfg = config::load_state();
+        let (db, db_error, books, dict_modules) = match config::locate_database() {
+            Ok(path) => match db::open(&path) {
+                Ok(conn) => {
+                    let books = db::books(&conn).unwrap_or_default();
+                    let mut mods = db::dictionary_modules(&conn).unwrap_or_default();
+                    let lex = db::lexicon_modules(&conn).unwrap_or_default();
+                    for l in lex {
+                        if !mods.iter().any(|m| m.id == l.id) {
+                            mods.push(l);
+                        }
+                    }
+                    (Some(Rc::new(conn)), None, books, mods)
+                }
+                Err(e) => (None, Some(e.to_string()), Vec::new(), Vec::new()),
+            },
+            Err(e) => (None, Some(e), Vec::new(), Vec::new()),
+        };
+
+        let user_db = user_db::open_default().ok().map(Rc::new);
+
+        let initial_ref = Ref {
+            book: cfg.book.max(1),
+            chapter: cfg.chapter.max(1),
+            verse: cfg.verse.max(1),
+        };
+        let mut first_tab = Tab::new(1, TabKind::Passage { at: initial_ref });
+        if let Some(m) = dict_modules.first() {
+            first_tab.library.module = m.id.clone();
+        }
+        first_tab.search.mode = match cfg.search_mode {
+            1 => MatchMode::AllWords,
+            2 => MatchMode::AnyWord,
+            3 => MatchMode::ExactWord,
+            _ => MatchMode::Phrase,
+        };
+        first_tab.search.match_case = cfg.search_match_case;
+
+        let mut app = Self {
+            db,
+            user_db,
+            db_error,
+            books,
+            dict_modules,
+            config: cfg,
+            tabs: vec![first_tab],
+            active_tab: 0,
+            next_tab_id: 2,
+            split_ratio: 0.56,
+            theme_override: None,
+            overlay: Overlay::None,
+            toast: None,
+            bookmarks_cache: Vec::new(),
+            notes_cache: Vec::new(),
+            window_width: 1200.0,
+        };
+        app.reload_marks_lists();
+        app.ensure_active_loaded();
+        app
+    }
+
+    pub fn current_tab(&self) -> &Tab {
+        &self.tabs[self.active_tab.min(self.tabs.len().saturating_sub(1))]
+    }
+
+    pub fn current_tab_mut(&mut self) -> &mut Tab {
+        let idx = self.active_tab.min(self.tabs.len().saturating_sub(1));
+        &mut self.tabs[idx]
+    }
+
+    pub fn active_ref(&self) -> Ref {
+        self.current_tab().kind.at().unwrap_or(Ref {
+            book: self.config.book.max(1),
+            chapter: self.config.chapter.max(1),
+            verse: self.config.verse.max(1),
+        })
+    }
+
+    pub fn persist_config(&mut self) {
+        if let TabKind::Passage { at } = self.current_tab().kind {
+            self.config.book = at.book;
+            self.config.chapter = at.chapter;
+            self.config.verse = at.verse;
+        }
+        config::save_state(&self.config);
+    }
+
+    pub fn set_toast(&mut self, msg: impl Into<String>) {
+        self.toast = Some(msg.into());
+    }
+
+    pub fn close_overlay(&mut self) {
+        self.overlay = Overlay::None;
+    }
+
+    pub fn reload_marks_lists(&mut self) {
+        if let Some(udb) = &self.user_db {
+            self.bookmarks_cache = user_db::list_bookmarks(udb).unwrap_or_default();
+            self.notes_cache = user_db::list_notes(udb).unwrap_or_default();
+        }
+    }
+
+    pub fn invalidate_chapter_caches(&mut self) {
+        for tab in &mut self.tabs {
+            tab.chapter = None;
+            if let Some(g) = &mut tab.guest {
+                g.chapter = None;
+            }
+        }
+    }
+
+    pub fn ensure_active_loaded(&mut self) {
+        let idx = self.active_tab.min(self.tabs.len().saturating_sub(1));
+        self.load_tab_at(idx);
+    }
+
+    fn load_tab_at(&mut self, idx: usize) {
+        let Some(db) = self.db.clone() else { return };
+        let user_db = self.user_db.clone();
+        let books = self.books.clone();
+        let opts = LayoutOpts {
+            interlinear: self.config.interlinear,
+            paragraphs: self.config.paragraphs,
+        };
+        let default_module = self
+            .dict_modules
+            .first()
+            .map(|m| m.id.clone())
+            .unwrap_or_default();
+
+        if let Some(tab) = self.tabs.get_mut(idx) {
+            load_single_tab(tab, &db, user_db.as_deref(), &books, opts, &default_module);
+            if let Some(guest) = &mut tab.guest {
+                load_single_tab(
+                    guest,
+                    &db,
+                    user_db.as_deref(),
+                    &books,
+                    opts,
+                    &default_module,
+                );
+            }
+        }
+    }
+
+    pub fn navigate_to(&mut self, at: Ref, push_history: bool) {
+        let at = self.clamp_ref(at);
+        let tab = self.current_tab_mut();
+        match &mut tab.kind {
+            TabKind::Passage { at: cur } => {
+                *cur = at;
+                if push_history {
+                    tab.history.navigate(at);
+                }
+                tab.highlight_ranges.clear();
+            }
+            TabKind::Blank => {
+                tab.kind = TabKind::Passage { at };
+                tab.history.restart(at);
+            }
+            TabKind::Mhc { at: cur, .. } | TabKind::Tsk { at: cur, .. } => {
+                *cur = at;
+            }
+            _ => {
+                tab.kind = TabKind::Passage { at };
+                tab.history.navigate(at);
+            }
+        }
+        // Sync following guest pane if present
+        if let Some(guest) = &mut self.current_tab_mut().guest {
+            match &mut guest.kind {
+                TabKind::Mhc { at: g_at, follow } if *follow => *g_at = at,
+                TabKind::Tsk { at: g_at, follow } if *follow => *g_at = at,
+                TabKind::WordStudy { range, follow } if *follow => {
+                    *range = VerseRange::chapter(at.book, at.chapter);
+                }
+                _ => {}
+            }
+        }
+        self.overlay = Overlay::None;
+        self.ensure_active_loaded();
+        self.persist_config();
+    }
+
+    pub fn clamp_ref(&self, mut at: Ref) -> Ref {
+        let Some(db) = &self.db else { return at };
+        if at.book < 1 || at.book > 66 {
+            at.book = 1;
+        }
+        let max_ch = db::max_chapter(db, at.book).unwrap_or(1).max(1);
+        at.chapter = at.chapter.clamp(1, max_ch);
+        let max_v = db::max_verse(db, at.book, at.chapter).unwrap_or(1).max(1);
+        at.verse = at.verse.clamp(1, max_v);
+        at
+    }
+
+    pub fn step_chapter(&mut self, forward: bool) {
+        let Some(db) = self.db.clone() else { return };
+        let at = self.active_ref();
+        let next = if forward {
+            nav::next_chapter(&db, &self.books, at).ok()
+        } else {
+            nav::prev_chapter(&db, &self.books, at).ok()
+        };
+        if let Some(target) = next {
+            self.navigate_to(target, true);
+        }
+    }
+
+    pub fn history_back(&mut self) {
+        let target = self.current_tab_mut().history.back();
+        if let Some(at) = target {
+            self.navigate_to(at, false);
+        }
+    }
+
+    pub fn history_forward(&mut self) {
+        let target = self.current_tab_mut().history.forward();
+        if let Some(at) = target {
+            self.navigate_to(at, false);
+        }
+    }
+
+    pub fn new_tab(&mut self, kind: TabKind) {
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        let mut tab = Tab::new(id, kind);
+        if let Some(m) = self.dict_modules.first() {
+            tab.library.module = m.id.clone();
+        }
+        self.tabs.push(tab);
+        self.active_tab = self.tabs.len() - 1;
+        self.overlay = Overlay::None;
+        self.ensure_active_loaded();
+    }
+
+    pub fn open_in_current_or_new_tab(&mut self, kind: TabKind) {
+        if self.current_tab().kind.is_blank() {
+            let id = self.current_tab().id;
+            let mut tab = Tab::new(id, kind);
+            if let Some(m) = self.dict_modules.first() {
+                tab.library.module = m.id.clone();
+            }
+            let idx = self.active_tab;
+            self.tabs[idx] = tab;
+            self.overlay = Overlay::None;
+            self.ensure_active_loaded();
+        } else {
+            self.new_tab(kind);
+        }
+    }
+
+    pub fn close_tab(&mut self, idx: usize) {
+        if self.tabs.len() <= 1 {
+            // Reset last tab to Blank launcher
+            let id = self.tabs[0].id;
+            self.tabs[0] = Tab::new(id, TabKind::Blank);
+            self.active_tab = 0;
+            return;
+        }
+        self.tabs.remove(idx);
+        if self.active_tab >= self.tabs.len() {
+            self.active_tab = self.tabs.len() - 1;
+        }
+        self.overlay = Overlay::None;
+        self.ensure_active_loaded();
+    }
+
+    pub fn switch_tab(&mut self, idx: usize) {
+        if idx < self.tabs.len() {
+            self.active_tab = idx;
+            self.overlay = Overlay::None;
+            self.ensure_active_loaded();
+        }
+    }
+
+    /// Open a study view (or passage) in the side-by-side right pane of the current tab.
+    pub fn open_beside(&mut self, kind: TabKind) {
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        let mut guest = Tab::new(id, kind);
+        if let Some(m) = self.dict_modules.first() {
+            guest.library.module = m.id.clone();
+        }
+        guest.search.mode = match self.config.search_mode {
+            1 => MatchMode::AllWords,
+            2 => MatchMode::AnyWord,
+            3 => MatchMode::ExactWord,
+            _ => MatchMode::Phrase,
+        };
+        guest.search.match_case = self.config.search_match_case;
+        self.current_tab_mut().guest = Some(Box::new(guest));
+        self.overlay = Overlay::None;
+        self.ensure_active_loaded();
+    }
+
+    pub fn close_guest(&mut self) {
+        self.current_tab_mut().guest = None;
+    }
+
+    /// Promote the side-by-side right pane to its own top-level tab.
+    pub fn move_guest_to_tab(&mut self) {
+        let Some(guest) = self.current_tab_mut().guest.take() else {
+            return;
+        };
+        self.tabs.push(*guest);
+        self.active_tab = self.tabs.len() - 1;
+        self.ensure_active_loaded();
+    }
+
+    pub fn open_search_with_query(&mut self, query: &str, beside: bool) {
+        let mut tab_kind = TabKind::Search;
+        let _ = &mut tab_kind;
+        if beside && !self.current_tab().kind.is_blank() && !self.current_tab().kind.is_search() {
+            self.open_beside(TabKind::Search);
+            if let Some(g) = &mut self.current_tab_mut().guest {
+                g.search.query = TextEdit::new(query);
+                g.search.query.focused = true;
+            }
+            self.run_search(true);
+        } else {
+            if !self.current_tab().kind.is_search() {
+                self.open_in_current_or_new_tab(TabKind::Search);
+            }
+            self.current_tab_mut().search.query = TextEdit::new(query);
+            self.current_tab_mut().search.query.focused = true;
+            self.run_search(false);
+        }
+    }
+
+    pub fn run_search(&mut self, for_guest: bool) {
+        let Some(db) = self.db.clone() else { return };
+        let user_db = self.user_db.clone();
+        let books = self.books.clone();
+        let cur_ref = self.active_ref();
+
+        let tab = if for_guest {
+            match self.current_tab_mut().guest.as_deref_mut() {
+                Some(g) => g,
+                None => return,
+            }
+        } else {
+            self.current_tab_mut()
+        };
+
+        let raw = tab.search.query.text.trim().to_string();
+        tab.search.goto_ref = nav::parse_ref(&raw, &books, cur_ref);
+        tab.search.hits.clear();
+        tab.search.strongs_hits.clear();
+        tab.search.strongs_code = None;
+        tab.search.strongs_total = 0;
+        tab.search.by_book.clear();
+        tab.search.total = 0;
+        tab.search.selected = 0;
+
+        if raw.is_empty() {
+            return;
+        }
+
+        // Check for book-scoped query like "John/light"
+        let (query_text, forced_book) = if let Some((lhs, rhs)) = raw.split_once('/') {
+            if let Some(r) = nav::parse_ref(&format!("{} 1:1", lhs.trim()), &books, cur_ref) {
+                (rhs.trim().to_string(), Some(r.book))
+            } else {
+                (raw.clone(), None)
+            }
+        } else {
+            (raw.clone(), None)
+        };
+
+        // Check for Strong's code query like "H430" or "G2316"
+        if let Some((num, lang)) = db::parse_strongs_code(&query_text) {
+            let code = format!("{lang}{num}");
+            let total = db::strongs_occurrence_count(&db, &code).unwrap_or(0);
+            let occs = db::strongs_occurrences(&db, &code, 200).unwrap_or_default();
+            tab.search.strongs_code = Some(code);
+            tab.search.strongs_total = total;
+            tab.search.strongs_hits = occs;
+            tab.search.total = total as i64;
+            return;
+        }
+
+        // Notes scope uses user_db
+        if tab.search.scope == SearchScope::Notes {
+            if let Some(udb) = &user_db {
+                if let Some(compiled) =
+                    db::compile_query_with_case(&query_text, tab.search.mode, tab.search.match_case)
+                {
+                    let page = user_db::search_notes(
+                        udb,
+                        &compiled,
+                        1,
+                        66,
+                        forced_book.or(tab.search.book_chip),
+                        None,
+                        0,
+                        200,
+                    )
+                    .ok();
+                    if let Some(page) = page {
+                        tab.search.total = page.total;
+                        tab.search.by_book = page
+                            .by_book
+                            .into_iter()
+                            .map(|(book, count)| BookCount { book, count })
+                            .collect();
+                        tab.search.hits = page
+                            .hits
+                            .into_iter()
+                            .map(|n| LibraryHit {
+                                kind: db::LibraryKind::Note,
+                                module: "Notes".into(),
+                                title: nav::format_ref(
+                                    &books,
+                                    Ref {
+                                        book: n.book,
+                                        chapter: n.chapter,
+                                        verse: n.verse,
+                                    },
+                                ),
+                                book: Some(n.book),
+                                chapter: Some(n.chapter),
+                                verse: Some(n.verse),
+                                headword: None,
+                                snippet: n.text,
+                            })
+                            .collect();
+                    }
+                }
+            }
+            return;
+        }
+
+        let Some(compiled) =
+            db::compile_query_with_case(&query_text, tab.search.mode, tab.search.match_case)
+        else {
+            return;
+        };
+        let mut filter = VerseFilter::default();
+        if let Some(b) = forced_book {
+            filter.book = Some(b);
+        }
+        let chip = forced_book.or(tab.search.book_chip);
+        if let Ok(page) = db::search_filtered(
+            &db,
+            &compiled,
+            tab.search.scope,
+            filter,
+            chip,
+            None,
+            db::DEFAULT_LIMIT,
+        ) {
+            tab.search.hits = page.hits;
+            tab.search.total = page.total;
+            tab.search.by_book = page.by_book;
+        }
+    }
+
+    pub fn open_word_lookup(&mut self, word_idx: usize, rect: Option<[f32; 4]>) {
+        let Some(db) = self.db.clone() else { return };
+        let (word_text, codes) = {
+            let Some(ch) = &self.current_tab().chapter else {
+                return;
+            };
+            let Some(w) = ch.layout.words.get(word_idx) else {
+                return;
+            };
+            let surface = layout::word_surface(&ch.layout.text, w.span);
+            (surface, w.codes.clone())
+        };
+
+        let mut defs = Vec::new();
+        let mut counts = Vec::new();
+        for code in &codes {
+            if let Ok(Some(def)) = db::lookup_strongs(&db, code) {
+                let count = db::strongs_occurrence_count(&db, code).unwrap_or(0);
+                defs.push(def);
+                counts.push(count);
+            }
+        }
+
+        let mut dict: ClickedDict = db::lookup_clicked_word(&db, &word_text).unwrap_or(ClickedDict {
+            lexicons: Vec::new(),
+            bible: Vec::new(),
+            topics: Vec::new(),
+            english: None,
+        });
+        if !defs.is_empty() {
+            if let Ok(lex) = db::lookup_lexicons_for_defs(&db, &defs) {
+                dict.lexicons = lex;
+            }
+        }
+
+        let mut sources = Vec::new();
+        if !defs.is_empty() {
+            sources.push(WordSourceTab {
+                id: "strongs".into(),
+                label: "Strong's".into(),
+                kind: WordSourceKind::Strongs { defs, counts },
+            });
+        }
+        // Group lexicons by module
+        let mut lex_by_mod: Vec<(String, Vec<DictEntry>)> = Vec::new();
+        for entry in dict.lexicons {
+            if let Some((_, list)) = lex_by_mod.iter_mut().find(|(m, _)| *m == entry.module) {
+                list.push(entry);
+            } else {
+                lex_by_mod.push((entry.module.clone(), vec![entry]));
+            }
+        }
+        for (module, entries) in lex_by_mod {
+            let label = match module.as_str() {
+                "BDB" => "BDB Hebrew".into(),
+                "THAYER" => "Thayer Greek".into(),
+                other => other.to_string(),
+            };
+            sources.push(WordSourceTab {
+                id: module,
+                label,
+                kind: WordSourceKind::Lexicon { entries },
+            });
+        }
+        for entry in dict.bible {
+            sources.push(WordSourceTab {
+                id: entry.module.clone(),
+                label: entry.title.clone(),
+                kind: WordSourceKind::Dict { entry },
+            });
+        }
+        for entry in dict.topics {
+            sources.push(WordSourceTab {
+                id: entry.module.clone(),
+                label: entry.title.clone(),
+                kind: WordSourceKind::Dict { entry },
+            });
+        }
+        if let Some(entry) = dict.english {
+            sources.push(WordSourceTab {
+                id: entry.module.clone(),
+                label: entry.title.clone(),
+                kind: WordSourceKind::Dict { entry },
+            });
+        }
+
+        if sources.is_empty() {
+            self.set_toast(format!("No dictionary entries found for \"{word_text}\""));
+            return;
+        }
+
+        self.overlay = Overlay::WordLookup(WordLookupState {
+            word: word_text,
+            word_idx,
+            sources,
+            active_source: 0,
+            rect,
+        });
+    }
+
+    pub fn open_tsk_popover(&mut self, tsk_idx: usize, rect: Option<[f32; 4]>) {
+        let Some(db) = self.db.clone() else { return };
+        let (verse, letter, heading, dests) = {
+            let Some(ch) = &self.current_tab().chapter else {
+                return;
+            };
+            let Some(t) = ch.layout.tsk.get(tsk_idx) else {
+                return;
+            };
+            (t.verse, t.letter.clone(), t.heading.clone(), t.dests.clone())
+        };
+        let preview_ref = dests.first().copied();
+        let preview_text = preview_ref
+            .and_then(|r| db::get_verse(&db, r.book, r.chapter, r.verse).ok())
+            .map(|v| layout::strip_supplied(&layout::split_notes(&v.text).0).0)
+            .unwrap_or_default();
+        self.overlay = Overlay::TskPopover(TskPopoverState {
+            verse,
+            letter,
+            heading,
+            dests,
+            selected: 0,
+            preview_ref,
+            preview_text,
+            rect,
+        });
+    }
+
+    pub fn select_tsk_dest(&mut self, idx: usize) {
+        let Some(db) = self.db.clone() else { return };
+        if let Overlay::TskPopover(tsk) = &mut self.overlay {
+            if let Some(&r) = tsk.dests.get(idx) {
+                tsk.selected = idx;
+                tsk.preview_ref = Some(r);
+                tsk.preview_text = db::get_verse(&db, r.book, r.chapter, r.verse)
+                    .ok()
+                    .map(|v| layout::strip_supplied(&layout::split_notes(&v.text).0).0)
+                    .unwrap_or_default();
+            }
+        }
+    }
+
+    pub fn open_verse_menu(&mut self, verse: u8, pos: [f32; 2]) {
+        let at = Ref {
+            verse,
+            ..self.active_ref()
+        };
+        let (has_mhc, has_tsk) = self
+            .current_tab()
+            .chapter
+            .as_ref()
+            .map(|c| (c.mhc_verses.contains(&verse), c.tsk_verses.contains(&verse)))
+            .unwrap_or((false, false));
+        let (bookmarked, has_note, highlight) = self
+            .user_db
+            .as_ref()
+            .map(|udb| {
+                (
+                    user_db::is_bookmarked(udb, at).unwrap_or(false),
+                    user_db::get_note(udb, at).ok().flatten().is_some(),
+                    user_db::get_highlight(udb, at).ok().flatten(),
+                )
+            })
+            .unwrap_or((false, false, None));
+        self.overlay = Overlay::VerseMenu {
+            at,
+            has_mhc,
+            has_tsk,
+            bookmarked,
+            has_note,
+            highlight,
+            pos,
+        };
+    }
+
+    pub fn toggle_bookmark(&mut self, at: Ref) {
+        let Some(udb) = &self.user_db else { return };
+        if let Ok(added) = user_db::toggle_bookmark(udb, at) {
+            let label = nav::format_ref(&self.books, at);
+            self.reload_marks_lists();
+            self.invalidate_chapter_caches();
+            self.ensure_active_loaded();
+            self.set_toast(if added {
+                format!("Bookmarked {label}")
+            } else {
+                format!("Removed bookmark {label}")
+            });
+        }
+    }
+
+    pub fn set_highlight(&mut self, at: Ref, color: Option<&str>) {
+        let Some(udb) = &self.user_db else { return };
+        let _ = user_db::set_highlight(udb, at, color);
+        self.invalidate_chapter_caches();
+        self.ensure_active_loaded();
+        let label = nav::format_ref(&self.books, at);
+        self.set_toast(match color {
+            Some(c) => format!("Highlighted {label} ({c})"),
+            None => format!("Cleared highlight on {label}"),
+        });
+    }
+
+    pub fn open_note_for(&mut self, at: Ref) {
+        let existing = self
+            .user_db
+            .as_ref()
+            .and_then(|udb| user_db::get_note(udb, at).ok().flatten())
+            .unwrap_or_default();
+        self.open_beside(TabKind::Note { at });
+        if let Some(g) = &mut self.current_tab_mut().guest {
+            g.note_editor = TextEdit::new(existing);
+            g.note_editor.focused = true;
+        }
+    }
+
+    pub fn save_active_note(&mut self, for_guest: bool) {
+        let Some(udb) = self.user_db.clone() else { return };
+        let tab = if for_guest {
+            match self.current_tab().guest.as_deref() {
+                Some(g) => g,
+                None => return,
+            }
+        } else {
+            self.current_tab()
+        };
+        let TabKind::Note { at } = tab.kind else {
+            return;
+        };
+        let text = tab.note_editor.text.clone();
+        if text.trim().is_empty() {
+            let _ = user_db::delete_note(&udb, at);
+        } else {
+            let _ = user_db::upsert_note(&udb, at, &text);
+        }
+        self.reload_marks_lists();
+        self.invalidate_chapter_caches();
+        self.ensure_active_loaded();
+    }
+
+    pub fn copy_verse_citation(&self, at: Ref) -> Option<String> {
+        let db = self.db.as_ref()?;
+        let verse = db::get_verse(db, at.book, at.chapter, at.verse).ok()?;
+        Some(layout::copy_verses(&self.books, &[verse]))
+    }
+
+    pub fn export_marks_markdown(&mut self) -> Option<String> {
+        let db = self.db.as_ref()?;
+        let udb = self.user_db.as_ref()?;
+        user_db::export_markdown(udb, db, &self.books).ok()
+    }
+
+    pub fn change_font_size(&mut self, larger: bool) {
+        self.config.font_size = if larger {
+            layout::larger_font(self.config.font_size)
+        } else {
+            layout::smaller_font(self.config.font_size)
+        };
+        self.persist_config();
+    }
+
+    pub fn toggle_paragraphs(&mut self) {
+        self.config.paragraphs = !self.config.paragraphs;
+        self.invalidate_chapter_caches();
+        self.ensure_active_loaded();
+        self.persist_config();
+    }
+
+    pub fn set_column_width(&mut self, px: i32) {
+        self.config.column_width = if px <= 0 {
+            0
+        } else {
+            layout::clamp_column_px(px)
+        };
+        self.persist_config();
+    }
+
+    pub fn effective_column_width(&self) -> f32 {
+        if self.config.column_width > 0 {
+            layout::clamp_column_px(self.config.column_width) as f32
+        } else {
+            layout::column_width_px(self.config.font_size) as f32
+        }
+    }
+
+    pub fn select_library_module(&mut self, module: &str, for_guest: bool) {
+        let Some(db) = self.db.clone() else { return };
+        let tab = if for_guest {
+            match self.current_tab_mut().guest.as_deref_mut() {
+                Some(g) => g,
+                None => return,
+            }
+        } else {
+            self.current_tab_mut()
+        };
+        tab.library.module = module.to_string();
+        tab.library.entry_index = None;
+        tab.library.entry_headword = None;
+        tab.library.entry_body = None;
+        if let TabKind::Library {
+            module: m,
+            headword,
+        } = &mut tab.kind
+        {
+            *m = module.to_string();
+            *headword = None;
+        }
+        let q = tab.library.filter.text.clone();
+        tab.library.hits = query_library_hits(&db, module, &q);
+    }
+
+    pub fn refresh_library_hits(&mut self, for_guest: bool) {
+        let Some(db) = self.db.clone() else { return };
+        let tab = if for_guest {
+            match self.current_tab_mut().guest.as_deref_mut() {
+                Some(g) => g,
+                None => return,
+            }
+        } else {
+            self.current_tab_mut()
+        };
+        let module = tab.library.module.clone();
+        let q = tab.library.filter.text.clone();
+        tab.library.hits = query_library_hits(&db, &module, &q);
+    }
+
+    pub fn open_library_entry(&mut self, module: &str, i: i32, for_guest: bool) {
+        let Some(db) = self.db.clone() else { return };
+        let entry = if module == "STRONGS" {
+            db::get_strongs_entry(&db, i).ok().flatten()
+        } else {
+            db::get_entry(&db, module, i).ok().flatten()
+        };
+        let Some((headword, body)) = entry else {
+            return;
+        };
+        let tab = if for_guest {
+            match self.current_tab_mut().guest.as_deref_mut() {
+                Some(g) => g,
+                None => return,
+            }
+        } else {
+            self.current_tab_mut()
+        };
+        tab.library.module = module.to_string();
+        tab.library.entry_index = Some(i);
+        tab.library.entry_headword = Some(headword.clone());
+        tab.library.entry_body = Some(body);
+        tab.kind = TabKind::Library {
+            module: module.to_string(),
+            headword: Some(headword),
+        };
+    }
+
+    pub fn step_library_entry(&mut self, forward: bool, for_guest: bool) {
+        let Some(db) = self.db.clone() else { return };
+        let (module, cur_i) = {
+            let tab = if for_guest {
+                match self.current_tab().guest.as_deref() {
+                    Some(g) => g,
+                    None => return,
+                }
+            } else {
+                self.current_tab()
+            };
+            let Some(i) = tab.library.entry_index else {
+                return;
+            };
+            (tab.library.module.clone(), i)
+        };
+        let next = if module == "STRONGS" {
+            db::adjacent_strongs(&db, cur_i, forward).ok().flatten()
+        } else {
+            db::adjacent_entry(&db, &module, cur_i, forward)
+                .ok()
+                .flatten()
+        };
+        if let Some(hit) = next {
+            self.open_library_entry(&module, hit.i, for_guest);
+        }
+    }
+
+    pub fn update_word_study_opts(
+        &mut self,
+        for_guest: bool,
+        f: impl FnOnce(&mut WordOpts),
+    ) {
+        let tab = if for_guest {
+            match self.current_tab_mut().guest.as_deref_mut() {
+                Some(g) => g,
+                None => return,
+            }
+        } else {
+            self.current_tab_mut()
+        };
+        f(&mut tab.word_study.opts);
+        tab.word_study.loaded_range = None;
+        self.ensure_active_loaded();
+    }
+
+    pub fn set_word_study_range(&mut self, range: VerseRange, for_guest: bool) {
+        let tab = if for_guest {
+            match self.current_tab_mut().guest.as_deref_mut() {
+                Some(g) => g,
+                None => return,
+            }
+        } else {
+            self.current_tab_mut()
+        };
+        if let TabKind::WordStudy {
+            range: r,
+            follow,
+        } = &mut tab.kind
+        {
+            *r = range;
+            *follow = false;
+        }
+        tab.word_study.loaded_range = None;
+        self.ensure_active_loaded();
+    }
+
+    pub fn toggle_follow(&mut self, for_guest: bool) {
+        let cur_ref = self.active_ref();
+        let tab = if for_guest {
+            match self.current_tab_mut().guest.as_deref_mut() {
+                Some(g) => g,
+                None => return,
+            }
+        } else {
+            self.current_tab_mut()
+        };
+        match &mut tab.kind {
+            TabKind::Mhc { at, follow } | TabKind::Tsk { at, follow } => {
+                *follow = !*follow;
+                if *follow {
+                    *at = cur_ref;
+                }
+            }
+            TabKind::WordStudy { range, follow } => {
+                *follow = !*follow;
+                if *follow {
+                    *range = VerseRange::chapter(cur_ref.book, cur_ref.chapter);
+                }
+            }
+            _ => {}
+        }
+        self.ensure_active_loaded();
+    }
+}
+
+fn query_library_hits(db: &Connection, module: &str, q: &str) -> Vec<DictHit> {
+    if module == "STRONGS" {
+        db::search_strongs(db, q, 120).unwrap_or_default()
+    } else if !module.is_empty() {
+        db::search_entries(db, module, q, 120).unwrap_or_default()
+    } else {
+        Vec::new()
+    }
+}
+
+fn load_single_tab(
+    tab: &mut Tab,
+    db: &Connection,
+    user_db: Option<&Connection>,
+    books: &[Book],
+    opts: LayoutOpts,
+    default_module: &str,
+) {
+    match &tab.kind {
+        TabKind::Passage { at } => {
+            let needs_reload = tab.chapter.as_ref().is_none_or(|c| {
+                c.book != at.book
+                    || c.chapter != at.chapter
+                    || c.paragraphs != opts.paragraphs
+                    || c.interlinear != opts.interlinear
+            });
+            if needs_reload {
+                let verses = db::chapter(db, at.book, at.chapter).unwrap_or_default();
+                let words = db::chapter_words(db, at.book, at.chapter).unwrap_or_default();
+                let tsk_raw =
+                    db::chapter_resources(db, TSK_MODULE, at.book, at.chapter).unwrap_or_default();
+                let tsk_refs: Vec<(u8, &str)> =
+                    tsk_raw.iter().map(|r| (r.verse, r.text.as_str())).collect();
+                let tsk_verses: Vec<u8> = tsk_raw.iter().map(|r| r.verse).collect();
+                let mhc_verses = db::chapter_resource_verses(db, MHC_MODULE, at.book, at.chapter)
+                    .unwrap_or_default();
+                let ch_layout = layout::layout_chapter(
+                    &verses,
+                    books,
+                    &tsk_refs,
+                    &mhc_verses,
+                    &words,
+                    &[],
+                    opts,
+                );
+                let marks = user_db
+                    .and_then(|udb| user_db::chapter_marks(udb, at.book, at.chapter).ok())
+                    .unwrap_or_default();
+                tab.chapter = Some(ChapterCache {
+                    book: at.book,
+                    chapter: at.chapter,
+                    paragraphs: opts.paragraphs,
+                    interlinear: opts.interlinear,
+                    verses,
+                    layout: ch_layout,
+                    marks,
+                    mhc_verses,
+                    tsk_verses,
+                });
+            }
+        }
+        TabKind::Mhc { at, .. } => {
+            if tab.mhc.at.map(|r| (r.book, r.chapter)) != Some((at.book, at.chapter)) {
+                let raw =
+                    db::chapter_resources(db, MHC_MODULE, at.book, at.chapter).unwrap_or_default();
+                let sections = raw
+                    .into_iter()
+                    .map(|r| {
+                        let v = r.verse;
+                        let body = r.text;
+                        let heading = if v == 0 {
+                            format!(
+                                "{} — Introduction",
+                                nav::format_chapter(books, at.book, at.chapter)
+                            )
+                        } else {
+                            nav::format_ref(
+                                books,
+                                Ref {
+                                    book: at.book,
+                                    chapter: at.chapter,
+                                    verse: v,
+                                },
+                            )
+                        };
+                        (v, heading, body)
+                    })
+                    .collect();
+                tab.mhc = StudyCache {
+                    at: Some(*at),
+                    title: format!(
+                        "Matthew Henry · {}",
+                        nav::format_chapter(books, at.book, at.chapter)
+                    ),
+                    sections,
+                };
+            }
+        }
+        TabKind::Tsk { at, .. } => {
+            if tab.tsk.at.map(|r| (r.book, r.chapter)) != Some((at.book, at.chapter)) {
+                let raw =
+                    db::chapter_resources(db, TSK_MODULE, at.book, at.chapter).unwrap_or_default();
+                let sections = raw
+                    .into_iter()
+                    .map(|r| {
+                        let v = r.verse;
+                        let body = r.text;
+                        let heading = nav::format_ref(
+                            books,
+                            Ref {
+                                book: at.book,
+                                chapter: at.chapter,
+                                verse: v,
+                            },
+                        );
+                        (v, heading, body)
+                    })
+                    .collect();
+                tab.tsk = StudyCache {
+                    at: Some(*at),
+                    title: format!(
+                        "Treasury of Scripture Knowledge · {}",
+                        nav::format_chapter(books, at.book, at.chapter)
+                    ),
+                    sections,
+                };
+            }
+        }
+        TabKind::Library { module, .. } => {
+            let m = if module.is_empty() {
+                if tab.library.module.is_empty() {
+                    default_module.to_string()
+                } else {
+                    tab.library.module.clone()
+                }
+            } else {
+                module.clone()
+            };
+            if tab.library.module != m || tab.library.hits.is_empty() {
+                tab.library.module = m.clone();
+                tab.library.hits = query_library_hits(db, &m, &tab.library.filter.text);
+            }
+        }
+        TabKind::WordStudy { range, .. } => {
+            if tab.word_study.loaded_range != Some(*range) {
+                tab.word_study.stats =
+                    db::word_stats(db, range.words(), tab.word_study.opts).unwrap_or_default();
+                tab.word_study.loaded_range = Some(*range);
+            }
+        }
+        TabKind::Note { at } => {
+            if tab.note_editor.text.is_empty() {
+                if let Some(udb) = user_db {
+                    if let Ok(Some(existing)) = user_db::get_note(udb, *at) {
+                        tab.note_editor = TextEdit::new(existing);
+                    }
+                }
+            }
+        }
+        TabKind::Bookmarks | TabKind::Notes | TabKind::Search | TabKind::Blank => {}
+    }
+}
+
+pub fn word_group_label(g: WordGroup) -> &'static str {
+    match g {
+        WordGroup::Form => "Forms",
+        WordGroup::Family => "Families",
+        WordGroup::Strongs => "Strong's",
+    }
+}
+
+pub fn baseline_label(b: Baseline) -> &'static str {
+    match b {
+        Baseline::Book => "vs Book",
+        Baseline::Bible => "vs Bible",
+    }
+}

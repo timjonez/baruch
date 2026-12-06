@@ -1,0 +1,206 @@
+//! Bookmarks, Notes, and Markdown export views.
+
+use crate::icons;
+use crate::nav;
+use crate::rich_text;
+use crate::state::AppState;
+use crate::theme::Palette;
+use crate::user_db;
+use crate::views::h_rule;
+use rune::tok::TextStyle;
+use rune::{El, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
+
+pub fn render_bookmarks(s: &AppState, palette: &Palette, kit: &Kit) -> El {
+    let col_w = s.effective_column_width();
+    let mut inner = col()
+        .w_full()
+        .max_w(col_w)
+        .px(24.0)
+        .py(20.0)
+        .gap(12.0)
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .center_y()
+                .pb(4.0)
+                .child(
+                    text("Bookmarks")
+                        .font(
+                            TextStyle::new(20.0, 600.0)
+                                .family(rich_text::SERIF_FAMILY),
+                        )
+                        .color(palette.fg()),
+                )
+                .child(
+                    Button::new("Export Markdown")
+                        .variant(ButtonVariant::Neutral)
+                        .control_size(ControlSize::Small)
+                        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+                            if let Some(md) = s.export_marks_markdown() {
+                                tx.copy(md);
+                                s.set_toast("Copied Markdown export to clipboard");
+                            }
+                        })
+                        .build(kit),
+                ),
+        )
+        .child(h_rule(palette));
+
+    if s.bookmarks_cache.is_empty() {
+        inner = inner.child(
+            text("No bookmarks yet. Press Ctrl+D or right-click any verse to bookmark it.")
+                .font(TextStyle::new(13.5, 400.0))
+                .color(palette.muted_color()),
+        );
+    } else {
+        for (idx, bm) in s.bookmarks_cache.iter().enumerate() {
+            let at = bm.at();
+            let title = nav::format_ref(&s.books, at);
+            let quote = s
+                .db
+                .as_deref()
+                .map(|c| user_db::verse_quote(c, bm.book, bm.chapter, bm.verse))
+                .unwrap_or_default();
+            inner = inner.child(
+                row()
+                    .key(format!("bm-row-{idx}"))
+                    .w_full()
+                    .padding(12.0)
+                    .gap(12.0)
+                    .radius(8.0)
+                    .justify_between()
+                    .center_y()
+                    .fill(palette.elevated_color())
+                    .border(1.0, palette.border_color())
+                    .on_press(move |s: &mut AppState| s.navigate_to(at, true))
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(4.0)
+                            .child(
+                                text(title)
+                                    .font(TextStyle::new(13.5, 600.0))
+                                    .color(palette.accent_color()),
+                            )
+                            .child(
+                                text(quote)
+                                    .font(TextStyle::new(13.0, 400.0).lh(19.0))
+                                    .color(palette.fg()),
+                            ),
+                    )
+                    .child(
+                        IconButton::new(&icons::CLOSE)
+                            .variant(IconButtonVariant::GhostMuted)
+                            .control_size(ControlSize::Mini)
+                            .help("Remove bookmark")
+                            .on_press(move |s: &mut AppState| s.toggle_bookmark(at))
+                            .build(kit),
+                    ),
+            );
+        }
+    }
+
+    col()
+        .key("bookmarks-view")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(rune::ScrollSpec::default())
+        .child(row().w_full().justify_center().child(inner))
+}
+
+pub fn render_notes(s: &AppState, palette: &Palette, kit: &Kit) -> El {
+    let col_w = s.effective_column_width();
+    let mut inner = col()
+        .w_full()
+        .max_w(col_w)
+        .px(24.0)
+        .py(20.0)
+        .gap(12.0)
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .center_y()
+                .pb(4.0)
+                .child(
+                    text("Study Notes")
+                        .font(
+                            TextStyle::new(20.0, 600.0)
+                                .family(rich_text::SERIF_FAMILY),
+                        )
+                        .color(palette.fg()),
+                )
+                .child(
+                    Button::new("Export Markdown")
+                        .variant(ButtonVariant::Neutral)
+                        .control_size(ControlSize::Small)
+                        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+                            if let Some(md) = s.export_marks_markdown() {
+                                tx.copy(md);
+                                s.set_toast("Copied Markdown export to clipboard");
+                            }
+                        })
+                        .build(kit),
+                ),
+        )
+        .child(h_rule(palette));
+
+    if s.notes_cache.is_empty() {
+        inner = inner.child(
+            text("No notes yet. Press Ctrl+Shift+N or right-click any verse to add a note.")
+                .font(TextStyle::new(13.5, 400.0))
+                .color(palette.muted_color()),
+        );
+    } else {
+        for (idx, note) in s.notes_cache.iter().enumerate() {
+            let at = note.at();
+            let title = nav::format_ref(&s.books, at);
+            inner = inner.child(
+                col()
+                    .key(format!("note-list-row-{idx}"))
+                    .w_full()
+                    .padding(12.0)
+                    .gap(6.0)
+                    .radius(8.0)
+                    .fill(palette.elevated_color())
+                    .border(1.0, palette.border_color())
+                    .on_press(move |s: &mut AppState| s.open_note_for(at))
+                    .child(
+                        row()
+                            .w_full()
+                            .justify_between()
+                            .center_y()
+                            .child(
+                                text(title)
+                                    .font(TextStyle::new(13.5, 600.0))
+                                    .color(palette.accent_color()),
+                            )
+                            .child(
+                                Button::new("Open verse")
+                                    .variant(ButtonVariant::Ghost)
+                                    .control_size(ControlSize::Mini)
+                                    .on_press(move |s: &mut AppState| s.navigate_to(at, true))
+                                    .build(kit),
+                            ),
+                    )
+                    .child(
+                        text(note.text.clone())
+                            .font(TextStyle::new(13.5, 400.0).lh(20.0))
+                            .color(palette.fg()),
+                    ),
+            );
+        }
+    }
+
+    col()
+        .key("notes-view")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(rune::ScrollSpec::default())
+        .child(row().w_full().justify_center().child(inner))
+}
