@@ -10,7 +10,7 @@ use crate::theme::Palette;
 use crate::views::h_rule;
 use crate::workspace::TabKind;
 use rune::tok::TextStyle;
-use rune::{El, PointerPress, ScrollSpec, TextEdit, Tx, col, el, row, text};
+use rune::{Cursor, El, PointerPress, ScrollSpec, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 pub fn render_passage(
@@ -52,7 +52,7 @@ pub fn render_passage(
                         .control_size(ControlSize::Small)
                         .disabled(!can_back)
                         .help("Back in history (Alt+Shift+←)")
-                        .on_press(|s: &mut AppState| s.history_back())
+                        .on_press(move |s: &mut AppState| s.history_back_pane(is_guest))
                         .build(kit)
                         .key("nav-back"),
                 )
@@ -62,7 +62,7 @@ pub fn render_passage(
                         .control_size(ControlSize::Small)
                         .disabled(!can_fwd)
                         .help("Forward in history (Alt+Shift+→)")
-                        .on_press(|s: &mut AppState| s.history_forward())
+                        .on_press(move |s: &mut AppState| s.history_forward_pane(is_guest))
                         .build(kit)
                         .key("nav-forward"),
                 ),
@@ -76,7 +76,7 @@ pub fn render_passage(
                         .variant(IconButtonVariant::GhostMuted)
                         .control_size(ControlSize::Small)
                         .help("Previous chapter (Alt+←)")
-                        .on_press(|s: &mut AppState| s.step_chapter(false))
+                        .on_press(move |s: &mut AppState| s.step_chapter_pane(is_guest, false))
                         .build(kit)
                         .key("prev-chapter"),
                 )
@@ -113,7 +113,7 @@ pub fn render_passage(
                         .variant(IconButtonVariant::GhostMuted)
                         .control_size(ControlSize::Small)
                         .help("Next chapter (Alt+→)")
-                        .on_press(|s: &mut AppState| s.step_chapter(true))
+                        .on_press(move |s: &mut AppState| s.step_chapter_pane(is_guest, true))
                         .build(kit)
                         .key("next-chapter"),
                 ),
@@ -161,12 +161,12 @@ pub fn render_passage(
         .pb(48.0)
         .child(body);
 
-    let mut content_row = row().w_full().justify_center().items_start();
+    let mut content_row = row().w_full().justify_center().items_stretch();
     if show_handles {
         content_row = content_row
-            .child(column_resize_handle("col-handle-left", -1.0))
+            .child(column_resize_handle("col-handle-left", -1.0, palette))
             .child(column)
-            .child(column_resize_handle("col-handle-right", 1.0));
+            .child(column_resize_handle("col-handle-right", 1.0, palette));
     } else {
         content_row = content_row.child(column);
     }
@@ -189,18 +189,27 @@ pub fn render_passage(
         .child(scroll_area)
 }
 
-/// Invisible drag zone along each edge of the reading column (drag to widen/narrow).
-fn column_resize_handle(key: &str, sign: f32) -> El {
-    el()
+/// Subtle vertical edge guide along each side of the reading column (drag to widen/narrow).
+pub fn column_resize_handle(key: &str, sign: f32, palette: &Palette) -> El {
+    row()
         .key(key.to_owned())
-        .w(12.0)
-        .h(360.0)
-        .mt(24.0)
+        .w(14.0)
+        .h_full()
+        .justify_center()
+        .hover_group()
+        .cursor(Cursor::ResizeEw)
+        .help("Drag to set the column width")
         .on_drag(move |s: &mut AppState, drag, _: &mut Tx| {
             let cur = s.effective_column_width();
             let next = (cur + drag.dx * sign * 2.0).round() as i32;
             s.set_column_width(next);
         })
+        .child(
+            el().w(1.0)
+                .h_full()
+                .fill(palette.column_edge_color())
+                .group_fill(palette.accent_color()),
+        )
 }
 
 fn handle_chapter_link(s: &mut AppState, link_id: &str, rect: Option<[f32; 4]>) {

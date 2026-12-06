@@ -149,12 +149,13 @@ pub fn render_blank_launcher(_s: &AppState, palette: &Palette, kit: &Kit) -> El 
 /// Compute clamped `(x, y)` for a floating callout anchored to `rect` + user drag offset.
 fn anchored_pos(
     s: &AppState,
+    win_size: (f32, f32),
     rect: Option<[f32; 4]>,
     card_w: f32,
     card_h: f32,
 ) -> (f32, f32) {
-    let win_w = s.window_width.max(800.0);
-    let win_h = s.window_height.max(600.0);
+    let win_w = win_size.0.max(800.0);
+    let win_h = win_size.1.max(600.0);
     let (base_x, base_y) = if let Some([rx, ry, _rw, rh]) = rect {
         let below = ry + rh + 8.0;
         let y = if below + card_h <= win_h - 12.0 {
@@ -171,20 +172,20 @@ fn anchored_pos(
     (x, y)
 }
 
-pub fn render_overlay(s: &AppState, palette: &Palette, kit: &Kit) -> El {
+pub fn render_overlay(s: &AppState, palette: &Palette, kit: &Kit, win_size: (f32, f32)) -> El {
     // Non-modal floating callouts & menus: transparent click-outside backdrop so the chapter
     // remains clearly readable behind them, and positioned near their trigger/anchor.
     let (content, is_modal) = match &s.overlay {
         Overlay::None => return el(),
         Overlay::WordLookup(wl) => {
-            let (x, y) = anchored_pos(s, wl.rect, 620.0, 420.0);
+            let (x, y) = anchored_pos(s, win_size, wl.rect, 620.0, 420.0);
             (
                 render_word_lookup(s, wl, palette, kit).absolute(x, y),
                 false,
             )
         }
         Overlay::TskPopover(tsk) => {
-            let (x, y) = anchored_pos(s, tsk.rect, 560.0, 360.0);
+            let (x, y) = anchored_pos(s, win_size, tsk.rect, 560.0, 360.0);
             (render_tsk_popover(s, tsk, palette, kit).absolute(x, y), false)
         }
         Overlay::TranslatorNote {
@@ -192,7 +193,7 @@ pub fn render_overlay(s: &AppState, palette: &Palette, kit: &Kit) -> El {
             text: body,
             rect,
         } => {
-            let (x, y) = anchored_pos(s, *rect, 400.0, 180.0);
+            let (x, y) = anchored_pos(s, win_size, *rect, 400.0, 180.0);
             (
                 render_translator_note(*verse, body, palette, kit).absolute(x, y),
                 false,
@@ -207,7 +208,7 @@ pub fn render_overlay(s: &AppState, palette: &Palette, kit: &Kit) -> El {
             highlight,
             pos,
         } => {
-            let (x, y) = anchored_pos(s, Some([pos[0], pos[1], 1.0, 1.0]), 300.0, 380.0);
+            let (x, y) = anchored_pos(s, win_size, Some([pos[0], pos[1], 1.0, 1.0]), 300.0, 380.0);
             (
                 render_verse_menu(
                     s,
@@ -225,16 +226,12 @@ pub fn render_overlay(s: &AppState, palette: &Palette, kit: &Kit) -> El {
             )
         }
         Overlay::CiteMenu { at, pos } => {
-            let (x, y) = anchored_pos(s, Some([pos[0], pos[1], 1.0, 1.0]), 240.0, 190.0);
+            let (x, y) = anchored_pos(s, win_size, Some([pos[0], pos[1], 1.0, 1.0]), 240.0, 190.0);
             (render_cite_menu(s, *at, palette, kit).absolute(x, y), false)
         }
-        Overlay::AppMenu => {
-            let x = (s.window_width - 310.0).max(16.0);
-            (render_app_menu(s, palette, kit).absolute(x, 48.0), false)
-        }
-        Overlay::StudyMenu => {
-            let x = (s.window_width - 310.0).max(16.0);
-            (render_app_menu(s, palette, kit).absolute(x, 48.0), false)
+        Overlay::AppMenu | Overlay::StudyMenu => {
+            let x = (win_size.0 - 300.0).max(12.0);
+            (render_app_menu(s, palette, kit).absolute(x, 46.0), false)
         }
         Overlay::BookPicker { filter, for_guest } => (
             render_book_picker(s, filter, *for_guest, palette, kit),
@@ -317,6 +314,7 @@ fn draggable_header(title: String, palette: &Palette, kit: &Kit) -> El {
             IconButton::new(&icons::CLOSE)
                 .variant(IconButtonVariant::GhostMuted)
                 .control_size(ControlSize::Mini)
+                .help("Close")
                 .on_press(|s: &mut AppState| s.close_overlay())
                 .build(kit),
         )
@@ -385,6 +383,7 @@ fn render_book_picker(
     }
 
     dialog_card("book-picker-dialog", 340.0, 480.0, palette)
+        .h(480.0)
         .child(
             row()
                 .w_full()
@@ -401,6 +400,7 @@ fn render_book_picker(
                     IconButton::new(&icons::CLOSE)
                         .variant(IconButtonVariant::GhostMuted)
                         .control_size(ControlSize::Mini)
+                        .help("Close")
                         .on_press(|s: &mut AppState| s.close_overlay())
                         .build(kit),
                 ),
@@ -413,7 +413,7 @@ fn render_book_picker(
 fn render_chapter_picker(
     s: &AppState,
     book: u8,
-    _for_guest: bool,
+    for_guest: bool,
     palette: &Palette,
     kit: &Kit,
 ) -> El {
@@ -451,7 +451,8 @@ fn render_chapter_picker(
                     .variant(ButtonVariant::Neutral)
                     .control_size(ControlSize::Small)
                     .on_press(move |s: &mut AppState| {
-                        s.navigate_to(
+                        s.navigate_pane(
+                            for_guest,
                             Ref {
                                 book,
                                 chapter: c,
@@ -472,6 +473,7 @@ fn render_chapter_picker(
     }
 
     dialog_card("chapter-picker-dialog", 360.0, 440.0, palette)
+        .h(440.0)
         .child(
             row()
                 .w_full()
@@ -488,6 +490,7 @@ fn render_chapter_picker(
                     IconButton::new(&icons::CLOSE)
                         .variant(IconButtonVariant::GhostMuted)
                         .control_size(ControlSize::Mini)
+                        .help("Close")
                         .on_press(|s: &mut AppState| s.close_overlay())
                         .build(kit),
                 ),
@@ -544,6 +547,7 @@ fn render_goto_dialog(
                     IconButton::new(&icons::CLOSE)
                         .variant(IconButtonVariant::GhostMuted)
                         .control_size(ControlSize::Mini)
+                        .help("Close")
                         .on_press(|s: &mut AppState| s.close_overlay())
                         .build(kit),
                 ),
@@ -635,6 +639,7 @@ fn render_shortcuts_dialog(palette: &Palette, kit: &Kit) -> El {
     }
 
     dialog_card("shortcuts-dialog", 520.0, 560.0, palette)
+        .h(560.0)
         .child(
             row()
                 .w_full()
@@ -651,6 +656,7 @@ fn render_shortcuts_dialog(palette: &Palette, kit: &Kit) -> El {
                     IconButton::new(&icons::CLOSE)
                         .variant(IconButtonVariant::GhostMuted)
                         .control_size(ControlSize::Mini)
+                        .help("Close")
                         .on_press(|s: &mut AppState| s.close_overlay())
                         .build(kit),
                 ),
@@ -667,13 +673,29 @@ fn render_app_menu(s: &AppState, palette: &Palette, kit: &Kit) -> El {
     let paragraphs = s.config.paragraphs;
     let is_dark = palette.dark;
 
+    let menu_item = |key: &str, label: &str| {
+        row()
+            .key(key.to_owned())
+            .w_full()
+            .px(8.0)
+            .py(6.0)
+            .radius(6.0)
+            .center_y()
+            .hover_fill(palette.border_color())
+            .child(
+                text(label.to_owned())
+                    .font(TextStyle::new(13.0, 450.0))
+                    .color(palette.fg()),
+            )
+    };
+
     dialog_card("app-menu-dialog", 290.0, 560.0, palette)
-        .padding(12.0)
-        .gap(6.0)
+        .padding(10.0)
+        .gap(3.0)
         .child(
             row()
                 .w_full()
-                .px(6.0)
+                .px(8.0)
                 .py(4.0)
                 .justify_between()
                 .center_y()
@@ -704,52 +726,34 @@ fn render_app_menu(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                 ),
         )
         .child(
-            Button::new(if paragraphs {
-                "✓ Paragraphs"
-            } else {
-                "Paragraphs (off · verse per block)"
-            })
-            .variant(ButtonVariant::Ghost)
-            .control_size(ControlSize::Small)
-            .on_press(|s: &mut AppState| s.toggle_paragraphs())
-            .build(kit)
-            .key("menu-toggle-para"),
+            menu_item(
+                "menu-toggle-para",
+                if paragraphs {
+                    "✓ Paragraphs"
+                } else {
+                    "Paragraphs (off · verse per block)"
+                },
+            )
+            .on_press(|s: &mut AppState| s.toggle_paragraphs()),
         )
         .child(h_rule(palette))
         .child(
-            Button::new("Matthew Henry’s Commentary")
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .on_press(move |s: &mut AppState| s.open_beside(TabKind::Mhc { at, follow: true }))
-                .build(kit)
-                .key("study-mhc"),
+            menu_item("study-mhc", "Matthew Henry’s Commentary")
+                .on_press(move |s: &mut AppState| s.open_beside(TabKind::Mhc { at, follow: true })),
         )
         .child(
-            Button::new("Treasury of Scripture Knowledge")
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .on_press(move |s: &mut AppState| s.open_beside(TabKind::Tsk { at, follow: true }))
-                .build(kit)
-                .key("study-tsk"),
+            menu_item("study-tsk", "Treasury of Scripture Knowledge")
+                .on_press(move |s: &mut AppState| s.open_beside(TabKind::Tsk { at, follow: true })),
         )
+        .child(menu_item("study-word-study", "Word Study").on_press(move |s: &mut AppState| {
+            s.open_beside(TabKind::WordStudy {
+                range: VerseRange::chapter(at.book, at.chapter),
+                follow: true,
+            });
+        }))
         .child(
-            Button::new("Word Study")
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .on_press(move |s: &mut AppState| {
-                    s.open_beside(TabKind::WordStudy {
-                        range: VerseRange::chapter(at.book, at.chapter),
-                        follow: true,
-                    });
-                })
-                .build(kit)
-                .key("study-word-study"),
-        )
-        .child(
-            Button::new("Library (Dictionaries & Topics)")
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .on_press(|s: &mut AppState| {
+            menu_item("study-library", "Library (Dictionaries & Topics)").on_press(
+                |s: &mut AppState| {
                     let m = s
                         .dict_modules
                         .first()
@@ -759,32 +763,21 @@ fn render_app_menu(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                         module: m,
                         headword: None,
                     });
-                })
-                .build(kit)
-                .key("study-library"),
+                },
+            ),
         )
         .child(h_rule(palette))
         .child(
-            Button::new("Bookmarks")
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .on_press(|s: &mut AppState| s.new_tab(TabKind::Bookmarks))
-                .build(kit)
-                .key("study-bookmarks"),
+            menu_item("study-bookmarks", "Bookmarks")
+                .on_press(|s: &mut AppState| s.new_tab(TabKind::Bookmarks)),
         )
         .child(
-            Button::new("Notes")
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .on_press(|s: &mut AppState| s.new_tab(TabKind::Notes))
-                .build(kit)
-                .key("study-notes"),
+            menu_item("study-notes", "Notes")
+                .on_press(|s: &mut AppState| s.new_tab(TabKind::Notes)),
         )
         .child(
-            Button::new("Export Marks as Markdown")
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+            menu_item("menu-export-md", "Export Marks as Markdown").on_press_tx(
+                |s: &mut AppState, tx: &mut Tx| {
                     if let Some(md) = s.export_marks_markdown() {
                         tx.copy(md);
                         s.set_toast("Copied Markdown export to clipboard");
@@ -792,43 +785,33 @@ fn render_app_menu(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                         s.set_toast("No marks to export");
                     }
                     s.close_overlay();
-                })
-                .build(kit),
+                },
+            ),
         )
         .child(h_rule(palette))
         .child(
-            Button::new(if is_dark {
-                "Light Theme"
-            } else {
-                "Dark Theme"
-            })
-            .variant(ButtonVariant::Ghost)
-            .control_size(ControlSize::Small)
+            menu_item(
+                "menu-toggle-theme",
+                if is_dark {
+                    "Light Theme"
+                } else {
+                    "Dark Theme"
+                },
+            )
             .on_press(move |s: &mut AppState| {
                 s.theme_override = Some(!is_dark);
-            })
-            .build(kit)
-            .key("menu-toggle-theme"),
+            }),
         )
         .child(
-            Button::new("Reset Column Width")
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .on_press(|s: &mut AppState| {
-                    s.set_column_width(0);
-                    s.close_overlay();
-                })
-                .build(kit),
+            menu_item("menu-reset-col", "Reset Column Width").on_press(|s: &mut AppState| {
+                s.set_column_width(0);
+                s.close_overlay();
+            }),
         )
         .child(
-            Button::new("Keyboard Shortcuts")
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .on_press(|s: &mut AppState| {
-                    s.overlay = Overlay::ShortcutsDialog;
-                })
-                .build(kit)
-                .key("menu-shortcuts"),
+            menu_item("menu-shortcuts", "Keyboard Shortcuts").on_press(|s: &mut AppState| {
+                s.overlay = Overlay::ShortcutsDialog;
+            }),
         )
 }
 
@@ -1445,6 +1428,7 @@ fn render_ws_range_picker(
     }
 
     dialog_card("ws-range-picker", 350.0, 440.0, palette)
+        .h(440.0)
         .child(
             row()
                 .w_full()
@@ -1461,6 +1445,7 @@ fn render_ws_range_picker(
                     IconButton::new(&icons::CLOSE)
                         .variant(IconButtonVariant::GhostMuted)
                         .control_size(ControlSize::Mini)
+                        .help("Close")
                         .on_press(|s: &mut AppState| s.close_overlay())
                         .build(kit),
                 ),
@@ -1505,6 +1490,7 @@ fn render_library_module_picker(
     }
 
     dialog_card("lib-mod-picker", 340.0, 460.0, palette)
+        .h(460.0)
         .child(
             row()
                 .w_full()
@@ -1521,6 +1507,7 @@ fn render_library_module_picker(
                     IconButton::new(&icons::CLOSE)
                         .variant(IconButtonVariant::GhostMuted)
                         .control_size(ControlSize::Mini)
+                        .help("Close")
                         .on_press(|s: &mut AppState| s.close_overlay())
                         .build(kit),
                 ),

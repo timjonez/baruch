@@ -21,10 +21,30 @@ use state::{AppState, Overlay};
 use workspace::TabKind;
 
 fn on_key_capture(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    // Escape dismisses any open overlay first
-    if ev.key == Key::Escape && !matches!(s.overlay, Overlay::None) {
-        s.close_overlay();
-        return true;
+    // Shift+Enter in Go To opens the parsed reference beside
+    if ev.key == Key::Enter && ev.mods.shift {
+        if let Overlay::GotoDialog { input } = &s.overlay {
+            let q = input.text.trim().to_string();
+            if let Some(r) = nav::parse_ref(&q, &s.books, s.active_ref()) {
+                s.open_beside(TabKind::Passage { at: r });
+                return true;
+            }
+        }
+    }
+
+    // Escape dismisses any open overlay first, or closes a split Search pane
+    if ev.key == Key::Escape {
+        if !matches!(s.overlay, Overlay::None) {
+            s.close_overlay();
+            return true;
+        }
+        if matches!(
+            s.current_tab().guest.as_deref().map(|g| &g.kind),
+            Some(TabKind::Search)
+        ) {
+            s.close_guest();
+            return true;
+        }
     }
 
     // Primary-modifier (Ctrl on Linux/Windows, Cmd on macOS) shortcuts
@@ -175,7 +195,7 @@ fn scene_shortcuts(s: &mut AppState) {
 
 fn main() {
     rune::prewarm_gpu();
-    App::new(AppSpec::<AppState> {
+    let app = App::new(AppSpec::<AppState> {
         scenes: &[
             ("light", scene_light),
             ("dark", scene_dark),
@@ -187,7 +207,26 @@ fn main() {
         ],
         ..AppSpec::new("Bible", (1220.0, 820.0), AppState::init, views::view)
     })
-    .on_key_capture(on_key_capture)
+    .on_key_capture(on_key_capture);
+
+    let handle = app.handle();
+    app.on_ready(move |_| {
+        let handle = handle.clone();
+        std::thread::spawn(move || {
+            let path = theme::omarchy_colors_file();
+            let mut last = std::fs::read(&path).ok();
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                let cur = std::fs::read(&path).ok();
+                if cur != last {
+                    last = cur;
+                    handle.update(|s, _| {
+                        s.theme_override = None;
+                    });
+                }
+            }
+        });
+    })
     .run();
 }
 
@@ -215,6 +254,7 @@ mod headless_tests {
     #[test]
     fn renders_chapter_and_steps_to_next_chapter() {
         let mut rt = make_runtime();
+        assert!(rt.state.db_error.is_none(), "db_error: {:?}", rt.state.db_error);
         assert!(rt.presented("toolbar").is_some());
         assert!(rt.presented("tab-strip").is_some());
         assert!(rt.presented("workspace-single").is_some());
@@ -334,7 +374,8 @@ mod headless_tests {
         ));
         let mut rt2 = Runtime::new(rt.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
         rt2.frame(0.0);
-        assert!(rt2.presented("shortcuts-dialog").is_some());
+        let dlg = rt2.presented("shortcuts-dialog").expect("shortcuts-dialog").0;
+        assert!(dlg[3] > 400.0, "shortcuts-dialog height {}", dlg[3]);
 
         // Escape dismisses it
         assert!(on_key_capture(
@@ -346,6 +387,40 @@ mod headless_tests {
             &mut tx
         ));
         assert!(matches!(rt2.state.overlay, Overlay::None));
+
+        // Shift+Enter in Go To opens the reference beside
+        rt2.state.overlay = Overlay::GotoDialog {
+            input: TextEdit::new("Rom 8:28"),
+        };
+        assert!(on_key_capture(
+            &mut rt2.state,
+            &KeyEvent {
+                key: Key::Enter,
+                mods: Mods {
+                    shift: true,
+                    ..Mods::default()
+                },
+            },
+            &mut tx
+        ));
+        assert!(matches!(rt2.state.overlay, Overlay::None));
+        assert!(matches!(
+            rt2.state.current_tab().guest.as_deref().map(|g| &g.kind),
+            Some(TabKind::Passage { at }) if at.book == 45 && at.chapter == 8 && at.verse == 28
+        ));
+
+        // Escape closes a split Search pane
+        rt2.state.open_search_with_query("grace", true);
+        assert!(rt2.state.current_tab().guest.is_some());
+        assert!(on_key_capture(
+            &mut rt2.state,
+            &KeyEvent {
+                key: Key::Escape,
+                mods: Mods::default(),
+            },
+            &mut tx
+        ));
+        assert!(rt2.state.current_tab().guest.is_none());
 
         // Ctrl+T opens a Blank tab with launcher
         assert!(on_key_capture(

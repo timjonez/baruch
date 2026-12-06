@@ -93,11 +93,11 @@ pub fn locate_database() -> Result<PathBuf, String> {
             return Ok(p);
         }
     }
-    let local = PathBuf::from("data").join(DB_NAME);
-    if local.is_file() {
+    let local = find_data_file(DB_NAME);
+    if let Some(local) = local {
         return Ok(local);
     }
-    let gz = find_archive();
+    let gz = find_data_file(ARCHIVE_NAME);
     if let Some(dest) = xdg_db_path() {
         if dest.is_file() && !archive_newer(gz.as_deref(), &dest) {
             return Ok(dest);
@@ -141,24 +141,33 @@ fn xdg_db_path() -> Option<PathBuf> {
     Some(dirs::data_dir()?.join(APP_DIR).join(DB_NAME))
 }
 
-fn find_archive() -> Option<PathBuf> {
-    let local = PathBuf::from("data").join(ARCHIVE_NAME);
-    if local.is_file() {
-        return Some(local);
+fn find_data_file(name: &str) -> Option<PathBuf> {
+    if let Ok(cwd) = std::env::current_dir() {
+        let mut dir = Some(cwd);
+        for _ in 0..6 {
+            let Some(current) = dir else {
+                break;
+            };
+            let nested = current.join("data").join(name);
+            if nested.is_file() {
+                return Some(nested);
+            }
+            dir = current.parent().map(Path::to_path_buf);
+        }
     }
     let Ok(exe) = std::env::current_exe() else {
         return None;
     };
     let mut dir = exe.parent().map(Path::to_path_buf);
-    for _ in 0..6 {
+    for _ in 0..10 {
         let Some(current) = dir else {
             break;
         };
-        let beside = current.join(ARCHIVE_NAME);
+        let beside = current.join(name);
         if beside.is_file() {
             return Some(beside);
         }
-        let nested = current.join("data").join(ARCHIVE_NAME);
+        let nested = current.join("data").join(name);
         if nested.is_file() {
             return Some(nested);
         }

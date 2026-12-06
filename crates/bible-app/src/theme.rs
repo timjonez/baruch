@@ -45,16 +45,24 @@ impl Palette {
             }
         }
         let colors = omarchy_colors_file();
-        if colors.is_file() {
-            if let Some(palette) = read_palette(&colors) {
-                return palette;
-            }
-        }
-        let dark = override_dark.unwrap_or(system_dark);
-        if dark {
-            default_dark()
+        let omarchy = if colors.is_file() {
+            read_palette(&colors)
         } else {
-            default_light()
+            None
+        };
+        match override_dark {
+            Some(dark) => match omarchy {
+                Some(p) if p.dark == dark => p,
+                _ if dark => default_dark(),
+                _ => default_light(),
+            },
+            None => omarchy.unwrap_or_else(|| {
+                if system_dark {
+                    default_dark()
+                } else {
+                    default_light()
+                }
+            }),
         }
     }
 
@@ -100,6 +108,10 @@ impl Palette {
 
     pub fn border_color(&self) -> Color {
         parse_hex(&self.foreground, if self.dark { 0.14 } else { 0.12 })
+    }
+
+    pub fn column_edge_color(&self) -> Color {
+        parse_hex(&self.foreground, 0.08)
     }
 
     pub fn highlight_color(&self, name: &str) -> Color {
@@ -159,10 +171,18 @@ impl Palette {
 
 pub fn parse_hex(hex: &str, alpha: f32) -> Color {
     let (r, g, b) = hex_rgb(hex).unwrap_or((128, 128, 128));
+    let lin = |u: u8| -> f32 {
+        let c = f32::from(u) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
     Color {
-        r: f32::from(r) / 255.0,
-        g: f32::from(g) / 255.0,
-        b: f32::from(b) / 255.0,
+        r: lin(r),
+        g: lin(g),
+        b: lin(b),
         a: alpha,
     }
 }
@@ -215,7 +235,7 @@ pub fn default_light() -> Palette {
     }
 }
 
-fn omarchy_colors_file() -> PathBuf {
+pub fn omarchy_colors_file() -> PathBuf {
     state_dir().join("omarchy/current/theme/colors.toml")
 }
 
@@ -248,7 +268,10 @@ pub fn palette_from_toml(text: &str) -> Option<Palette> {
         _ => luminance(&background) < 0.4,
     };
     let header = color_key(table, "dark_background").unwrap_or_else(|| background.clone());
-    let elevated = color_key(table, "lighter_background").unwrap_or_else(|| background.clone());
+    let mut elevated = color_key(table, "lighter_background").unwrap_or_else(|| background.clone());
+    if !dark && luminance(&elevated) < luminance(&background) {
+        elevated = "#ffffff".into();
+    }
     let muted_raw = color_key(table, "muted");
     let dim_raw = color_key(table, "dark_foreground");
     let muted = first_readable(

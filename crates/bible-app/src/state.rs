@@ -489,7 +489,35 @@ impl AppState {
     }
 
     pub fn navigate_to(&mut self, at: Ref, push_history: bool) {
+        self.navigate_pane(false, at, push_history);
+    }
+
+    pub fn navigate_pane(&mut self, is_guest: bool, at: Ref, push_history: bool) {
         let at = self.clamp_ref(at);
+        if is_guest {
+            if let Some(guest) = self.current_tab_mut().guest.as_deref_mut() {
+                match &mut guest.kind {
+                    TabKind::Passage { at: cur } => {
+                        *cur = at;
+                        if push_history {
+                            guest.history.navigate(at);
+                        }
+                        guest.highlight_ranges.clear();
+                    }
+                    TabKind::Mhc { at: cur, .. } | TabKind::Tsk { at: cur, .. } => {
+                        *cur = at;
+                    }
+                    _ => {
+                        guest.kind = TabKind::Passage { at };
+                        guest.history.navigate(at);
+                    }
+                }
+            }
+            self.overlay = Overlay::None;
+            self.ensure_active_loaded();
+            self.persist_config();
+            return;
+        }
         let tab = self.current_tab_mut();
         match &mut tab.kind {
             TabKind::Passage { at: cur } => {
@@ -540,29 +568,62 @@ impl AppState {
     }
 
     pub fn step_chapter(&mut self, forward: bool) {
+        self.step_chapter_pane(false, forward);
+    }
+
+    pub fn step_chapter_pane(&mut self, is_guest: bool, forward: bool) {
         let Some(db) = self.db.clone() else { return };
-        let at = self.active_ref();
+        let at = if is_guest {
+            match self.current_tab().guest.as_deref().map(|g| &g.kind) {
+                Some(TabKind::Passage { at }) => *at,
+                _ => self.active_ref(),
+            }
+        } else {
+            self.active_ref()
+        };
         let next = if forward {
             nav::next_chapter(&db, &self.books, at).ok()
         } else {
             nav::prev_chapter(&db, &self.books, at).ok()
         };
         if let Some(target) = next {
-            self.navigate_to(target, true);
+            self.navigate_pane(is_guest, target, true);
         }
     }
 
     pub fn history_back(&mut self) {
-        let target = self.current_tab_mut().history.back();
+        self.history_back_pane(false);
+    }
+
+    pub fn history_back_pane(&mut self, is_guest: bool) {
+        let target = if is_guest {
+            self.current_tab_mut()
+                .guest
+                .as_deref_mut()
+                .and_then(|g| g.history.back())
+        } else {
+            self.current_tab_mut().history.back()
+        };
         if let Some(at) = target {
-            self.navigate_to(at, false);
+            self.navigate_pane(is_guest, at, false);
         }
     }
 
     pub fn history_forward(&mut self) {
-        let target = self.current_tab_mut().history.forward();
+        self.history_forward_pane(false);
+    }
+
+    pub fn history_forward_pane(&mut self, is_guest: bool) {
+        let target = if is_guest {
+            self.current_tab_mut()
+                .guest
+                .as_deref_mut()
+                .and_then(|g| g.history.forward())
+        } else {
+            self.current_tab_mut().history.forward()
+        };
         if let Some(at) = target {
-            self.navigate_to(at, false);
+            self.navigate_pane(is_guest, at, false);
         }
     }
 

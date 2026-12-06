@@ -6,7 +6,7 @@ use crate::nav::{self, Ref};
 use crate::rich_text;
 use crate::state::{AppState, Tab};
 use crate::theme::Palette;
-use crate::views::{h_rule, overlays};
+use crate::views::{h_rule, overlays, passage};
 use crate::workspace::TabKind;
 use rune::tok::TextStyle;
 use rune::{El, Tx, col, row, text};
@@ -159,13 +159,23 @@ fn render_commentary_sections(
         }
     }
 
+    let mut content_row = row().w_full().justify_center().items_stretch();
+    if !is_guest {
+        content_row = content_row
+            .child(passage::column_resize_handle("col-handle-left", -1.0, palette))
+            .child(inner)
+            .child(passage::column_resize_handle("col-handle-right", 1.0, palette));
+    } else {
+        content_row = content_row.child(inner);
+    }
+
     col()
         .key(format!("{prefix}-scroll-{}", tab.id))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .scroll(rune::ScrollSpec::default())
-        .child(row().w_full().justify_center().child(inner))
+        .child(content_row)
 }
 
 fn step_study_chapter(s: &mut AppState, is_guest: bool, forward: bool) {
@@ -278,11 +288,21 @@ pub fn render_note_editor(
         )
         .child(editor);
 
+    let mut note_row = row().w_full().justify_center().items_stretch();
+    if !is_guest {
+        note_row = note_row
+            .child(passage::column_resize_handle("col-handle-left", -1.0, palette))
+            .child(inner)
+            .child(passage::column_resize_handle("col-handle-right", 1.0, palette));
+    } else {
+        note_row = note_row.child(inner);
+    }
+
     col()
         .key(format!("note-pane-{}", tab.id))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .scroll(rune::ScrollSpec::default())
-        .child(row().w_full().justify_center().child(inner))
+        .child(note_row)
 }

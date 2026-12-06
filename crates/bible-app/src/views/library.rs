@@ -6,7 +6,7 @@ use crate::icons;
 use crate::rich_text;
 use crate::state::{AppState, Overlay, Tab};
 use crate::theme::Palette;
-use crate::views::{h_rule, overlays, v_rule};
+use crate::views::{h_rule, overlays, passage, v_rule};
 use rune::tok::TextStyle;
 use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
@@ -170,13 +170,23 @@ pub fn render_library(
                 overlays::handle_cite_secondary,
             ));
 
+        let mut lib_row = row().w_full().justify_center().items_stretch();
+        if !is_guest {
+            lib_row = lib_row
+                .child(passage::column_resize_handle("col-handle-left", -1.0, palette))
+                .child(inner)
+                .child(passage::column_resize_handle("col-handle-right", 1.0, palette));
+        } else {
+            lib_row = lib_row.child(inner);
+        }
+
         col()
             .grow(1.0)
             .min_w(0.0)
             .min_h(0.0)
             .h_full()
             .scroll(ScrollSpec::default())
-            .child(row().w_full().justify_center().child(inner))
+            .child(lib_row)
     } else {
         col()
             .grow(1.0)

@@ -33,8 +33,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         return db_error_view(err, &palette, &kit);
     }
 
+    let win_size = cx.window_size();
     let header = render_header_bar(s, &palette, &kit);
-    let body = render_workspace(s, &palette, &kit);
+    let body = render_workspace(s, win_size.0, &palette, &kit);
 
     let mut root = col()
         .key("bible-app-root")
@@ -52,7 +53,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
 
     if !matches!(s.overlay, Overlay::None) {
-        root = root.child(overlays::render_overlay(s, &palette, &kit));
+        root = root.child(overlays::render_overlay(s, &palette, &kit, win_size));
     }
 
     root
@@ -187,7 +188,7 @@ fn render_header_bar(s: &AppState, palette: &Palette, kit: &Kit) -> El {
         .child(trailing)
 }
 
-fn render_workspace(s: &AppState, palette: &Palette, kit: &Kit) -> El {
+fn render_workspace(s: &AppState, win_w: f32, palette: &Palette, kit: &Kit) -> El {
     let tab = s.current_tab();
     let has_guest = tab.guest.is_some();
 
@@ -217,8 +218,8 @@ fn render_workspace(s: &AppState, palette: &Palette, kit: &Kit) -> El {
         .w(5.0)
         .h_full()
         .fill(palette.border_color())
-        .on_drag(|s: &mut AppState, drag, _: &mut Tx| {
-            let delta = drag.dx / s.window_width.max(600.0);
+        .on_drag(move |s: &mut AppState, drag, _: &mut Tx| {
+            let delta = drag.dx / win_w.max(600.0);
             s.split_ratio = (s.split_ratio + delta).clamp(0.30, 0.72);
         });
 
