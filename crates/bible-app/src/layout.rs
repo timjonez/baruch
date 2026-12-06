@@ -1060,6 +1060,17 @@ pub fn reading_css(font_pt: i32) -> String {
     )
 }
 
+/// Stylesheet that scales the interface text with the reading size.
+///
+/// The size is a percentage of the system UI font, so [`DEFAULT_FONT`] leaves
+/// the interface at its normal size. Chapter text uses absolute points and is
+/// unaffected.
+pub fn interface_css(font_pt: i32) -> String {
+    let pt = font_pt.clamp(MIN_FONT, MAX_FONT);
+    let percent = (f64::from(pt) * 100.0 / f64::from(DEFAULT_FONT)).round() as i32;
+    format!("window {{ font-size: {percent}%; }}")
+}
+
 /// Side padding of the chapter text, in logical pixels.
 pub const CHAPTER_MARGIN_X: i32 = 28;
 /// Reading measure, in approximate characters.
@@ -2146,6 +2157,14 @@ God creates heaven and earth.
     fn reading_css_clamps_the_font() {
         assert!(reading_css(2).contains(&format!("font-size: {MIN_FONT}pt;")));
         assert!(reading_css(99).contains(&format!("font-size: {MAX_FONT}pt;")));
+    }
+
+    #[test]
+    fn interface_css_scales_relative_to_the_default() {
+        assert_eq!(interface_css(DEFAULT_FONT), "window { font-size: 100%; }");
+        assert_eq!(interface_css(21), "window { font-size: 150%; }");
+        assert_eq!(interface_css(2), interface_css(MIN_FONT));
+        assert_eq!(interface_css(99), interface_css(MAX_FONT));
     }
 
     #[test]
