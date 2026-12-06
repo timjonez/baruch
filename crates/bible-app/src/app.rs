@@ -2155,8 +2155,11 @@ impl App {
     }
 
     fn apply_font(&self) {
-        self.font_provider
-            .load_from_string(&layout::reading_css(self.font_size));
+        self.font_provider.load_from_string(&format!(
+            "{}\n{}",
+            layout::interface_css(self.font_size),
+            layout::reading_css(self.font_size)
+        ));
         self.apply_column();
         for hosted in self.hosted.values() {
             if let TabContent::Passage(passage) = &hosted.content {
