@@ -350,4 +350,26 @@ mod tests {
         assert_eq!(fs::read(&dest).unwrap(), b"sqlite-payload");
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn concurrent_extracts_never_interleave() {
+        let dir = std::env::temp_dir().join(format!("baruch-gz-par-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("t.sqlite.gz");
+        let dest = dir.join("t.sqlite");
+        let payload: Vec<u8> = (0..4_000_000u32).flat_map(|i| i.to_le_bytes()).collect();
+        {
+            let file = fs::File::create(&src).unwrap();
+            let mut enc = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
+            enc.write_all(&payload).unwrap();
+            enc.finish().unwrap();
+        }
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| extract_gzip(&src, &dest).unwrap());
+            }
+        });
+        assert!(fs::read(&dest).unwrap() == payload, "extracted database was corrupted");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

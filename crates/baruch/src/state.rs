@@ -1,6 +1,7 @@
 //! Application state and domain actions for the Rune Bible reader.
 
 use crate::config;
+use crate::highlight::HighlightQuery;
 use crate::history::History;
 use crate::layout::{self, ChapterLayout, LayoutOpts};
 use crate::nav::{self, Ref, VerseRange};
@@ -51,13 +52,20 @@ pub struct SearchState {
     pub total: i64,
     pub hits: Vec<LibraryHit>,
     pub cursor: Option<SearchCursor>,
-    pub query_tokens: Vec<String>,
+    /// What to highlight in results, following the match mode.
+    pub highlight: HighlightQuery,
     pub strongs_code: Option<String>,
     pub strongs_hits: Vec<Occurrence>,
     pub strongs_total: usize,
     pub goto_ref: Option<Ref>,
     pub selected: usize,
+    /// Window clock (seconds) when a typed query should run; set while typing so
+    /// results wait for a pause instead of re-querying on every keystroke.
+    pub due: Option<f64>,
 }
+
+/// Pause after the last keystroke before a typed search runs.
+pub const SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(300);
 
 impl Default for SearchState {
     fn default() -> Self {
@@ -71,12 +79,13 @@ impl Default for SearchState {
             total: 0,
             hits: Vec::new(),
             cursor: None,
-            query_tokens: Vec::new(),
+            highlight: HighlightQuery::default(),
             strongs_code: None,
             strongs_hits: Vec::new(),
             strongs_total: 0,
             goto_ref: None,
             selected: 0,
+            due: None,
         }
     }
 }
@@ -170,6 +179,8 @@ pub struct Tab {
     pub word_study: WordStudyState,
     pub note_editor: TextEdit,
     pub highlight_ranges: Vec<(i32, i32)>,
+    /// Reference chosen in a blank tab's Read pickers, waiting for the Open button.
+    pub launch_ref: Option<Ref>,
 }
 
 impl Tab {
@@ -188,6 +199,7 @@ impl Tab {
             word_study: WordStudyState::default(),
             note_editor: TextEdit::new(""),
             highlight_ranges: Vec::new(),
+            launch_ref: None,
         }
     }
 
@@ -542,11 +554,31 @@ impl AppState {
     }
 
     pub fn active_ref(&self) -> Ref {
-        self.current_tab().kind.at().unwrap_or(Ref {
+        let tab = self.current_tab();
+        tab.kind.at().or(tab.launch_ref).unwrap_or(Ref {
             book: self.config.book.max(1),
             chapter: self.config.chapter.max(1),
             verse: self.config.verse.max(1),
         })
+    }
+
+    /// Book/chapter picker choice. A blank tab stages it for the launcher's Open
+    /// button; any other pane navigates straight away.
+    pub fn pick_ref(&mut self, is_guest: bool, at: Ref) {
+        if !is_guest && self.current_tab().kind.is_blank() {
+            let at = self.clamp_ref(at);
+            self.current_tab_mut().launch_ref = Some(at);
+            self.close_overlay();
+        } else {
+            self.navigate_pane(is_guest, at, true);
+        }
+    }
+
+    /// Open the blank tab's staged (or last-read) reference in this tab.
+    pub fn open_launch_ref(&mut self) {
+        let at = self.active_ref();
+        self.current_tab_mut().launch_ref = None;
+        self.navigate_to(at, true);
     }
 
     pub fn persist_config(&mut self) {
@@ -558,6 +590,13 @@ impl AppState {
         if self.persist {
             config::save_state(&self.config);
         }
+    }
+
+    /// Open the Go To dialog with an empty, focused input (Ctrl+L and the launcher).
+    pub fn open_goto(&mut self) {
+        let mut input = TextEdit::new("");
+        input.focused = true;
+        self.overlay = Overlay::GotoDialog { input };
     }
 
     pub fn set_toast(&mut self, msg: impl Into<String>) {
@@ -907,7 +946,52 @@ impl AppState {
         }
     }
 
+    /// Search pane of the current tab (or its side pane), if it has one.
+    fn search_pane_mut(&mut self, for_guest: bool) -> Option<&mut Tab> {
+        if for_guest {
+            self.current_tab_mut().guest.as_deref_mut()
+        } else {
+            Some(self.current_tab_mut())
+        }
+    }
+
+    /// The query was edited at window clock `now`: run it once typing pauses for
+    /// [`SEARCH_DEBOUNCE`]. Clearing the box clears results right away.
+    pub fn schedule_search(&mut self, for_guest: bool, now: f64) {
+        let Some(tab) = self.search_pane_mut(for_guest) else { return };
+        tab.search.book_chip = None;
+        if tab.search.query.text.trim().is_empty() {
+            tab.search.due = None;
+            self.run_search(for_guest);
+        } else {
+            tab.search.due = Some(now + SEARCH_DEBOUNCE.as_secs_f64());
+        }
+    }
+
+    /// Run any debounced search whose pause has elapsed by `now`. Returns whether a
+    /// search ran, and the seconds until the next pending one is due.
+    pub fn run_due_searches(&mut self, now: f64) -> (bool, Option<f64>) {
+        let mut ran = false;
+        let mut next: Option<f64> = None;
+        for for_guest in [false, true] {
+            let Some(due) = self.search_pane_mut(for_guest).and_then(|t| t.search.due) else {
+                continue;
+            };
+            if due <= now {
+                self.run_search(for_guest);
+                ran = true;
+            } else {
+                let wait = due - now;
+                next = Some(next.map_or(wait, |n| n.min(wait)));
+            }
+        }
+        (ran, next)
+    }
+
     pub fn run_search(&mut self, for_guest: bool) {
+        if let Some(tab) = self.search_pane_mut(for_guest) {
+            tab.search.due = None;
+        }
         let Some(db) = self.db.clone() else { return };
         let user_db = self.user_db.clone();
         let books = self.books.clone();
@@ -926,7 +1010,7 @@ impl AppState {
         tab.search.goto_ref = nav::parse_ref(&raw, &books, cur_ref);
         tab.search.hits.clear();
         tab.search.cursor = None;
-        tab.search.query_tokens.clear();
+        tab.search.highlight = HighlightQuery::default();
         tab.search.strongs_hits.clear();
         tab.search.strongs_code = None;
         tab.search.strongs_total = 0;
@@ -1025,18 +1109,8 @@ impl AppState {
         else {
             return;
         };
-        tab.search.query_tokens = query_text
-            .split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-')
-            .filter(|t| {
-                !t.is_empty()
-                    && !matches!(
-                        t.to_ascii_uppercase().as_str(),
-                        "AND" | "OR" | "NOT"
-                    )
-                    && !t.to_ascii_uppercase().starts_with("NEAR")
-            })
-            .map(str::to_string)
-            .collect();
+        tab.search.highlight =
+            HighlightQuery::new(&query_text, tab.search.mode, tab.search.match_case);
         let mut filter = VerseFilter::default();
         if let Some(b) = forced_book {
             filter.book = Some(b);
@@ -1117,14 +1191,8 @@ impl AppState {
             .guest
             .as_deref()
             .filter(|g| matches!(g.kind, TabKind::Search) && g.search.scope == SearchScope::Kjv)
-            .map(|g| {
-                (
-                    g.search.strongs_code.clone(),
-                    g.search.query_tokens.clone(),
-                    g.search.match_case,
-                )
-            });
-        let Some((strongs_code, tokens, match_case)) = search_info else {
+            .map(|g| (g.search.strongs_code.clone(), g.search.highlight.clone()));
+        let Some((strongs_code, highlight)) = search_info else {
             return;
         };
         if let Some(code) = strongs_code {
@@ -1138,46 +1206,28 @@ impl AppState {
                 .map(|w| (w.span.start, w.span.end))
                 .collect();
             tab.highlight_ranges = ranges;
-        } else if !tokens.is_empty() {
-            self.highlight_tokens_in_passage(&tokens, match_case);
+        } else if !highlight.is_empty() {
+            self.highlight_query_in_passage(&highlight);
         } else {
             self.current_tab_mut().highlight_ranges.clear();
         }
     }
 
-    /// Highlight occurrences of `tokens` inside the current passage tab's chapter layout.
-    pub fn highlight_tokens_in_passage(&mut self, tokens: &[String], match_case: bool) {
+    /// Highlight search matches inside the current passage tab's chapter layout
+    /// (char ranges, as the layout's spans use).
+    pub fn highlight_query_in_passage(&mut self, highlight: &HighlightQuery) {
         let tab = self.current_tab_mut();
         let Some(ch) = &tab.chapter else { return };
         let text = &ch.layout.text;
-        let hay = if match_case {
-            text.clone()
-        } else {
-            text.to_lowercase()
-        };
-        if hay.len() != text.len() {
-            return;
-        }
-        let mut ranges: Vec<(i32, i32)> = Vec::new();
-        for tok in tokens {
-            let needle = if match_case {
-                tok.clone()
-            } else {
-                tok.to_lowercase()
-            };
-            if needle.is_empty() {
-                continue;
-            }
-            let mut from = 0;
-            while let Some(rel) = hay[from..].find(&needle) {
-                let start_b = from + rel;
-                let end_b = start_b + needle.len();
-                let start_c = text[..start_b].chars().count() as i32;
-                let end_c = start_c + text[start_b..end_b].chars().count() as i32;
-                ranges.push((start_c, end_c));
-                from = end_b.max(start_b + 1);
-            }
-        }
+        let ranges = highlight
+            .find(text)
+            .into_iter()
+            .map(|r| {
+                let start_c = text[..r.start].chars().count() as i32;
+                let end_c = start_c + text[r].chars().count() as i32;
+                (start_c, end_c)
+            })
+            .collect();
         tab.highlight_ranges = ranges;
     }
 
@@ -1269,7 +1319,7 @@ impl AppState {
             } else {
                 forms_vec.clone()
             };
-            self.highlight_tokens_in_passage(&hl_tokens, false);
+            self.highlight_query_in_passage(&HighlightQuery::forms(&hl_tokens));
         }
 
         let tab = if for_guest {

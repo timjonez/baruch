@@ -196,6 +196,12 @@ impl Palette {
         parse_hex(&self.orange, 1.0)
     }
 
+    /// Quiet underline for Scripture citations so links read as links without
+    /// shouting over the prose.
+    pub fn link_underline(&self) -> Color {
+        parse_hex(&self.accent, 0.45)
+    }
+
     pub fn word_open_bg(&self) -> Color {
         parse_hex(&self.accent, 0.24)
     }

@@ -1,6 +1,7 @@
 //! Top-level Rune window layout: unified tab/header bar (tabs + new tab on left,
 //! search + app menu on right), primary + split study pane, toast bar, and overlays.
 
+pub mod launcher;
 pub mod library;
 pub mod marks;
 pub mod overlays;
@@ -28,6 +29,13 @@ pub fn v_rule(palette: &Palette) -> El {
 
 pub fn ui_text(s: &AppState, size: f32, weight: f32) -> TextStyle {
     TextStyle::new((size * s.ui_scale()).round(), weight)
+}
+
+/// Small tracked-caps label for section groups and chapter openers ("LEXICONS", "JOHN").
+pub fn eyebrow(s: &AppState, label: &str, palette: &Palette) -> El {
+    text(label.to_uppercase())
+        .font(ui_text(s, 11.0, 600.0).tracking(1.4 * s.ui_scale()))
+        .color(palette.muted_color())
 }
 
 /// Shared height for the bar atop every pane so side-by-side bottom rules line up.
@@ -314,16 +322,19 @@ fn render_workspace(s: &AppState, win_w: f32, palette: &Palette, kit: &Kit) -> E
                 .group_fill(palette.accent_color()),
         );
 
-    let right_pane = col()
+    let mut right_pane = col()
         .key("split-right")
         .grow(1.0)
         .min_w(280.0)
         .min_h(0.0)
         .h_full()
-        .fill(palette.bg())
-        .child(render_guest_header(s, guest, palette, kit))
-        .child(h_rule(palette))
-        .child(render_tab_content(s, guest, true, true, palette, kit));
+        .fill(palette.bg());
+    if !has_own_bar(&guest.kind) {
+        right_pane = right_pane
+            .child(render_guest_header(s, guest, palette, kit))
+            .child(h_rule(palette));
+    }
+    let right_pane = right_pane.child(render_tab_content(s, guest, true, true, palette, kit));
 
     row()
         .key("workspace-split")
@@ -335,8 +346,15 @@ fn render_workspace(s: &AppState, win_w: f32, palette: &Palette, kit: &Kit) -> E
         .child(right_pane)
 }
 
-fn render_guest_header(s: &AppState, guest: &Tab, palette: &Palette, kit: &Kit) -> El {
-    let title = guest.title(&s.books);
+/// Side-pane views that draw their own top bar; they carry the pane actions in it
+/// so their bar lines up with the left pane's instead of sitting under a title row.
+fn has_own_bar(kind: &TabKind) -> bool {
+    matches!(kind, TabKind::Passage { .. } | TabKind::Library { .. })
+}
+
+/// Side-pane actions: Follow (for verse-tracking views), Move to tab, and Close.
+/// `compact` uses an icon for Move to tab, to fit inside a view's own bar.
+pub fn guest_actions(guest: &Tab, compact: bool, kit: &Kit) -> El {
     let show_follow = matches!(
         guest.kind,
         TabKind::Mhc { .. } | TabKind::Tsk { .. } | TabKind::WordStudy { .. }
@@ -353,15 +371,22 @@ fn render_guest_header(s: &AppState, guest: &Tab, palette: &Palette, kit: &Kit) 
                 .key("guest-follow-btn"),
         );
     }
-    actions = actions
-        .child(
-            Button::new("Move to tab")
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .on_press(|s: &mut AppState| s.move_guest_to_tab())
-                .build(kit)
-                .key("guest-move-tab"),
-        )
+    let move_tab = if compact {
+        IconButton::new(&icons::MOVE_TAB)
+            .variant(IconButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .help("Move to tab")
+            .on_press(|s: &mut AppState| s.move_guest_to_tab())
+            .build(kit)
+    } else {
+        Button::new("Move to tab")
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Small)
+            .on_press(|s: &mut AppState| s.move_guest_to_tab())
+            .build(kit)
+    };
+    actions
+        .child(move_tab.key("guest-move-tab"))
         .child(
             IconButton::new(&icons::CLOSE)
                 .variant(IconButtonVariant::GhostMuted)
@@ -370,7 +395,12 @@ fn render_guest_header(s: &AppState, guest: &Tab, palette: &Palette, kit: &Kit) 
                 .on_press(|s: &mut AppState| s.close_guest())
                 .build(kit)
                 .key("guest-close"),
-        );
+        )
+}
+
+fn render_guest_header(s: &AppState, guest: &Tab, palette: &Palette, kit: &Kit) -> El {
+    let title = guest.title(&s.books);
+    let actions = guest_actions(guest, false, kit);
 
     row()
         .key("guest-header")
@@ -417,7 +447,7 @@ fn render_tab_content(
         TabKind::Library { .. } => library::render_library(s, tab, is_guest, palette, kit),
         TabKind::Bookmarks => marks::render_bookmarks(s, palette, kit),
         TabKind::Notes => marks::render_notes(s, palette, kit),
-        TabKind::Blank => overlays::render_blank_launcher(s, palette, kit),
+        TabKind::Blank => launcher::render_blank_launcher(s, palette, kit),
     }
 }
 

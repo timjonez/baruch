@@ -2,6 +2,7 @@
 //! TSK superscripts, translator note daggers, italics, highlights, bookmarks, and notes)
 //! and study articles (with clickable Scripture citation links).
 
+use crate::highlight::HighlightQuery;
 use crate::layout::{self, ChapterLayout};
 use crate::theme::Palette;
 use crate::tsk_parse;
@@ -12,18 +13,40 @@ use rune::{Direction, El, Link, LinkPaint, PointerPress, Span, Tx, text};
 use std::collections::HashMap;
 use std::ops::Range;
 
-/// Cross-platform book serif stack used for KJV chapters, Matthew Henry, Treasury,
-/// and Library articles.
-pub const SERIF_FAMILY: Family = Family::Named(
-    "\"Literata\", \"Source Serif 4\", \"Noto Serif\", \"Georgia\", \"Liberation Serif\", serif",
-);
+/// Book serif stack used for KJV chapters, Matthew Henry, Treasury, and Library
+/// articles. Literata ships with the app (see `fonts.rs`); the rest only matter if
+/// registration ever fails.
+pub const SERIF_FAMILY_STACK: &str =
+    "\"Literata\", \"Source Serif 4\", \"Noto Serif\", \"Georgia\", \"Liberation Serif\", serif";
+pub const SERIF_FAMILY: Family = Family::Named(SERIF_FAMILY_STACK);
+
+/// OpenType features for running text: kerning, standard and contextual ligatures,
+/// and proportional figures so numbers sit naturally inside prose.
+pub const PROSE_FEATURES: &str = "'kern' 1, 'liga' 1, 'calt' 1, 'pnum' 1";
+
+/// Reading size in points for a configured font size (96-DPI CSS pt scaling, ~1.28x,
+/// so 14pt renders as comfortable book prose).
+pub fn reading_px(font_size: i32) -> f32 {
+    (font_size.clamp(layout::MIN_FONT, layout::MAX_FONT) as f32 * 1.28).round()
+}
 
 pub fn serif_style(font_size: i32) -> TextStyle {
-    // Match 96-DPI CSS pt scaling (~1.28x) so 14pt renders as comfortable book prose.
-    let size = (font_size.clamp(layout::MIN_FONT, layout::MAX_FONT) as f32 * 1.28).round();
+    let size = reading_px(font_size);
     TextStyle::new(size, 400.0)
         .family(SERIF_FAMILY)
-        .lh((size * 1.58).round())
+        .features(PROSE_FEATURES)
+        .lh((size * 1.6).round())
+}
+
+/// Display serif for headings (chapter titles, library article titles), sized
+/// relative to the reading text so it tracks Text Size.
+pub fn serif_display(font_size: i32, scale: f32, weight: f32) -> TextStyle {
+    let size = (reading_px(font_size) * scale).round();
+    TextStyle::new(size, weight)
+        .family(SERIF_FAMILY)
+        .features(PROSE_FEATURES)
+        .tracking(-0.01 * size)
+        .lh((size * 1.15).round())
 }
 
 /// Map char indices (`0..=chars().count()`) to UTF-8 byte offsets in `s`.
@@ -63,7 +86,7 @@ pub fn render_chapter_text<S: 'static>(
     on_link_secondary: impl Fn(&mut S, &str, PointerPress, &mut Tx) + 'static,
 ) -> El {
     let map = char_to_byte_map(&chapter.text);
-    let base_size = (font_size.clamp(layout::MIN_FONT, layout::MAX_FONT) as f32 * 1.28).round();
+    let base_size = reading_px(font_size);
     let sup_size = (base_size * 0.62).max(10.0);
     let sup_offset = base_size * 0.28;
 
@@ -278,7 +301,7 @@ pub fn render_cited_text<S: 'static>(
             spans.push(
                 Span::new(r.start, r.end)
                     .color(palette.accent_color())
-                    .underline(palette.accent_color()),
+                    .underline(palette.link_underline()),
             );
             let id = format!(
                 "cite:{}:{}:{}",
@@ -317,12 +340,11 @@ pub fn render_cited_text<S: 'static>(
 }
 
 /// Render a search snippet: strips `[supplied]` brackets into italic spans, strips trailing
-/// `{translator notes}`, and bolds/highlights any matched query tokens.
+/// `{translator notes}`, and bolds/highlights search matches per the match mode.
 pub fn render_search_snippet(
     key: &str,
     raw: &str,
-    tokens: &[String],
-    match_case: bool,
+    highlight: &HighlightQuery,
     ui_scale: f32,
     palette: &Palette,
 ) -> El {
@@ -337,40 +359,12 @@ pub fn render_search_snippet(
         }
     }
 
-    let hay = if match_case {
-        clean.clone()
-    } else {
-        clean.to_lowercase()
-    };
-    if hay.len() == clean.len() {
-        for tok in tokens {
-            let needle = if match_case {
-                tok.clone()
-            } else {
-                tok.to_lowercase()
-            };
-            if needle.is_empty() {
-                continue;
-            }
-            let mut from = 0;
-            while let Some(rel) = hay[from..].find(&needle) {
-                let start = from + rel;
-                let end = start + needle.len();
-                let at_word_start = start == 0
-                    || !clean[..start]
-                        .chars()
-                        .next_back()
-                        .is_some_and(char::is_alphanumeric);
-                if at_word_start && clean.is_char_boundary(start) && clean.is_char_boundary(end) {
-                    spans.push(
-                        Span::new(start, end)
-                            .weight(700.0)
-                            .bg(palette.search_hit_bg(), 1.0),
-                    );
-                }
-                from = end.max(start + 1);
-            }
-        }
+    for r in highlight.find(&clean) {
+        spans.push(
+            Span::new(r.start, r.end)
+                .weight(700.0)
+                .bg(palette.search_hit_bg(), 1.0),
+        );
     }
 
     text(clean)

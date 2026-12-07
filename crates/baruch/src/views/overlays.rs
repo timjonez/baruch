@@ -12,209 +12,11 @@ use crate::state::{
 use crate::theme::Palette;
 use crate::updater::{self, UpdateStatus};
 use crate::user_db;
-use crate::views::{h_rule, ui_text, v_rule};
+use crate::views::{eyebrow, h_rule, ui_text, v_rule};
 use crate::workspace::TabKind;
 use baruch_db as db;
 use rune::{Color, Cursor, El, Phase, PointerPress, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, TextInput};
-
-pub fn render_blank_launcher(s: &AppState, palette: &Palette, _kit: &Kit) -> El {
-    let card = |key: &str,
-                title: &str,
-                desc: &str,
-                glyph: &'static rune::Icon,
-                action: fn(&mut AppState)| {
-        row()
-            .key(key.to_owned())
-            .w_full()
-            .padding(14.0)
-            .gap(12.0)
-            .center_y()
-            .radius(10.0)
-            .fill(palette.elevated_color())
-            .hover_fill(palette.hover_color())
-            .border(1.0, palette.border_color())
-            .on_press(action)
-            .child(
-                el().size(32.0, 32.0)
-                    .center()
-                    .radius(8.0)
-                    .fill(palette.word_study_bg())
-                    .child(icon(glyph, (18.0 * s.ui_scale()).round()).color(palette.accent_color())),
-            )
-            .child(
-                col()
-                    .gap(2.0)
-                    .child(
-                        text(title.to_owned())
-                            .font(ui_text(s, 14.0, 600.0))
-                            .color(palette.fg()),
-                    )
-                    .child(
-                        text(desc.to_owned())
-                            .font(ui_text(s, 12.5, 400.0))
-                            .color(palette.muted_color()),
-                    ),
-            )
-    };
-
-    let mut inner = col()
-        .w_full()
-        .max_w(520.0)
-        .gap(10.0)
-        .child(
-            row()
-                .gap(10.0)
-                .center_y()
-                .child(
-                    el().size(36.0, 36.0)
-                        .center()
-                        .radius(9.0)
-                        .fill(palette.word_study_bg())
-                        .child(
-                            icon(&icons::BARUCH, (20.0 * s.ui_scale()).round())
-                                .color(palette.accent_color()),
-                        ),
-                )
-                .child(
-                    text("Baruch")
-                        .font(ui_text(s, 22.0, 600.0).family(rich_text::SERIF_FAMILY))
-                        .color(palette.fg()),
-                ),
-        )
-        .child(
-            text("Choose a passage or study tool to open in this tab.")
-                .font(ui_text(s, 13.5, 400.0))
-                .color(palette.muted_color()),
-        )
-        .child(el().h(6.0))
-        .child(card(
-            "launch-bible",
-            "King James Bible",
-            "Read Scripture with Strong’s, Treasury, and commentary",
-            &icons::BOOK,
-            |s| {
-                let at = s.active_ref();
-                s.open_in_current_or_new_tab(TabKind::Passage { at });
-            },
-        ))
-        .child(card(
-            "launch-search",
-            "Search the Library",
-            "Full-text, Strong’s codes (H430), NEAR/N, and references",
-            &icons::SEARCH,
-            |s| s.open_in_current_or_new_tab(TabKind::Search),
-        ))
-        .child(card(
-            "launch-mhc",
-            "Matthew Henry’s Commentary",
-            "Whole-Bible commentary linked to every verse",
-            &icons::LIBRARY,
-            |s| {
-                let at = s.active_ref();
-                s.open_in_current_or_new_tab(TabKind::Mhc { at, follow: false });
-            },
-        ))
-        .child(card(
-            "launch-word-study",
-            "Word Study",
-            "Frequency, keyness, and Strong’s breakdown for any range",
-            &icons::WORD_STUDY,
-            |s| {
-                let at = s.active_ref();
-                s.open_in_current_or_new_tab(TabKind::WordStudy {
-                    range: VerseRange::chapter(at.book, at.chapter),
-                    follow: false,
-                });
-            },
-        ))
-        .child(card(
-            "launch-bookmarks",
-            "Bookmarks & Notes",
-            "Review saved verses, notes, and export to Markdown",
-            &icons::BOOKMARK,
-            |s| s.open_in_current_or_new_tab(TabKind::Bookmarks),
-        ));
-
-    if !s.dict_modules.is_empty() {
-        let mut grid = col().w_full().gap(10.0).pt(6.0);
-        for (group_label, kind_key) in [
-            ("Lexicons", "lexicon"),
-            ("Dictionaries", "dictionary"),
-            ("Topics & Devotionals", "topic"),
-        ] {
-            let group_mods: Vec<_> = s
-                .dict_modules
-                .iter()
-                .filter(|m| m.kind == kind_key)
-                .collect();
-            if group_mods.is_empty() {
-                continue;
-            }
-            let mut rows_col = col().w_full().gap(6.0);
-            for pair in group_mods.chunks(2) {
-                let mut r = row().w_full().gap(6.0);
-                for m in pair {
-                    let mod_id = m.id.clone();
-                    r = r.child(
-                        row()
-                            .key(format!("launch-lib-{mod_id}"))
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .px(10.0)
-                            .py(7.0)
-                            .radius(7.0)
-                            .fill(palette.elevated_color())
-                            .border(1.0, palette.border_color())
-                            .hover_fill(palette.hover_color())
-                            .on_press(move |s: &mut AppState| {
-                                s.open_in_current_or_new_tab(TabKind::Library {
-                                    module: mod_id.clone(),
-                                    headword: None,
-                                });
-                            })
-                            .child(
-                                text(m.title.clone())
-                                    .font(ui_text(s, 12.5, 500.0))
-                                    .color(palette.fg())
-                                    .truncate(),
-                            ),
-                    );
-                }
-                if pair.len() == 1 {
-                    // Same padding and border as a cell so the lone cell keeps the column width
-                    r = r.child(
-                        el().grow(1.0)
-                            .min_w(0.0)
-                            .px(10.0)
-                            .border(1.0, Color::TRANSPARENT),
-                    );
-                }
-                rows_col = rows_col.child(r);
-            }
-            grid = grid.child(
-                col()
-                    .w_full()
-                    .gap(4.0)
-                    .child(
-                        text(group_label)
-                            .font(ui_text(s, 11.5, 600.0))
-                            .color(palette.muted_color()),
-                    )
-                    .child(rows_col),
-            );
-        }
-        inner = inner.child(grid);
-    }
-
-    col()
-        .key("blank-launcher")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .child(row().w_full().justify_center().padding(32.0).child(inner))
-}
 
 /// Compute clamped `(x, y)` for a floating callout anchored to `rect` + user drag offset.
 fn anchored_pos(
@@ -657,14 +459,13 @@ fn render_book_picker(
                     || b.abbrev.to_lowercase().contains(&q)
             }) {
                 let book_id = b.id;
-                s.navigate_pane(
+                s.pick_ref(
                     for_guest,
                     Ref {
                         book: book_id,
                         chapter: 1,
                         verse: 1,
                     },
-                    true,
                 );
             }
         })
@@ -705,14 +506,13 @@ fn render_book_picker(
                 })
                 .hover_fill(palette.border_color())
                 .on_press(move |s: &mut AppState| {
-                    s.navigate_pane(
+                    s.pick_ref(
                         for_guest,
                         Ref {
                             book: book_id,
                             chapter: 1,
                             verse: 1,
                         },
-                        true,
                     );
                 })
                 .child(
@@ -787,14 +587,13 @@ fn render_chapter_picker(
                 })
                 .hover_fill(palette.border_color())
                 .on_press(move |s: &mut AppState| {
-                    s.navigate_pane(
+                    s.pick_ref(
                         for_guest,
                         Ref {
                             book,
                             chapter: c,
                             verse: 1,
                         },
-                        true,
                     );
                 })
                 .child(
@@ -2438,12 +2237,7 @@ fn render_library_submenu(
             continue;
         }
         list = list.child(
-            text(group_label)
-                .px(8.0)
-                .pt(6.0)
-                .pb(2.0)
-                .font(ui_text(s, 11.5, 600.0))
-                .color(palette.muted_color()),
+            eyebrow(s, group_label, palette).px(8.0).pt(8.0).pb(4.0),
         );
         for m in group_mods {
             let mod_id = m.id.clone();
@@ -2506,12 +2300,7 @@ fn render_library_module_picker(
             continue;
         }
         list = list.child(
-            text(group_label)
-                .px(8.0)
-                .pt(6.0)
-                .pb(2.0)
-                .font(ui_text(s, 11.5, 600.0))
-                .color(palette.muted_color()),
+            eyebrow(s, group_label, palette).px(8.0).pt(8.0).pb(4.0),
         );
         for m in group_mods {
             let mod_id = m.id.clone();

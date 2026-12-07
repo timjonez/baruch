@@ -2,6 +2,8 @@
 
 mod config;
 mod docs;
+mod fonts;
+mod highlight;
 mod history;
 mod icons;
 mod layout;
@@ -18,9 +20,19 @@ mod views;
 mod workspace;
 
 use nav::{Ref, VerseRange};
-use rune::{App, AppSpec, Key, KeyEvent, TextEdit, Tx};
+use rune::{App, AppSpec, Key, KeyEvent, Tx};
 use state::{AppState, Overlay};
 use workspace::TabKind;
+
+/// App poll hook: runs debounced searches once typing pauses, re-arming the wake
+/// while one is still pending.
+fn poll_searches(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
+    let (ran, next) = s.run_due_searches(clock);
+    if let Some(wait) = next {
+        tx.wake_after(std::time::Duration::from_secs_f64(wait));
+    }
+    ran
+}
 
 fn on_key_capture(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // Shift+Enter in Go To opens the parsed reference beside
@@ -51,9 +63,7 @@ fn on_key_capture(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
     // Primary-modifier (Ctrl on Linux/Windows, Cmd on macOS) shortcuts
     if ev.is_command('l') {
-        let mut input = TextEdit::new("");
-        input.focused = true;
-        s.overlay = Overlay::GotoDialog { input };
+        s.open_goto();
         return true;
     }
     if ev.is_command('f') {
@@ -226,6 +236,11 @@ fn scene_new_tab(s: &mut AppState) {
     s.new_tab(TabKind::Blank);
 }
 
+fn scene_new_tab_light(s: &mut AppState) {
+    s.theme_override = Some(false);
+    s.new_tab(TabKind::Blank);
+}
+
 const APP_ID: &str = "io.github.timjonez.baruch";
 
 fn main() {
@@ -234,6 +249,7 @@ fn main() {
         .unwrap_or_else(|_| APP_ID.to_string());
     rune::set_app_id(app_id);
     rune::prewarm_gpu();
+    fonts::register();
     let app = App::new(AppSpec::<AppState> {
         scenes: &[
             ("light", scene_light),
@@ -247,7 +263,9 @@ fn main() {
             ("about-dark", scene_about_dark),
             ("app-menu", scene_app_menu),
             ("new-tab", scene_new_tab),
+            ("new-tab-light", scene_new_tab_light),
         ],
+        poll: Some(poll_searches),
         ..AppSpec::new("Baruch", (1220.0, 820.0), AppState::init, views::view)
     })
     .on_key_capture(on_key_capture);
@@ -299,6 +317,7 @@ fn main() {
 #[cfg(test)]
 mod headless_tests {
     use super::*;
+    use rune::TextEdit;
     use rune::{Env, Mods, Runtime};
 
     #[test]
@@ -354,6 +373,163 @@ mod headless_tests {
     }
 
     #[test]
+    fn exact_phrase_commentary_hits_show_and_highlight_the_phrase() {
+        let mut rt = make_runtime();
+        rt.state.open_in_current_or_new_tab(TabKind::Search);
+        {
+            let st = &mut rt.state.current_tab_mut().search;
+            st.query = TextEdit::new("the church");
+            st.scope = baruch_db::SearchScope::Commentary;
+            st.mode = baruch_db::MatchMode::ExactWord;
+            st.match_case = true;
+        }
+        rt.state.run_search(false);
+        let st = &rt.state.current_tab().search;
+        assert!(!st.hits.is_empty());
+        for hit in &st.hits {
+            let found: Vec<_> = st.highlight.find(&hit.snippet).into_iter().map(|r| &hit.snippet[r]).collect();
+            assert!(
+                !found.is_empty() && found.iter().all(|m| *m == "the church"),
+                "{} {:?}: {found:?} in {}",
+                hit.module,
+                hit.verse,
+                hit.snippet
+            );
+        }
+    }
+
+    #[test]
+    fn side_search_highlights_match_the_mode_in_the_passage() {
+        let mut rt = make_runtime();
+        rt.state.navigate_to(Ref { book: 1, chapter: 4, verse: 1 }, false);
+        rt.state.open_search_with_query("eve", true);
+        let passage_words = |s: &AppState| -> Vec<String> {
+            let tab = s.current_tab();
+            let text: Vec<char> = tab.chapter.as_ref().unwrap().layout.text.chars().collect();
+            tab.highlight_ranges
+                .iter()
+                .map(|&(a, b)| text[a as usize..b as usize].iter().collect())
+                .collect()
+        };
+
+        // Exact word: only "Eve" (4:1), never every / whosoever / sevenfold.
+        rt.state.current_tab_mut().guest.as_deref_mut().unwrap().search.mode =
+            baruch_db::MatchMode::ExactWord;
+        rt.state.run_search(true);
+        assert_eq!(passage_words(&rt.state), ["Eve"]);
+
+        // Still right after stepping to another chapter and back.
+        rt.state.step_chapter(true);
+        rt.state.step_chapter(false);
+        assert_eq!(passage_words(&rt.state), ["Eve"]);
+
+        // Contains highlights inside words, matching what Contains finds.
+        rt.state.current_tab_mut().guest.as_deref_mut().unwrap().search.mode =
+            baruch_db::MatchMode::Phrase;
+        rt.state.run_search(true);
+        let words = passage_words(&rt.state);
+        assert!(words.len() > 1 && words.iter().all(|w| w.eq_ignore_ascii_case("eve")), "{words:?}");
+    }
+
+    #[test]
+    fn typed_search_waits_for_a_pause() {
+        let mut rt = make_runtime();
+        rt.state.open_in_current_or_new_tab(TabKind::Search);
+        let wait = state::SEARCH_DEBOUNCE.as_secs_f64();
+
+        // Each keystroke pushes the deadline back; nothing runs mid-typing.
+        rt.state.current_tab_mut().search.query = TextEdit::new("chu");
+        rt.state.schedule_search(false, 10.0);
+        rt.state.current_tab_mut().search.query = TextEdit::new("church");
+        rt.state.schedule_search(false, 10.1);
+        let (ran, next) = rt.state.run_due_searches(10.1 + wait - 0.05);
+        assert!(!ran);
+        assert!(next.is_some_and(|n| (n - 0.05).abs() < 1e-6), "next wake {next:?}");
+        assert_eq!(rt.state.current_tab().search.total, 0);
+
+        // Once the pause elapses the latest query runs, once.
+        let (ran, next) = rt.state.run_due_searches(10.1 + wait);
+        assert!(ran);
+        assert!(next.is_none());
+        assert!(rt.state.current_tab().search.total > 0);
+        assert!(!rt.state.current_tab().search.highlight.is_empty());
+        assert!(!rt.state.run_due_searches(99.0).0);
+
+        // Clearing the box clears results immediately.
+        rt.state.current_tab_mut().search.query = TextEdit::new("  ");
+        rt.state.schedule_search(false, 20.0);
+        assert_eq!(rt.state.current_tab().search.total, 0);
+        assert!(rt.state.current_tab().search.due.is_none());
+    }
+
+    #[test]
+    fn notes_list_clamps_long_notes_to_a_preview() {
+        // Row heights for a short and a very long note, at the configured UI scale.
+        let row_heights = |note_text: String| -> (f32, f32) {
+            let mut rt = make_runtime();
+            rt.state.new_tab(TabKind::Notes);
+            let note = |text: String| user_db::Note {
+                book: 43,
+                chapter: 3,
+                verse: 16,
+                text,
+                updated_at: 0,
+            };
+            rt.state.notes_cache = vec![note("Short.".into()), note(note_text)];
+            let scale = rt.state.ui_scale();
+            let mut rt = Runtime::new(rt.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+            rt.frame(0.0);
+            assert!(rt.presented("notes-view").is_some(), "notes view not shown");
+            let short = rt.presented("note-list-row-0").expect("short row").0[3];
+            let long = rt.presented("note-list-row-1").expect("long row").0[3];
+            (long - short, scale)
+        };
+        let long = "A thought about this verse that keeps going. ".repeat(40);
+        let (extra, scale) = row_heights(format!("\n\n{long}\n\nMore after a break."));
+        // At most one more 20px line than a one-line note, not the dozen-plus the
+        // full note wraps to.
+        let line = (20.0 * scale).round();
+        assert!(extra <= line + 1.0, "long note adds {extra}px over a one-line note");
+    }
+
+    #[test]
+    fn new_tab_pickers_fill_the_tab_with_a_passage() {
+        let mut rt = make_runtime();
+        rt.state.new_tab(TabKind::Blank);
+        rt.frame(1.0 / 60.0);
+
+        // Picking a book stages chapter 1; Open fills this same tab
+        rt.click("book-picker-btn");
+        rt.frame(1.0 / 60.0);
+        rt.click("pick-book-2"); // Exodus
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.current_tab().kind.is_blank());
+        rt.click("launch-open");
+        rt.frame(1.0 / 60.0);
+        assert!(matches!(
+            rt.state.current_tab().kind,
+            TabKind::Passage { at } if at.book == 2 && at.chapter == 1
+        ));
+
+        // A chapter is staged in the shown book, then opened in place
+        rt.state.new_tab(TabKind::Blank);
+        let tabs = rt.state.tabs.len();
+        rt.frame(1.0 / 60.0);
+        rt.click("chapter-picker-btn");
+        rt.frame(1.0 / 60.0);
+        rt.click("pick-ch-2-5");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.current_tab().kind.is_blank());
+        rt.click("launch-open");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.tabs.len(), tabs);
+        assert!(matches!(
+            rt.state.current_tab().kind,
+            TabKind::Passage { at } if at.book == 2 && at.chapter == 5
+        ));
+    }
+
+    #[test]
     fn opens_split_mhc_and_moves_to_tab() {
         let mut rt = make_runtime();
         let (x, y) = rt.find("app-menu-btn").expect("App menu button");
@@ -379,6 +555,78 @@ mod headless_tests {
 
         assert_eq!(rt.state.tabs.len(), 2);
         assert!(rt.state.current_tab().kind.is_mhc());
+    }
+
+    #[test]
+    fn right_click_on_a_selection_highlights_only_the_selected_words() {
+        let mut rt = make_runtime();
+        let tab_id = rt.state.current_tab().id;
+        let (book, chapter, paragraphs) = {
+            let ch = rt.state.current_tab().chapter.as_ref().expect("chapter loaded");
+            (ch.book, ch.chapter, ch.paragraphs)
+        };
+        let key = format!("passage-text-{tab_id}-{book}-{chapter}-{paragraphs}");
+        let r = rt.presented(&key).expect("passage text").0;
+
+        // Drag across part of the first line, then right-click inside it.
+        let y = r[1] + 12.0;
+        rt.pointer_down(r[0] + 40.0, y);
+        rt.pointer_move(r[0] + 120.0, y);
+        rt.pointer_move(r[0] + 200.0, y);
+        rt.pointer_up(r[0] + 200.0, y);
+        rt.frame(1.0 / 60.0);
+        rt.secondary_down(r[0] + 120.0, y);
+        rt.secondary_up(r[0] + 120.0, y);
+        rt.frame(1.0 / 60.0);
+
+        let Overlay::VerseMenu { highlight_spans, .. } = &rt.state.overlay else {
+            panic!("verse menu not open: {:?}", std::mem::discriminant(&rt.state.overlay));
+        };
+        assert!(!highlight_spans.is_empty(), "selection was not picked up");
+        let ch = rt.state.current_tab().chapter.as_ref().unwrap();
+        for &(verse, start, end) in highlight_spans {
+            let body = ch.layout.verse_body.iter().find(|(v, _)| *v == verse).unwrap().1;
+            let v_end = ch.layout.verse_end.iter().find(|(v, _)| *v == verse).unwrap().1;
+            assert!(start < end, "empty span {start}..{end}");
+            assert!(end - start < v_end - body, "span {start}..{end} covers all of verse {verse}");
+        }
+    }
+
+    #[test]
+    fn side_passage_bar_lines_up_with_the_main_pane() {
+        let mut rt = make_runtime();
+        rt.state.open_beside(TabKind::Passage { at: Ref { book: 4, chapter: 31, verse: 1 } });
+        let mut rt = Runtime::new(rt.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+
+        // No separate title row: the side pane's pickers share the main pane's row.
+        assert!(rt.presented("guest-header").is_none());
+        let main = rt.presented("book-picker-btn").expect("main book picker").0;
+        let side = rt.presented("book-picker-btn-guest").expect("side book picker").0;
+        assert_eq!(main[1], side[1], "main y {} vs side y {}", main[1], side[1]);
+
+        // Its pane actions live in that bar and still work.
+        let close = rt.presented("guest-close").expect("close in bar").0;
+        assert!((close[1] - main[1]).abs() < main[3], "close button off the bar row");
+        let (x, y) = rt.find("guest-move-tab").expect("Move to tab in bar");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.tabs.len(), 2);
+        assert!(matches!(
+            rt.state.current_tab().kind,
+            TabKind::Passage { at } if at.book == 4 && at.chapter == 31
+        ));
+
+        // A Library side pane also carries its actions in its own bar.
+        let mut state = rt.state;
+        let module = state.dict_modules.first().map(|m| m.id.clone()).unwrap_or_default();
+        state.open_beside(TabKind::Library { module, headword: None });
+        let mut rt = Runtime::new(state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.presented("guest-header").is_none());
+        assert!(rt.presented("guest-close").is_some());
+        assert!(rt.presented("guest-move-tab").is_some());
     }
 
     #[test]
@@ -520,6 +768,38 @@ mod headless_tests {
         rt3.frame(0.0);
         assert_eq!(rt3.state.tabs.len(), 2);
         assert!(rt3.presented("blank-launcher").is_some());
+        for key in [
+            "book-picker-btn",
+            "chapter-picker-btn",
+            "launch-search",
+            "launch-mhc",
+            "launch-word-study",
+            "launch-bookmarks",
+            "launch-notes",
+            "launch-open",
+        ] {
+            assert!(rt3.presented(key).is_some(), "launcher card {key} missing");
+        }
+
+        // Picking a book/chapter on a blank tab stages it; Open fills the tab.
+        rt3.state.pick_ref(false, Ref { book: 19, chapter: 23, verse: 1 });
+        assert!(rt3.state.current_tab().kind.is_blank());
+        assert!(matches!(rt3.state.overlay, Overlay::None));
+        assert_eq!(rt3.state.active_ref().book, 19);
+        assert_eq!(rt3.state.active_ref().chapter, 23);
+        rt3.state.open_launch_ref();
+        assert!(matches!(
+            rt3.state.current_tab().kind,
+            TabKind::Passage { at } if at.book == 19 && at.chapter == 23
+        ));
+        assert!(rt3.state.current_tab().launch_ref.is_none());
+
+        // Off a blank tab, picking still navigates immediately.
+        rt3.state.pick_ref(false, Ref { book: 43, chapter: 3, verse: 1 });
+        assert!(matches!(
+            rt3.state.current_tab().kind,
+            TabKind::Passage { at } if at.book == 43 && at.chapter == 3
+        ));
     }
 
     #[test]
