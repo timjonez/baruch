@@ -1,4 +1,8 @@
-# bible-app
+<p align="center">
+  <img src="assets/icons/baruch-256.png" alt="Baruch icon" width="128" height="128" />
+</p>
+
+# Baruch
 
 A native, cross-platform reader for the King James Bible, with a local library of public-domain commentary, lexicons, dictionaries, and topical works.
 
@@ -35,7 +39,7 @@ Licenses for the dumps (Open Scriptures BDB is CC BY 4.0) are in [`data/README.m
 
 **Keep local marks.** Right-click a verse to bookmark it or add a note. Select words and highlight them. A bookmark underlines the verse number; a note washes it. Bookmarks, notes, and highlights are verse-anchored, stored separately from the library, and exportable as Markdown.
 
-**Follow the desktop theme.** Automatically follows the OS light/dark appearance on macOS, Windows, and Linux, with a manual Light/Dark switch in the menu. On Omarchy (or when `BIBLE_APP_THEME` points to an Omarchy-style `colors.toml`), it loads that palette instead.
+**Follow the desktop theme.** Automatically follows the OS light/dark appearance on macOS, Windows, and Linux, with a manual Light/Dark switch in the menu. On Omarchy (or when `BARUCH_THEME` points to an Omarchy-style `colors.toml`), it loads that palette instead.
 
 **Find your way around.** Tagged words show a pointer and underline on hover.
 The menu's Keyboard Shortcuts dialog (Ctrl+?) lists reading and study controls.
@@ -46,12 +50,12 @@ The Library bar includes a dictionary picker and an introductory empty page.
 ## Run
 
 ```bash
-cargo run -p bible-app
+cargo run -p baruch
 ```
 
 No GTK 4 or libadwaita libraries are required. Rune renders natively with Metal on macOS, DirectX 12 on Windows, and Vulkan/CPU on Linux. On Linux hosts that open windows, ensure runtime `libxkbcommon` and `libwayland-client` (or X11) are installed.
 
-On first launch the app unpacks `data/bible-app.sqlite.gz` to your platform’s application data directory (`~/.local/share/bible-app/bible-app.sqlite` on Linux, `~/Library/Application Support/bible-app/bible-app.sqlite` on macOS, `%APPDATA%\bible-app\bible-app.sqlite` on Windows). Point `BIBLE_APP_DB` at an unpacked copy to skip that.
+On first launch the app unpacks `data/baruch.sqlite.gz` to your platform’s application data directory (`~/.local/share/baruch/baruch.sqlite` on Linux, `~/Library/Application Support/baruch/baruch.sqlite` on macOS, `%APPDATA%\baruch\baruch.sqlite` on Windows). Point `BARUCH_DB` at an unpacked copy to skip that.
 
 ## Shortcuts
 
@@ -74,7 +78,7 @@ Mouse back/forward buttons also walk history. In Search, arrow keys preview a hi
 
 | Path | Contents |
 | --- | --- |
-| `~/.local/share/bible-app/bible-app.sqlite` | Unpacked library |
-| `~/.local/share/bible-app/user.sqlite` | Bookmarks, notes, highlights |
-| `~/.config/bible-app/state.toml` | Last position, font size, paragraphs |
-| `BIBLE_APP_THEME` | Optional path to an Omarchy-style `colors.toml` |
+| `~/.local/share/baruch/baruch.sqlite` | Unpacked library |
+| `~/.local/share/baruch/user.sqlite` | Bookmarks, notes, highlights |
+| `~/.config/baruch/state.toml` | Last position, font size, paragraphs |
+| `BARUCH_THEME` | Optional path to an Omarchy-style `colors.toml` |

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Load Webster 1828 from the DataWar MIT SQL dump into bible-app.sqlite.
+"""Load Webster 1828 from the DataWar MIT SQL dump into baruch.sqlite.
 
 Source: https://github.com/DataWar/1828-dictionary
   v2015/SQL/02-database-insert/dictionary_webster1828.sql
@@ -218,8 +218,8 @@ def main() -> int:
     parser.add_argument(
         "--db",
         type=Path,
-        default=here / "bible-app.sqlite",
-        help="unpacked bible-app.sqlite to update",
+        default=here / "baruch.sqlite",
+        help="unpacked baruch.sqlite to update",
     )
     args = parser.parse_args()
     if not args.db.is_file():

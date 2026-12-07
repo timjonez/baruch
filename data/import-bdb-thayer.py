@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Load BDB and Thayer, keyed by Strong's codes, into bible-app.sqlite.
+"""Load BDB and Thayer, keyed by Strong's codes, into baruch.sqlite.
 
 Brown-Driver-Briggs 1906 text is public domain. The structured dump is the
 Open Scriptures Hebrew Lexicon (CC BY 4.0): credit the Open Scriptures
@@ -354,8 +354,8 @@ def main() -> int:
     parser.add_argument(
         "--db",
         type=Path,
-        default=here / "bible-app.sqlite",
-        help="unpacked bible-app.sqlite to update",
+        default=here / "baruch.sqlite",
+        help="unpacked baruch.sqlite to update",
     )
     args = parser.parse_args()
     if not args.db.is_file():
