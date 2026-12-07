@@ -1,8 +1,8 @@
 # Data
 
-`bible-app.sqlite.gz` is the shipped King James library. The reader unpacks it on
-first launch to `~/.local/share/bible-app/bible-app.sqlite`. You can also gunzip
-it next to this file or point `BIBLE_APP_DB` at an unpacked copy.
+`baruch.sqlite.gz` is the shipped King James library. The reader unpacks it on
+first launch to `~/.local/share/baruch/baruch.sqlite`. You can also gunzip
+it next to this file or point `BARUCH_DB` at an unpacked copy.
 
 The database contains:
 
@@ -21,27 +21,27 @@ The database contains:
 To rebuild the Webster module from the DataWar SQL dump:
 
 ```bash
-gunzip -k data/bible-app.sqlite.gz   # if you do not already have data/bible-app.sqlite
-python3 data/import-webster1828.py --sql /path/to/dictionary_webster1828.sql --db data/bible-app.sqlite
-gzip -9 -c data/bible-app.sqlite > data/bible-app.sqlite.gz
+gunzip -k data/baruch.sqlite.gz   # if you do not already have data/baruch.sqlite
+python3 data/import-webster1828.py --sql /path/to/dictionary_webster1828.sql --db data/baruch.sqlite
+gzip -9 -c data/baruch.sqlite > data/baruch.sqlite.gz
 ```
 
 To rebuild the BDB and Thayer lexicon modules:
 
 ```bash
-gunzip -k data/bible-app.sqlite.gz   # if you do not already have data/bible-app.sqlite
-python3 data/import-bdb-thayer.py --db data/bible-app.sqlite
-gzip -9 -c data/bible-app.sqlite > data/bible-app.sqlite.gz
+gunzip -k data/baruch.sqlite.gz   # if you do not already have data/baruch.sqlite
+python3 data/import-bdb-thayer.py --db data/baruch.sqlite
+gzip -9 -c data/baruch.sqlite > data/baruch.sqlite.gz
 ```
 
 The importer stores one `entries` row per Strong’s code (`H430`, `G26`) under modules `BDB` and `Thayer` (`kind=lexicon`). HTML is stripped to plain text. BDB comes from Open Scriptures `BrownDriverBriggs.xml` joined through `LexicalIndex.xml`. Thayer comes from the CC0 JSONL; leftover lemmas are matched to Strong’s via the MorphGNT Greek dictionary.
 
-To rebuild the Word Study index (after changing the tokenizer, `kjv-forms.tsv`, or `kjv-stopwords.txt`, bump `WORD_INDEX_VERSION` in `crates/bible-app-db/src/words.rs`):
+To rebuild the Word Study index (after changing the tokenizer, `kjv-forms.tsv`, or `kjv-stopwords.txt`, bump `WORD_INDEX_VERSION` in `crates/baruch-db/src/words.rs`):
 
 ```bash
-gunzip -k data/bible-app.sqlite.gz   # if you do not already have data/bible-app.sqlite
-cargo run --release -p bible-app-db --example word-index -- data/bible-app.sqlite
-gzip -9 -c data/bible-app.sqlite > data/bible-app.sqlite.gz
+gunzip -k data/baruch.sqlite.gz   # if you do not already have data/baruch.sqlite
+cargo run --release -p baruch-db --example word-index -- data/baruch.sqlite
+gzip -9 -c data/baruch.sqlite > data/baruch.sqlite.gz
 ```
 
 `kjv-forms.tsv` maps irregular forms to their word family (`spake` → `speak`, `thee` → `thou`) and stops the suffix rules from folding words such as `evening` into `even`. Regular endings (-eth, -est, -ed, -ing, -s, possessive ’s) are folded when the shorter word also occurs in the KJV and is not a name. `kjv-stopwords.txt` lists the forms hidden by **Hide common words**. Bracketed supplied words, `{notes}`, Psalm titles, and the colophons after the epistles are counted separately (colophons not at all).
