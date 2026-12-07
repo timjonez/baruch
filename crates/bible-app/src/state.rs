@@ -56,7 +56,13 @@ pub struct SearchState {
     pub strongs_total: usize,
     pub goto_ref: Option<Ref>,
     pub selected: usize,
+    /// Window clock (seconds) when a typed query should run; set while typing so
+    /// results wait for a pause instead of re-querying on every keystroke.
+    pub due: Option<f64>,
 }
+
+/// Pause after the last keystroke before a typed search runs.
+pub const SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(300);
 
 impl Default for SearchState {
     fn default() -> Self {
@@ -76,6 +82,7 @@ impl Default for SearchState {
             strongs_total: 0,
             goto_ref: None,
             selected: 0,
+            due: None,
         }
     }
 }
@@ -828,7 +835,52 @@ impl AppState {
         }
     }
 
+    /// Search pane of the current tab (or its side pane), if it has one.
+    fn search_pane_mut(&mut self, for_guest: bool) -> Option<&mut Tab> {
+        if for_guest {
+            self.current_tab_mut().guest.as_deref_mut()
+        } else {
+            Some(self.current_tab_mut())
+        }
+    }
+
+    /// The query was edited at window clock `now`: run it once typing pauses for
+    /// [`SEARCH_DEBOUNCE`]. Clearing the box clears results right away.
+    pub fn schedule_search(&mut self, for_guest: bool, now: f64) {
+        let Some(tab) = self.search_pane_mut(for_guest) else { return };
+        tab.search.book_chip = None;
+        if tab.search.query.text.trim().is_empty() {
+            tab.search.due = None;
+            self.run_search(for_guest);
+        } else {
+            tab.search.due = Some(now + SEARCH_DEBOUNCE.as_secs_f64());
+        }
+    }
+
+    /// Run any debounced search whose pause has elapsed by `now`. Returns whether a
+    /// search ran, and the seconds until the next pending one is due.
+    pub fn run_due_searches(&mut self, now: f64) -> (bool, Option<f64>) {
+        let mut ran = false;
+        let mut next: Option<f64> = None;
+        for for_guest in [false, true] {
+            let Some(due) = self.search_pane_mut(for_guest).and_then(|t| t.search.due) else {
+                continue;
+            };
+            if due <= now {
+                self.run_search(for_guest);
+                ran = true;
+            } else {
+                let wait = due - now;
+                next = Some(next.map_or(wait, |n| n.min(wait)));
+            }
+        }
+        (ran, next)
+    }
+
     pub fn run_search(&mut self, for_guest: bool) {
+        if let Some(tab) = self.search_pane_mut(for_guest) {
+            tab.search.due = None;
+        }
         let Some(db) = self.db.clone() else { return };
         let user_db = self.user_db.clone();
         let books = self.books.clone();

@@ -3,7 +3,7 @@
 
 use crate::nav::{self, Ref};
 use crate::rich_text;
-use crate::state::{AppState, Tab};
+use crate::state::{AppState, SEARCH_DEBOUNCE, Tab};
 use crate::theme::Palette;
 use crate::views::{h_rule, toggle_button, ui_text};
 use crate::workspace::TabKind;
@@ -30,16 +30,10 @@ pub fn render_search(
                 &mut s.current_tab_mut().search.query
             }
         })
-        .on_change(move |s: &mut AppState, _: &mut Tx| {
-            {
-                let t = if is_guest {
-                    s.current_tab_mut().guest.as_deref_mut().unwrap()
-                } else {
-                    s.current_tab_mut()
-                };
-                t.search.book_chip = None;
-            }
-            s.run_search(is_guest);
+        .on_change(move |s: &mut AppState, tx: &mut Tx| {
+            // Wait for a pause in typing; `poll_searches` runs it when due.
+            s.schedule_search(is_guest, tx.clock());
+            tx.wake_after(SEARCH_DEBOUNCE);
         })
         .on_submit(move |s: &mut AppState, _: &mut Tx| {
             s.run_search(is_guest);

@@ -21,6 +21,16 @@ use rune::{App, AppSpec, Key, KeyEvent, Tx};
 use state::{AppState, Overlay};
 use workspace::TabKind;
 
+/// App poll hook: runs debounced searches once typing pauses, re-arming the wake
+/// while one is still pending.
+fn poll_searches(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
+    let (ran, next) = s.run_due_searches(clock);
+    if let Some(wait) = next {
+        tx.wake_after(std::time::Duration::from_secs_f64(wait));
+    }
+    ran
+}
+
 fn on_key_capture(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // Shift+Enter in Go To opens the parsed reference beside
     if ev.key == Key::Enter && ev.mods.shift {
@@ -216,6 +226,7 @@ fn main() {
             ("new-tab", scene_new_tab),
             ("new-tab-light", scene_new_tab_light),
         ],
+        poll: Some(poll_searches),
         ..AppSpec::new("Bible", (1220.0, 820.0), AppState::init, views::view)
     })
     .on_key_capture(on_key_capture);
@@ -278,6 +289,37 @@ mod headless_tests {
 
         assert_eq!(rt.state.active_ref().book, 43);
         assert_eq!(rt.state.active_ref().chapter, 4);
+    }
+
+    #[test]
+    fn typed_search_waits_for_a_pause() {
+        let mut rt = make_runtime();
+        rt.state.open_in_current_or_new_tab(TabKind::Search);
+        let wait = state::SEARCH_DEBOUNCE.as_secs_f64();
+
+        // Each keystroke pushes the deadline back; nothing runs mid-typing.
+        rt.state.current_tab_mut().search.query = TextEdit::new("chu");
+        rt.state.schedule_search(false, 10.0);
+        rt.state.current_tab_mut().search.query = TextEdit::new("church");
+        rt.state.schedule_search(false, 10.1);
+        let (ran, next) = rt.state.run_due_searches(10.1 + wait - 0.05);
+        assert!(!ran);
+        assert!(next.is_some_and(|n| (n - 0.05).abs() < 1e-6), "next wake {next:?}");
+        assert_eq!(rt.state.current_tab().search.total, 0);
+
+        // Once the pause elapses the latest query runs, once.
+        let (ran, next) = rt.state.run_due_searches(10.1 + wait);
+        assert!(ran);
+        assert!(next.is_none());
+        assert!(rt.state.current_tab().search.total > 0);
+        assert!(rt.state.current_tab().search.query_tokens.iter().any(|t| t.contains("church")));
+        assert!(!rt.state.run_due_searches(99.0).0);
+
+        // Clearing the box clears results immediately.
+        rt.state.current_tab_mut().search.query = TextEdit::new("  ");
+        rt.state.schedule_search(false, 20.0);
+        assert_eq!(rt.state.current_tab().search.total, 0);
+        assert!(rt.state.current_tab().search.due.is_none());
     }
 
     #[test]
