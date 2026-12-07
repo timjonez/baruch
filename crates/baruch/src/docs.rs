@@ -88,6 +88,10 @@ pub const SECTIONS: &[DocSection] = &[
                 body: "Use the toolbar arrows or Alt+← / Alt+→ to step between chapters. Use Alt+Shift+← / Alt+Shift+→ (or mouse back/forward buttons) to walk your reading history.",
             },
             DocBlock::Feature {
+                title: "Continuous scrolling",
+                body: "Turn on Continuous Scrolling in the main menu to keep reading past the end of a chapter: the next one follows on, and the book and chapter menus, tab title, and following study panes change as you scroll into it.",
+            },
+            DocBlock::Feature {
                 title: "Paragraphs, text size & column width",
                 body: "Switch between flowing paragraphs and verse-by-verse layout from the main menu. Adjust Text Size in the menu or with Ctrl+− / Ctrl++. Drag either edge of the reading column to set your preferred line width (or choose Reset Column Width in the menu).",
             },

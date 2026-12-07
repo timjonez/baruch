@@ -108,40 +108,7 @@ pub fn render_passage(
         _ => None,
     };
 
-    let body = if let Some(ch) = &tab.chapter {
-        let key = passage_text_key(tab.id, ch);
-        rich_text::render_chapter_text(
-            &key,
-            &ch.layout,
-            s.config.font_size,
-            palette,
-            at.verse,
-            &ch.marks,
-            open_word_idx,
-            &tab.highlight_ranges,
-            move |s: &mut AppState, link_id: &str, tx: &mut Tx| {
-                handle_chapter_link(s, link_id, tx.link_rect());
-            },
-            move |s: &mut AppState, link_id: &str, press: PointerPress, tx: &mut Tx| {
-                handle_chapter_secondary(s, link_id, [press.x, press.y], tx);
-            },
-        )
-        .on_secondary_press(move |s: &mut AppState, press: PointerPress, tx: &mut Tx| {
-            s.popover_drag = [0.0, 0.0];
-            s.popover_size = None;
-            let spans = selected_spans_from_tx(s, tx);
-            let verse = spans
-                .first()
-                .map(|x| x.0)
-                .unwrap_or_else(|| s.active_ref().verse);
-            s.open_verse_menu(verse, [press.x, press.y], spans);
-        })
-    } else {
-        text("Loading chapter…")
-            .font(ui_text(s, 14.0, 400.0))
-            .color(palette.muted_color())
-    };
-
+    let continuous = s.config.continuous && !tab.reel.is_empty();
     let mut column = col()
         .key(format!("passage-col-{}", tab.id))
         .w_full()
@@ -149,10 +116,72 @@ pub fn render_passage(
         .px(28.0)
         .pt(28.0)
         .pb(56.0);
-    if tab.chapter.is_some() {
-        column = column.child(chapter_heading(s, &book_name, at.chapter, in_split, palette));
+    if continuous {
+        let last = tab.reel.len() - 1;
+        for (i, ch) in tab.reel.iter().enumerate() {
+            let active = (ch.book, ch.chapter) == (at.book, at.chapter);
+            let (book, chapter) = (ch.book, ch.chapter);
+            let name = s
+                .books
+                .iter()
+                .find(|b| b.id == book)
+                .map_or(book_name.as_str(), |b| b.name.as_str());
+            let mut section = col()
+                .key(format!("reel-{}-{book}-{chapter}", tab.id))
+                .w_full()
+                .on_layout_tx(move |s: &mut AppState, rect: [f32; 4], tx: &mut Tx| {
+                    if !s.reel_section_moved(is_guest, book, chapter, rect) {
+                        tx.live_only();
+                    }
+                });
+            if i > 0 {
+                section = section.pt((56.0 * s.ui_scale()).round());
+            }
+            // Load the next chapter once the last one is on screen, before the reader
+            // reaches its end.
+            if i == last {
+                section = section.on_visible(move |s: &mut AppState, on: bool, _: &mut Tx| {
+                    if on {
+                        s.extend_reel(is_guest);
+                    }
+                });
+            }
+            let body = chapter_body(
+                s,
+                tab.id,
+                ch,
+                if active { at.verse } else { 0 },
+                active.then_some(open_word_idx).flatten(),
+                if active { &tab.highlight_ranges } else { &[] },
+                Some((is_guest, book, chapter)),
+                palette,
+            );
+            column = column.child(
+                section
+                    .child(chapter_heading(s, name, chapter, in_split, palette))
+                    .child(body),
+            );
+        }
+    } else if let Some(ch) = &tab.chapter {
+        column = column
+            .child(chapter_heading(s, &book_name, at.chapter, in_split, palette))
+            .child(chapter_body(
+                s,
+                tab.id,
+                ch,
+                at.verse,
+                open_word_idx,
+                &tab.highlight_ranges,
+                None,
+                palette,
+            ));
+    } else {
+        column = column.child(
+            text("Loading chapter…")
+                .font(ui_text(s, 14.0, 400.0))
+                .color(palette.muted_color()),
+        );
     }
-    let column = column.child(body);
 
     let mut content_row = row().w_full().justify_center().items_stretch();
     if show_handles {
@@ -165,12 +194,24 @@ pub fn render_passage(
     }
 
     let scroll_area = col()
-        .key(format!("passage-scroll-{}", tab.id))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .child(content_row);
+    let scroll_area = if continuous {
+        // A new key per reel opens a jump at the top of its chapter.
+        scroll_area
+            .key(format!("passage-scroll-{}-{}", tab.id, tab.reel_gen))
+            .on_layout_tx(move |s: &mut AppState, rect: [f32; 4], tx: &mut Tx| {
+                if let Some(pane) = s.pane_mut(is_guest) {
+                    pane.reel_view = [rect[1], rect[3]];
+                }
+                tx.live_only();
+            })
+    } else {
+        scroll_area.key(format!("passage-scroll-{}", tab.id))
+    };
 
     col()
         .key(format!("passage-pane-{}", tab.id))
@@ -180,6 +221,56 @@ pub fn render_passage(
         .child(nav_bar)
         .child(h_rule(palette))
         .child(scroll_area)
+}
+
+/// One chapter's text. In a continuous reel (`reel` names the pane and chapter), a
+/// click or right-click first makes that chapter the passage, so word, note, and
+/// verse actions read the chapter that was clicked.
+#[allow(clippy::too_many_arguments)]
+fn chapter_body(
+    s: &AppState,
+    tab_id: u64,
+    ch: &ChapterCache,
+    current_verse: u8,
+    open_word_idx: Option<usize>,
+    highlight_ranges: &[(i32, i32)],
+    reel: Option<(bool, u8, u8)>,
+    palette: &Palette,
+) -> El {
+    let enter = move |s: &mut AppState| {
+        if let Some((is_guest, book, chapter)) = reel {
+            s.enter_reel_chapter(is_guest, book, chapter);
+        }
+    };
+    rich_text::render_chapter_text(
+        &passage_text_key(tab_id, ch),
+        &ch.layout,
+        s.config.font_size,
+        palette,
+        current_verse,
+        &ch.marks,
+        open_word_idx,
+        highlight_ranges,
+        move |s: &mut AppState, link_id: &str, tx: &mut Tx| {
+            enter(s);
+            handle_chapter_link(s, link_id, tx.link_rect());
+        },
+        move |s: &mut AppState, link_id: &str, press: PointerPress, tx: &mut Tx| {
+            enter(s);
+            handle_chapter_secondary(s, link_id, [press.x, press.y], tx);
+        },
+    )
+    .on_secondary_press(move |s: &mut AppState, press: PointerPress, tx: &mut Tx| {
+        enter(s);
+        s.popover_drag = [0.0, 0.0];
+        s.popover_size = None;
+        let spans = selected_spans_from_tx(s, tx);
+        let verse = spans
+            .first()
+            .map(|x| x.0)
+            .unwrap_or_else(|| s.active_ref().verse);
+        s.open_verse_menu(verse, [press.x, press.y], spans);
+    })
 }
 
 /// Book and chapter dropdowns for a pane. On a passage they move the passage; on a
@@ -258,7 +349,7 @@ pub fn chapter_title(book_name: &str, chapter: u8) -> String {
 fn chapter_heading(s: &AppState, book_name: &str, chapter: u8, in_split: bool, palette: &Palette) -> El {
     let title_scale = if in_split { 1.55 } else { 1.85 };
     col()
-        .key("chapter-heading")
+        .key(format!("chapter-heading-{book_name}-{chapter}"))
         .w_full()
         .items_center()
         .gap((6.0 * s.ui_scale()).round())

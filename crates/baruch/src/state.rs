@@ -34,6 +34,12 @@ pub struct ChapterCache {
     pub tsk_verses: Vec<u8>,
 }
 
+impl ChapterCache {
+    fn has_opts(&self, opts: LayoutOpts) -> bool {
+        self.paragraphs == opts.paragraphs && self.interlinear == opts.interlinear
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct StudyCache {
     pub at: Option<Ref>,
@@ -172,6 +178,14 @@ pub struct Tab {
     pub guest: Option<Box<Tab>>,
     pub history: History<TabKind>,
     pub chapter: Option<ChapterCache>,
+    /// Continuous reading: the run of chapters shown one after another, in order. The
+    /// one at `kind`'s ref is also `chapter`.
+    pub reel: Vec<ChapterCache>,
+    /// Bumped when the reel restarts at a new chapter, so its scroll opens at the top.
+    pub reel_gen: u64,
+    /// Window top and height of the passage's scroll viewport, for finding which reel
+    /// chapter is being read.
+    pub reel_view: [f32; 2],
     pub mhc: StudyCache,
     pub tsk: StudyCache,
     pub search: SearchState,
@@ -192,6 +206,9 @@ impl Tab {
             guest: None,
             history,
             chapter: None,
+            reel: Vec::new(),
+            reel_gen: 0,
+            reel_view: [0.0, 0.0],
             mhc: StudyCache::default(),
             tsk: StudyCache::default(),
             search: SearchState::default(),
@@ -618,10 +635,21 @@ impl AppState {
     }
 
     pub fn invalidate_chapter_caches(&mut self) {
-        for tab in &mut self.tabs {
+        let user_db = self.user_db.clone();
+        // Reel chapters keep their text and only refresh marks, so the reader's place holds.
+        let refresh = |tab: &mut Tab| {
             tab.chapter = None;
+            for c in &mut tab.reel {
+                c.marks = user_db
+                    .as_deref()
+                    .and_then(|udb| user_db::chapter_marks(udb, c.book, c.chapter).ok())
+                    .unwrap_or_default();
+            }
+        };
+        for tab in &mut self.tabs {
+            refresh(tab);
             if let Some(g) = &mut tab.guest {
-                g.chapter = None;
+                refresh(g);
             }
         }
     }
@@ -639,6 +667,7 @@ impl AppState {
             interlinear: self.config.interlinear,
             paragraphs: self.config.paragraphs,
         };
+        let continuous = self.config.continuous;
         let default_module = self
             .dict_modules
             .first()
@@ -646,7 +675,15 @@ impl AppState {
             .unwrap_or_default();
 
         if let Some(tab) = self.tabs.get_mut(idx) {
-            load_single_tab(tab, &db, user_db.as_deref(), &books, opts, &default_module);
+            load_single_tab(
+                tab,
+                &db,
+                user_db.as_deref(),
+                &books,
+                opts,
+                continuous,
+                &default_module,
+            );
             if let Some(guest) = &mut tab.guest {
                 load_single_tab(
                     guest,
@@ -654,8 +691,120 @@ impl AppState {
                     user_db.as_deref(),
                     &books,
                     opts,
+                    continuous,
                     &default_module,
                 );
+            }
+        }
+    }
+
+    pub fn pane_mut(&mut self, is_guest: bool) -> Option<&mut Tab> {
+        let tab = self.current_tab_mut();
+        if is_guest {
+            tab.guest.as_deref_mut()
+        } else {
+            Some(tab)
+        }
+    }
+
+    /// Continuous reading: append the chapter after the reel's last one, unless the
+    /// reel already ends at Revelation 22.
+    pub fn extend_reel(&mut self, is_guest: bool) {
+        let Some(db) = self.db.clone() else { return };
+        let user_db = self.user_db.clone();
+        let books = self.books.clone();
+        let opts = LayoutOpts {
+            interlinear: self.config.interlinear,
+            paragraphs: self.config.paragraphs,
+        };
+        let Some(tab) = self.pane_mut(is_guest) else { return };
+        let Some(last) = tab.reel.last() else { return };
+        let last = Ref {
+            book: last.book,
+            chapter: last.chapter,
+            verse: 1,
+        };
+        let Ok(next) = nav::next_chapter(&db, &books, last) else { return };
+        if (next.book, next.chapter) == (last.book, last.chapter) {
+            return;
+        }
+        let ch = load_chapter(&db, user_db.as_deref(), &books, opts, next.book, next.chapter);
+        tab.reel.push(ch);
+    }
+
+    /// A reel chapter's section moved to `rect` (window points). When it now spans the
+    /// reading line near the top of the viewport, that chapter becomes the pane's
+    /// passage. Returns whether anything the view shows changed.
+    pub fn reel_section_moved(&mut self, is_guest: bool, book: u8, chapter: u8, rect: [f32; 4]) -> bool {
+        let Some(tab) = self.pane_mut(is_guest) else { return false };
+        let [top, height] = tab.reel_view;
+        if height <= 0.0 {
+            return false;
+        }
+        let line = top + (height * 0.25).min(160.0);
+        if line < rect[1] || line >= rect[1] + rect[3] {
+            return false;
+        }
+        self.enter_reel_chapter(is_guest, book, chapter)
+    }
+
+    /// Make a reel chapter the pane's passage without restarting the reel: the
+    /// reference pickers, tab title, history entry, and following panes move with it.
+    /// Returns false when it already was.
+    pub fn enter_reel_chapter(&mut self, is_guest: bool, book: u8, chapter: u8) -> bool {
+        let Some(tab) = self.pane_mut(is_guest) else { return false };
+        let TabKind::Passage { at } = &mut tab.kind else { return false };
+        if (at.book, at.chapter) == (book, chapter) {
+            return false;
+        }
+        let Some(pos) = tab.reel.iter().position(|c| (c.book, c.chapter) == (book, chapter)) else {
+            return false;
+        };
+        let new_at = Ref { book, chapter, verse: 1 };
+        *at = new_at;
+        tab.history.retarget(TabKind::Passage { at: new_at });
+        tab.chapter = Some(tab.reel[pos].clone());
+        tab.highlight_ranges.clear();
+        let at_end = pos + 1 == tab.reel.len();
+        // Popovers point into the chapter they opened from.
+        if matches!(
+            self.overlay,
+            Overlay::WordLookup(_)
+                | Overlay::TskPopover(_)
+                | Overlay::TranslatorNote { .. }
+                | Overlay::VerseMenu { .. }
+                | Overlay::ChapterPicker { .. }
+        ) {
+            self.close_overlay();
+        }
+        if at_end {
+            self.extend_reel(is_guest);
+        }
+        if !is_guest {
+            self.sync_followers(new_at);
+            self.ensure_active_loaded();
+            self.sync_search_highlights();
+        }
+        self.persist_config();
+        true
+    }
+
+    pub fn toggle_continuous(&mut self) {
+        self.config.continuous = !self.config.continuous;
+        self.ensure_active_loaded();
+        self.persist_config();
+    }
+
+    /// Point following side panes (Henry, Treasury, Word Study) at the passage's chapter.
+    fn sync_followers(&mut self, at: Ref) {
+        if let Some(guest) = &mut self.current_tab_mut().guest {
+            match &mut guest.kind {
+                TabKind::Mhc { at: g_at, follow } if *follow => *g_at = at,
+                TabKind::Tsk { at: g_at, follow } if *follow => *g_at = at,
+                TabKind::WordStudy { range, follow } if *follow => {
+                    *range = VerseRange::chapter(at.book, at.chapter);
+                }
+                _ => {}
             }
         }
     }
@@ -675,6 +824,7 @@ impl AppState {
                             guest.history.navigate(TabKind::Passage { at });
                         }
                         guest.highlight_ranges.clear();
+                        guest.reel.clear();
                     }
                     TabKind::Mhc { at: cur, .. } | TabKind::Tsk { at: cur, .. } => {
                         *cur = at;
@@ -700,6 +850,8 @@ impl AppState {
                     tab.history.navigate(TabKind::Passage { at });
                 }
                 tab.highlight_ranges.clear();
+                // A jump starts the continuous reel over at the new chapter.
+                tab.reel.clear();
             }
             TabKind::Blank => {
                 tab.kind = TabKind::Passage { at };
@@ -715,17 +867,7 @@ impl AppState {
                 }
             }
         }
-        // Sync following guest pane if present
-        if let Some(guest) = &mut self.current_tab_mut().guest {
-            match &mut guest.kind {
-                TabKind::Mhc { at: g_at, follow } if *follow => *g_at = at,
-                TabKind::Tsk { at: g_at, follow } if *follow => *g_at = at,
-                TabKind::WordStudy { range, follow } if *follow => {
-                    *range = VerseRange::chapter(at.book, at.chapter);
-                }
-                _ => {}
-            }
-        }
+        self.sync_followers(at);
         self.overlay = Overlay::None;
         self.ensure_active_loaded();
         self.sync_search_highlights();
@@ -1989,55 +2131,79 @@ fn query_library_hits(db: &Connection, module: &str, q: &str) -> Vec<DictHit> {
     }
 }
 
+fn load_chapter(
+    db: &Connection,
+    user_db: Option<&Connection>,
+    books: &[Book],
+    opts: LayoutOpts,
+    book: u8,
+    chapter: u8,
+) -> ChapterCache {
+    let verses = db::chapter(db, book, chapter).unwrap_or_default();
+    let words = db::chapter_words(db, book, chapter).unwrap_or_default();
+    let tsk_raw = db::chapter_resources(db, TSK_MODULE, book, chapter).unwrap_or_default();
+    let tsk_refs: Vec<(u8, &str)> = tsk_raw.iter().map(|r| (r.verse, r.text.as_str())).collect();
+    let tsk_verses: Vec<u8> = tsk_raw.iter().map(|r| r.verse).collect();
+    let mhc_verses =
+        db::chapter_resource_verses(db, MHC_MODULE, book, chapter).unwrap_or_default();
+    let ch_layout =
+        layout::layout_chapter(&verses, books, &tsk_refs, &mhc_verses, &words, &[], opts);
+    let marks = user_db
+        .and_then(|udb| user_db::chapter_marks(udb, book, chapter).ok())
+        .unwrap_or_default();
+    ChapterCache {
+        book,
+        chapter,
+        paragraphs: opts.paragraphs,
+        interlinear: opts.interlinear,
+        verses,
+        layout: ch_layout,
+        marks,
+        mhc_verses,
+        tsk_verses,
+    }
+}
+
 fn load_single_tab(
     tab: &mut Tab,
     db: &Connection,
     user_db: Option<&Connection>,
     books: &[Book],
     opts: LayoutOpts,
+    continuous: bool,
     default_module: &str,
 ) {
     match &tab.kind {
         TabKind::Passage { at } => {
-            let needs_reload = tab.chapter.as_ref().is_none_or(|c| {
-                c.book != at.book
-                    || c.chapter != at.chapter
-                    || c.paragraphs != opts.paragraphs
-                    || c.interlinear != opts.interlinear
-            });
-            if needs_reload {
-                let verses = db::chapter(db, at.book, at.chapter).unwrap_or_default();
-                let words = db::chapter_words(db, at.book, at.chapter).unwrap_or_default();
-                let tsk_raw =
-                    db::chapter_resources(db, TSK_MODULE, at.book, at.chapter).unwrap_or_default();
-                let tsk_refs: Vec<(u8, &str)> =
-                    tsk_raw.iter().map(|r| (r.verse, r.text.as_str())).collect();
-                let tsk_verses: Vec<u8> = tsk_raw.iter().map(|r| r.verse).collect();
-                let mhc_verses = db::chapter_resource_verses(db, MHC_MODULE, at.book, at.chapter)
-                    .unwrap_or_default();
-                let ch_layout = layout::layout_chapter(
-                    &verses,
-                    books,
-                    &tsk_refs,
-                    &mhc_verses,
-                    &words,
-                    &[],
-                    opts,
-                );
-                let marks = user_db
-                    .and_then(|udb| user_db::chapter_marks(udb, at.book, at.chapter).ok())
-                    .unwrap_or_default();
-                tab.chapter = Some(ChapterCache {
-                    book: at.book,
-                    chapter: at.chapter,
-                    paragraphs: opts.paragraphs,
-                    interlinear: opts.interlinear,
-                    verses,
-                    layout: ch_layout,
-                    marks,
-                    mhc_verses,
-                    tsk_verses,
-                });
+            let at = *at;
+            let fits = |c: &ChapterCache| {
+                (c.book, c.chapter) == (at.book, at.chapter) && c.has_opts(opts)
+            };
+            if !continuous {
+                tab.reel.clear();
+                if !tab.chapter.as_ref().is_some_and(fits) {
+                    tab.chapter =
+                        Some(load_chapter(db, user_db, books, opts, at.book, at.chapter));
+                }
+                return;
+            }
+            for c in &mut tab.reel {
+                if !c.has_opts(opts) {
+                    *c = load_chapter(db, user_db, books, opts, c.book, c.chapter);
+                }
+            }
+            if let Some(c) = tab.reel.iter().find(|c| fits(c)) {
+                if !tab.chapter.as_ref().is_some_and(fits) {
+                    tab.chapter = Some(c.clone());
+                }
+            } else {
+                let c = match tab.chapter.take() {
+                    Some(c) if fits(&c) => c,
+                    _ => load_chapter(db, user_db, books, opts, at.book, at.chapter),
+                };
+                tab.reel = vec![c.clone()];
+                tab.reel_gen += 1;
+                tab.chapter = Some(c);
             }
         }
         TabKind::Mhc { at, .. } => {

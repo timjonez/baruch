@@ -373,6 +373,53 @@ mod headless_tests {
     }
 
     #[test]
+    fn continuous_scrolling_reads_into_the_next_chapter() {
+        let mut rt = make_runtime();
+        rt.state.persist = false;
+        rt.update(|s, _| s.toggle_continuous());
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        let tab = rt.state.current_tab();
+        let scroll_key = format!("passage-scroll-{}-{}", tab.id, tab.reel_gen);
+        let next_key = format!("reel-{}-43-4", tab.id);
+        let reel: Vec<_> = tab.reel.iter().map(|c| (c.book, c.chapter)).collect();
+        assert_eq!(&reel[..2], [(43, 3), (43, 4)], "next chapter not queued: {reel:?}");
+
+        // Scroll John 4 up to the top of the pane: it becomes the passage.
+        let view = rt.presented(&scroll_key).expect("reel scroll").0;
+        let next = rt.presented(&next_key).expect("John 4 section").0;
+        let y = next[1] - view[1] + 20.0;
+        let key = scroll_key.clone();
+        rt.update(move |_, tx| tx.scroll_to_y(&key, y));
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        let at = rt.state.active_ref();
+        assert_eq!((at.book, at.chapter), (43, 4));
+        assert_eq!(rt.state.current_tab().chapter.as_ref().unwrap().chapter, 4);
+        assert!(!rt.state.current_tab().history.can_back(), "scrolling pushed history");
+        assert!(rt.state.current_tab().reel.len() >= 3, "John 5 not queued");
+
+        // Scrolling back up returns to John 3.
+        rt.update(move |_, tx| tx.scroll_to_y(&scroll_key, 0.0));
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.active_ref().chapter, 3);
+
+        // A jump starts the reel over at the chosen chapter.
+        rt.state.navigate_to(Ref { book: 1, chapter: 1, verse: 1 }, true);
+        let reel: Vec<_> =
+            rt.state.current_tab().reel.iter().map(|c| (c.book, c.chapter)).collect();
+        assert_eq!(reel, [(1, 1)]);
+
+        // Off again, the passage is a single chapter.
+        rt.state.toggle_continuous();
+        assert!(rt.state.current_tab().reel.is_empty());
+    }
+
+    #[test]
     fn exact_phrase_commentary_hits_show_and_highlight_the_phrase() {
         let mut rt = make_runtime();
         rt.state.open_in_current_or_new_tab(TabKind::Search);
