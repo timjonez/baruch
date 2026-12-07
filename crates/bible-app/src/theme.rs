@@ -6,7 +6,7 @@
 //! - Automatic OS light/dark fallback (`cx.system_dark()`) with refined warm book-reading palettes
 
 use rune::Color;
-use rune_kit::{Kit, PaletteSeed};
+use rune_kit::{BySize, ButtonMetrics, IconButtonMetrics, Kit, PaletteSeed};
 use std::path::{Path, PathBuf};
 
 const MIN_INK: f32 = 3.0;
@@ -96,6 +96,35 @@ impl Palette {
             kit.ty.text_xsmall = s(kit.ty.text_xsmall);
             kit.ty.text_xsmall_medium = s(kit.ty.text_xsmall_medium);
             kit.ty.mono = s(kit.ty.mono);
+
+            let bm = ButtonMetrics::kit(&kit);
+            let scale_bm = |m: ButtonMetrics| ButtonMetrics {
+                height: (m.height * scale).round(),
+                padding_x: (m.padding_x * scale).round(),
+                radius: (m.radius * scale).round(),
+                icon: (m.icon * scale).round(),
+            };
+            kit.metrics.button = Some(BySize {
+                mini: scale_bm(bm.mini),
+                small: scale_bm(bm.small),
+                regular: scale_bm(bm.regular),
+                large: scale_bm(bm.large),
+                extra_large: scale_bm(bm.extra_large),
+            });
+
+            let ibm = IconButtonMetrics::kit(&kit);
+            let scale_ibm = |m: IconButtonMetrics| IconButtonMetrics {
+                size: (m.size * scale).round(),
+                radius: (m.radius * scale).round(),
+                icon: (m.icon * scale).round(),
+            };
+            kit.metrics.icon_button = Some(BySize {
+                mini: scale_ibm(ibm.mini),
+                small: scale_ibm(ibm.small),
+                regular: scale_ibm(ibm.regular),
+                large: scale_ibm(ibm.large),
+                extra_large: scale_ibm(ibm.extra_large),
+            });
         }
         kit
     }

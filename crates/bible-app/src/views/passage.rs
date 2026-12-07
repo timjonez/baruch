@@ -36,7 +36,7 @@ pub fn render_passage(
     let nav_bar = row()
         .key("toolbar")
         .w_full()
-        .h(40.0)
+        .h((40.0 * s.ui_scale()).round())
         .px(12.0)
         .center_y()
         .justify_between()
@@ -82,7 +82,7 @@ pub fn render_passage(
                 .child(
                     Button::new(format!("{book_name} ▾"))
                         .variant(ButtonVariant::Neutral)
-                        .control_size(ControlSize::Small)
+                        .control_size(ControlSize::Regular)
                         .on_press(move |s: &mut AppState| {
                             if matches!(s.overlay, Overlay::BookPicker { .. }) {
                                 s.close_overlay();
@@ -105,7 +105,7 @@ pub fn render_passage(
                 .child(
                     Button::new(format!("{} ▾", at.chapter))
                         .variant(ButtonVariant::Neutral)
-                        .control_size(ControlSize::Small)
+                        .control_size(ControlSize::Regular)
                         .on_press(move |s: &mut AppState| {
                             if matches!(s.overlay, Overlay::ChapterPicker { .. }) {
                                 s.close_overlay();

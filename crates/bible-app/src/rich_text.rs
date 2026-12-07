@@ -165,7 +165,9 @@ pub fn render_chapter_text<S: 'static>(
         }
     }
 
-    // 6. Tagged KJV words (Strong's lookup)
+    // 6. Tagged KJV words (Strong's lookup) — collect links so TSK / translator
+    //    note superscripts inside a phrase take hit-test priority over the word link.
+    let mut word_links: Vec<Link> = Vec::new();
     for (idx, word) in chapter.words.iter().enumerate() {
         if let Some(r) = span_bytes(&map, word.span.start, word.span.end) {
             if open_word_idx == Some(idx) {
@@ -175,7 +177,7 @@ pub fn render_chapter_text<S: 'static>(
                         .underline(palette.accent_color()),
                 );
             }
-            links.push(
+            word_links.push(
                 Link::new(r, format!("word:{idx}"))
                     .role("button")
                     .hover(LinkPaint::new().underline(palette.muted_color())),
@@ -233,6 +235,8 @@ pub fn render_chapter_text<S: 'static>(
             );
         }
     }
+
+    links.extend(word_links);
 
     let mut el = text(chapter.text.clone())
         .key(key.to_owned())

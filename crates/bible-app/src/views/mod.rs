@@ -68,6 +68,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             } else {
                 "chapter-picker-btn"
             }),
+            Overlay::WordStudyRangePicker { target, for_guest } => {
+                cx.window_layout(word_study::ws_pick_btn_key(*target, *for_guest))
+            }
             _ => None,
         };
         root = root.child(overlays::render_overlay(
@@ -120,7 +123,11 @@ fn render_header_bar(s: &AppState, palette: &Palette, kit: &Kit) -> El {
 
     for (idx, tab) in s.tabs.iter().enumerate() {
         let active = idx == s.active_tab;
-        let title = tab.title(&s.books);
+        let title = tab
+            .title(&s.books)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         let tab_bg = if active {
             palette.elevated_color()
         } else {
@@ -202,7 +209,7 @@ fn render_header_bar(s: &AppState, palette: &Palette, kit: &Kit) -> El {
     row()
         .key("tab-strip")
         .w_full()
-        .h(42.0)
+        .h((42.0 * s.ui_scale()).round())
         .px(10.0)
         .center_y()
         .justify_between()

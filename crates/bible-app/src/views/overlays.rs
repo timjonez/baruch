@@ -12,8 +12,7 @@ use crate::user_db;
 use crate::views::{h_rule, ui_text, v_rule};
 use crate::workspace::TabKind;
 use bible_app_db as db;
-use rune::tok::TextStyle;
-use rune::{Color, El, Phase, PointerPress, ScrollSpec, TextEdit, Tx, col, el, row, text};
+use rune::{Color, Cursor, El, Phase, PointerPress, ScrollSpec, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, TextInput};
 
 pub fn render_blank_launcher(s: &AppState, palette: &Palette, kit: &Kit) -> El {
@@ -56,94 +55,141 @@ pub fn render_blank_launcher(s: &AppState, palette: &Palette, kit: &Kit) -> El {
             )
     };
 
+    let mut inner = col()
+        .w_full()
+        .max_w(520.0)
+        .gap(10.0)
+        .child(
+            text("Open in this tab")
+                .font(ui_text(s, 22.0, 600.0).family(rich_text::SERIF_FAMILY))
+                .color(palette.fg()),
+        )
+        .child(
+            text("Choose a passage or study tool to get started.")
+                .font(ui_text(s, 13.5, 400.0))
+                .color(palette.muted_color()),
+        )
+        .child(el().h(6.0))
+        .child(card(
+            "launch-bible",
+            "King James Bible",
+            "Read Scripture with Strong’s, Treasury, and commentary",
+            &icons::BOOK,
+            |s| {
+                let at = s.active_ref();
+                s.open_in_current_or_new_tab(TabKind::Passage { at });
+            },
+        ))
+        .child(card(
+            "launch-search",
+            "Search the Library",
+            "Full-text, Strong’s codes (H430), NEAR/N, and references",
+            &icons::SEARCH,
+            |s| s.open_in_current_or_new_tab(TabKind::Search),
+        ))
+        .child(card(
+            "launch-mhc",
+            "Matthew Henry’s Commentary",
+            "Whole-Bible commentary linked to every verse",
+            &icons::BOOK,
+            |s| {
+                let at = s.active_ref();
+                s.open_in_current_or_new_tab(TabKind::Mhc { at, follow: false });
+            },
+        ))
+        .child(card(
+            "launch-word-study",
+            "Word Study",
+            "Frequency, keyness, and Strong’s breakdown for any range",
+            &icons::WORD_STUDY,
+            |s| {
+                let at = s.active_ref();
+                s.open_in_current_or_new_tab(TabKind::WordStudy {
+                    range: VerseRange::chapter(at.book, at.chapter),
+                    follow: false,
+                });
+            },
+        ))
+        .child(card(
+            "launch-bookmarks",
+            "Bookmarks & Notes",
+            "Review saved verses, notes, and export to Markdown",
+            &icons::BOOKMARK,
+            |s| s.open_in_current_or_new_tab(TabKind::Bookmarks),
+        ));
+
+    if !s.dict_modules.is_empty() {
+        let mut grid = col().w_full().gap(10.0).pt(6.0);
+        for (group_label, kind_key) in [
+            ("Lexicons", "lexicon"),
+            ("Dictionaries", "dictionary"),
+            ("Topics & Devotionals", "topic"),
+        ] {
+            let group_mods: Vec<_> = s
+                .dict_modules
+                .iter()
+                .filter(|m| m.kind == kind_key)
+                .collect();
+            if group_mods.is_empty() {
+                continue;
+            }
+            let mut rows_col = col().w_full().gap(6.0);
+            for pair in group_mods.chunks(2) {
+                let mut r = row().w_full().gap(6.0);
+                for m in pair {
+                    let mod_id = m.id.clone();
+                    r = r.child(
+                        row()
+                            .key(format!("launch-lib-{mod_id}"))
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .px(10.0)
+                            .py(7.0)
+                            .radius(7.0)
+                            .fill(palette.elevated_color())
+                            .border(1.0, palette.border_color())
+                            .hover_fill(palette.header_color())
+                            .on_press(move |s: &mut AppState| {
+                                s.open_in_current_or_new_tab(TabKind::Library {
+                                    module: mod_id.clone(),
+                                    headword: None,
+                                });
+                            })
+                            .child(
+                                text(m.title.clone())
+                                    .font(ui_text(s, 12.5, 500.0))
+                                    .color(palette.fg())
+                                    .truncate(),
+                            ),
+                    );
+                }
+                if pair.len() == 1 {
+                    r = r.child(el().grow(1.0).min_w(0.0));
+                }
+                rows_col = rows_col.child(r);
+            }
+            grid = grid.child(
+                col()
+                    .w_full()
+                    .gap(4.0)
+                    .child(
+                        text(group_label)
+                            .font(ui_text(s, 11.5, 600.0))
+                            .color(palette.muted_color()),
+                    )
+                    .child(rows_col),
+            );
+        }
+        inner = inner.child(grid);
+    }
+
     col()
         .key("blank-launcher")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .center()
-        .padding(32.0)
-        .child(
-            col()
-                .w_full()
-                .max_w(520.0)
-                .gap(10.0)
-                .child(
-                    text("Open in this tab")
-                        .font(ui_text(s, 22.0, 600.0).family(rich_text::SERIF_FAMILY))
-                        .color(palette.fg()),
-                )
-                .child(
-                    text("Choose a passage or study tool to get started.")
-                        .font(ui_text(s, 13.5, 400.0))
-                        .color(palette.muted_color()),
-                )
-                .child(el().h(6.0))
-                .child(card(
-                    "launch-bible",
-                    "King James Bible",
-                    "Read Scripture with Strong’s, Treasury, and commentary",
-                    &icons::BOOK,
-                    |s| {
-                        let at = s.active_ref();
-                        s.open_in_current_or_new_tab(TabKind::Passage { at });
-                    },
-                ))
-                .child(card(
-                    "launch-search",
-                    "Search the Library",
-                    "Full-text, Strong’s codes (H430), NEAR/N, and references",
-                    &icons::SEARCH,
-                    |s| s.open_in_current_or_new_tab(TabKind::Search),
-                ))
-                .child(card(
-                    "launch-library",
-                    "Dictionaries & Topics",
-                    "BDB, Thayer, Webster 1828, Easton, Smith, Nave, Spurgeon",
-                    &icons::LIBRARY,
-                    |s| {
-                        let m = s
-                            .dict_modules
-                            .first()
-                            .map(|m| m.id.clone())
-                            .unwrap_or_default();
-                        s.open_in_current_or_new_tab(TabKind::Library {
-                            module: m,
-                            headword: None,
-                        });
-                    },
-                ))
-                .child(card(
-                    "launch-mhc",
-                    "Matthew Henry’s Commentary",
-                    "Whole-Bible commentary linked to every verse",
-                    &icons::BOOK,
-                    |s| {
-                        let at = s.active_ref();
-                        s.open_in_current_or_new_tab(TabKind::Mhc { at, follow: false });
-                    },
-                ))
-                .child(card(
-                    "launch-word-study",
-                    "Word Study",
-                    "Frequency, keyness, and Strong’s breakdown for any range",
-                    &icons::WORD_STUDY,
-                    |s| {
-                        let at = s.active_ref();
-                        s.open_in_current_or_new_tab(TabKind::WordStudy {
-                            range: VerseRange::chapter(at.book, at.chapter),
-                            follow: false,
-                        });
-                    },
-                ))
-                .child(card(
-                    "launch-bookmarks",
-                    "Bookmarks & Notes",
-                    "Review saved verses, notes, and export to Markdown",
-                    &icons::BOOKMARK,
-                    |s| s.open_in_current_or_new_tab(TabKind::Bookmarks),
-                )),
-        )
+        .scroll(ScrollSpec::default())
+        .child(row().w_full().justify_center().padding(32.0).child(inner))
 }
 
 /// Compute clamped `(x, y)` for a floating callout anchored to `rect` + user drag offset.
@@ -172,6 +218,108 @@ fn anchored_pos(
     (x, y)
 }
 
+fn popup_size(
+    s: &AppState,
+    default_w: f32,
+    default_h: f32,
+    min_w: f32,
+    min_h: f32,
+    win_size: (f32, f32),
+) -> (f32, f32) {
+    let max_w = (win_size.0 - 24.0).max(min_w);
+    let max_h = (win_size.1 - 60.0).max(min_h);
+    let [w, h] = s.popover_size.unwrap_or([default_w, default_h]);
+    (w.clamp(min_w, max_w), h.clamp(min_h, max_h))
+}
+
+fn resizable_popup(
+    card: El,
+    w: f32,
+    h: f32,
+    min_w: f32,
+    min_h: f32,
+    win_size: (f32, f32),
+    shift_left_on_west: bool,
+) -> El {
+    let max_w = (win_size.0 - 24.0).max(min_w);
+    let max_h = (win_size.1 - 60.0).max(min_h);
+    let edge_h = (h - 14.0).max(8.0);
+    let edge_w = (w - 14.0).max(8.0);
+
+    let east = el()
+        .key("popup-resize-e")
+        .absolute(w - 6.0, 4.0)
+        .w(6.0)
+        .h(edge_h)
+        .hit()
+        .cursor(Cursor::ResizeEw)
+        .on_drag(move |s: &mut AppState, drag, _: &mut Tx| match drag.phase {
+            Phase::Down => s.drag_start_popover_size = [w, h],
+            Phase::Move | Phase::Up => {
+                let nw = (s.drag_start_popover_size[0] + drag.dx).clamp(min_w, max_w);
+                let ch = s.popover_size.map_or(h, |p| p[1]);
+                s.popover_size = Some([nw, ch]);
+            }
+        });
+
+    let west = el()
+        .key("popup-resize-w")
+        .absolute(0.0, 4.0)
+        .w(6.0)
+        .h(edge_h)
+        .hit()
+        .cursor(Cursor::ResizeEw)
+        .on_drag(move |s: &mut AppState, drag, _: &mut Tx| match drag.phase {
+            Phase::Down => {
+                s.drag_start_popover_size = [w, h];
+                s.drag_start_popover = s.popover_drag;
+            }
+            Phase::Move | Phase::Up => {
+                let start_w = s.drag_start_popover_size[0];
+                let nw = (start_w - drag.dx).clamp(min_w, max_w);
+                let ch = s.popover_size.map_or(h, |p| p[1]);
+                s.popover_size = Some([nw, ch]);
+                if shift_left_on_west {
+                    s.popover_drag[0] = s.drag_start_popover[0] + (start_w - nw);
+                }
+            }
+        });
+
+    let south = el()
+        .key("popup-resize-s")
+        .absolute(6.0, h - 6.0)
+        .w(edge_w)
+        .h(6.0)
+        .hit()
+        .cursor(Cursor::ResizeNs)
+        .on_drag(move |s: &mut AppState, drag, _: &mut Tx| match drag.phase {
+            Phase::Down => s.drag_start_popover_size = [w, h],
+            Phase::Move | Phase::Up => {
+                let cw = s.popover_size.map_or(w, |p| p[0]);
+                let nh = (s.drag_start_popover_size[1] + drag.dy).clamp(min_h, max_h);
+                s.popover_size = Some([cw, nh]);
+            }
+        });
+
+    let se = el()
+        .key("popup-resize-se")
+        .absolute(w - 12.0, h - 12.0)
+        .w(12.0)
+        .h(12.0)
+        .hit()
+        .cursor(Cursor::ResizeNwse)
+        .on_drag(move |s: &mut AppState, drag, _: &mut Tx| match drag.phase {
+            Phase::Down => s.drag_start_popover_size = [w, h],
+            Phase::Move | Phase::Up => {
+                let nw = (s.drag_start_popover_size[0] + drag.dx).clamp(min_w, max_w);
+                let nh = (s.drag_start_popover_size[1] + drag.dy).clamp(min_h, max_h);
+                s.popover_size = Some([nw, nh]);
+            }
+        });
+
+    card.child(east).child(west).child(south).child(se)
+}
+
 pub fn render_overlay(
     s: &AppState,
     palette: &Palette,
@@ -184,24 +332,33 @@ pub fn render_overlay(
     let (content, is_modal) = match &s.overlay {
         Overlay::None => return el(),
         Overlay::WordLookup(wl) => {
-            let (x, y) = anchored_pos(s, win_size, wl.rect, 620.0, 420.0);
+            let (w, h) = popup_size(s, 620.0, 420.0, 380.0, 240.0, win_size);
+            let (x, y) = anchored_pos(s, win_size, wl.rect, w, h);
+            let card = render_word_lookup(s, wl, w, h, palette, kit);
             (
-                render_word_lookup(s, wl, palette, kit).absolute(x, y),
+                resizable_popup(card, w, h, 380.0, 240.0, win_size, true).absolute(x, y),
                 false,
             )
         }
         Overlay::TskPopover(tsk) => {
-            let (x, y) = anchored_pos(s, win_size, tsk.rect, 560.0, 360.0);
-            (render_tsk_popover(s, tsk, palette, kit).absolute(x, y), false)
+            let (w, h) = popup_size(s, 560.0, 360.0, 340.0, 220.0, win_size);
+            let (x, y) = anchored_pos(s, win_size, tsk.rect, w, h);
+            let card = render_tsk_popover(s, tsk, w, h, palette, kit);
+            (
+                resizable_popup(card, w, h, 340.0, 220.0, win_size, true).absolute(x, y),
+                false,
+            )
         }
         Overlay::TranslatorNote {
             verse,
             text: body,
             rect,
         } => {
-            let (x, y) = anchored_pos(s, win_size, *rect, 400.0, 180.0);
+            let (w, h) = popup_size(s, 400.0, 220.0, 260.0, 140.0, win_size);
+            let (x, y) = anchored_pos(s, win_size, *rect, w, h);
+            let card = render_translator_note(s, *verse, body, w, h, palette, kit);
             (
-                render_translator_note(s, *verse, body, palette, kit).absolute(x, y),
+                resizable_popup(card, w, h, 260.0, 140.0, win_size, true).absolute(x, y),
                 false,
             )
         }
@@ -215,58 +372,113 @@ pub fn render_overlay(
             pos,
         } => {
             let vm_w = (300.0 * s.ui_scale()).max(300.0);
-            let (x, y) = anchored_pos(s, win_size, Some([pos[0], pos[1], 1.0, 1.0]), vm_w, 380.0);
+            let (w, h) = popup_size(s, vm_w, 400.0, 240.0, 200.0, win_size);
+            let (x, y) = anchored_pos(s, win_size, Some([pos[0], pos[1], 1.0, 1.0]), w, h);
+            let card = render_verse_menu(
+                s,
+                *at,
+                *has_mhc,
+                *has_tsk,
+                *bookmarked,
+                *has_note,
+                highlight.as_deref(),
+                w,
+                h,
+                palette,
+                kit,
+            );
             (
-                render_verse_menu(
-                    s,
-                    *at,
-                    *has_mhc,
-                    *has_tsk,
-                    *bookmarked,
-                    *has_note,
-                    highlight.as_deref(),
-                    palette,
-                    kit,
-                )
-                .absolute(x, y),
+                resizable_popup(card, w, h, 240.0, 200.0, win_size, true).absolute(x, y),
                 false,
             )
         }
         Overlay::CiteMenu { at, pos } => {
-            let (x, y) = anchored_pos(s, win_size, Some([pos[0], pos[1], 1.0, 1.0]), 240.0, 190.0);
-            (render_cite_menu(s, *at, palette, kit).absolute(x, y), false)
+            let (w, h) = popup_size(s, 240.0, 190.0, 200.0, 140.0, win_size);
+            let (x, y) = anchored_pos(s, win_size, Some([pos[0], pos[1], 1.0, 1.0]), w, h);
+            let card = render_cite_menu(s, *at, w, h, palette, kit);
+            (
+                resizable_popup(card, w, h, 200.0, 140.0, win_size, true).absolute(x, y),
+                false,
+            )
         }
         Overlay::AppMenu | Overlay::StudyMenu => {
             let menu_w = (290.0 * s.ui_scale()).max(290.0);
-            let x = (win_size.0 - menu_w - 10.0).max(12.0);
-            (render_app_menu(s, palette, kit).absolute(x, 46.0), false)
+            let (w, h) = popup_size(s, menu_w, 460.0, 240.0, 200.0, win_size);
+            let x = (win_size.0 - w - 10.0 + s.popover_drag[0])
+                .clamp(12.0, (win_size.0 - w - 12.0).max(12.0));
+            let y = (46.0 + s.popover_drag[1]).clamp(46.0, (win_size.1 - h - 12.0).max(46.0));
+            let card = render_app_menu(s, w, h, palette, kit);
+            (
+                resizable_popup(card, w, h, 240.0, 200.0, win_size, true).absolute(x, y),
+                false,
+            )
         }
         Overlay::BookPicker { filter, for_guest } => {
-            let w = (240.0 * s.ui_scale()).max(240.0);
-            let h = 380.0;
+            let def_w = (240.0 * s.ui_scale()).max(240.0);
+            let (w, h) = popup_size(s, def_w, 380.0, 180.0, 200.0, win_size);
             let (x, y) = anchored_pos(s, win_size, picker_anchor, w, h);
+            let card = render_book_picker(s, filter, *for_guest, w, h, palette, kit);
             (
-                render_book_picker(s, filter, *for_guest, w, h, palette, kit).absolute(x, y),
+                resizable_popup(card, w, h, 180.0, 200.0, win_size, true).absolute(x, y),
                 false,
             )
         }
         Overlay::ChapterPicker { book, for_guest } => {
-            let w = (120.0 * s.ui_scale()).max(120.0);
-            let h = 340.0;
+            let def_w = (120.0 * s.ui_scale()).max(120.0);
+            let max_ch = s
+                .db
+                .as_deref()
+                .and_then(|conn| db::max_chapter(conn, *book).ok())
+                .unwrap_or(1)
+                .max(1);
+            let row_h = (28.0 * s.ui_scale()).round();
+            let def_h = (f32::from(max_ch) * row_h + 16.0).min(340.0).max(140.0);
+            let (w, h) = popup_size(s, def_w, def_h, 100.0, 140.0, win_size);
             let (x, y) = anchored_pos(s, win_size, picker_anchor, w, h);
+            let card = render_chapter_picker(s, *book, *for_guest, w, h, palette, kit);
             (
-                render_chapter_picker(s, *book, *for_guest, w, h, palette, kit).absolute(x, y),
+                resizable_popup(card, w, h, 100.0, 140.0, win_size, true).absolute(x, y),
                 false,
             )
         }
-        Overlay::GotoDialog { input } => (render_goto_dialog(s, input, palette, kit), true),
-        Overlay::ShortcutsDialog => (render_shortcuts_dialog(s, palette, kit), true),
-        Overlay::WordStudyRangePicker { target, for_guest } => (
-            render_ws_range_picker(s, *target, *for_guest, palette, kit),
-            true,
-        ),
+        Overlay::GotoDialog { input } => {
+            let (w, h) = popup_size(s, 420.0, 200.0, 320.0, 180.0, win_size);
+            let card = render_goto_dialog(s, input, w, h, palette, kit);
+            (
+                resizable_popup(card, w, h, 320.0, 180.0, win_size, false),
+                true,
+            )
+        }
+        Overlay::ShortcutsDialog => {
+            let (w, h) = popup_size(s, 520.0, 560.0, 360.0, 260.0, win_size);
+            let card = render_shortcuts_dialog(s, w, h, palette, kit);
+            (
+                resizable_popup(card, w, h, 360.0, 260.0, win_size, false),
+                true,
+            )
+        }
+        Overlay::WordStudyRangePicker { target, for_guest } => {
+            let (def_w, def_h, min_w) = match target {
+                WsPickTarget::FromBook | WsPickTarget::ToBook => {
+                    ((220.0 * s.ui_scale()).max(220.0), 340.0, 160.0)
+                }
+                _ => ((120.0 * s.ui_scale()).max(120.0), 300.0, 100.0),
+            };
+            let (w, h) = popup_size(s, def_w, def_h, min_w, 160.0, win_size);
+            let (x, y) = anchored_pos(s, win_size, picker_anchor, w, h);
+            let card = render_ws_range_picker(s, *target, *for_guest, w, h, palette, kit);
+            (
+                resizable_popup(card, w, h, min_w, 160.0, win_size, true).absolute(x, y),
+                false,
+            )
+        }
         Overlay::LibraryModulePicker { for_guest } => {
-            (render_library_module_picker(s, *for_guest, palette, kit), true)
+            let (w, h) = popup_size(s, 340.0, 460.0, 260.0, 240.0, win_size);
+            let card = render_library_module_picker(s, *for_guest, w, h, palette, kit);
+            (
+                resizable_popup(card, w, h, 260.0, 240.0, win_size, false),
+                true,
+            )
         }
     };
 
@@ -537,17 +749,16 @@ fn render_chapter_picker(
         );
     }
 
-    let row_h = (28.0 * s.ui_scale()).round();
-    let card_h = (f32::from(max_ch) * row_h + 16.0).min(height).max(44.0);
-
-    dialog_card("chapter-picker-dialog", width, card_h, palette)
-        .h(card_h)
+    dialog_card("chapter-picker-dialog", width, height, palette)
+        .h(height)
         .child(list)
 }
 
 fn render_goto_dialog(
     s: &AppState,
     input: &TextEdit,
+    width: f32,
+    height: f32,
     palette: &Palette,
     kit: &Kit,
 ) -> El {
@@ -576,7 +787,8 @@ fn render_goto_dialog(
         .build(kit)
         .key("goto-input");
 
-    dialog_card("goto-dialog", 420.0, 220.0, palette)
+    dialog_card("goto-dialog", width, height, palette)
+        .h(height)
         .padding(16.0)
         .gap(12.0)
         .child(
@@ -636,7 +848,7 @@ fn render_goto_dialog(
         )
 }
 
-fn render_shortcuts_dialog(s: &AppState, palette: &Palette, kit: &Kit) -> El {
+fn render_shortcuts_dialog(s: &AppState, width: f32, height: f32, palette: &Palette, kit: &Kit) -> El {
     let mut body = col()
         .w_full()
         .grow(1.0)
@@ -684,8 +896,8 @@ fn render_shortcuts_dialog(s: &AppState, palette: &Palette, kit: &Kit) -> El {
         body = body.child(sec);
     }
 
-    dialog_card("shortcuts-dialog", 520.0, 560.0, palette)
-        .h(560.0)
+    dialog_card("shortcuts-dialog", width, height, palette)
+        .h(height)
         .child(
             row()
                 .w_full()
@@ -713,7 +925,7 @@ fn render_shortcuts_dialog(s: &AppState, palette: &Palette, kit: &Kit) -> El {
 
 /// Complete main menu matching the original app: Text Size, Paragraphs, Study panes,
 /// Marks, Export Markdown, Theme, and Keyboard Shortcuts.
-fn render_app_menu(s: &AppState, palette: &Palette, kit: &Kit) -> El {
+fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit: &Kit) -> El {
     let at = s.active_ref();
     let font_size = s.config.font_size;
     let paragraphs = s.config.paragraphs;
@@ -736,10 +948,13 @@ fn render_app_menu(s: &AppState, palette: &Palette, kit: &Kit) -> El {
             )
     };
 
-    let menu_w = (290.0 * s.ui_scale()).max(290.0);
-    dialog_card("app-menu-dialog", menu_w, 580.0, palette)
+    let list = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
         .padding(10.0)
         .gap(3.0)
+        .scroll(ScrollSpec::default())
         .child(
             row()
                 .w_full()
@@ -758,7 +973,7 @@ fn render_app_menu(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                         .child(
                             Button::new("−")
                                 .variant(ButtonVariant::Neutral)
-                                .control_size(ControlSize::Mini)
+                                .control_size(ControlSize::Small)
                                 .on_press(|s: &mut AppState| s.change_font_size(false))
                                 .build(kit)
                                 .key("menu-font-dec"),
@@ -766,7 +981,7 @@ fn render_app_menu(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                         .child(
                             Button::new("+")
                                 .variant(ButtonVariant::Neutral)
-                                .control_size(ControlSize::Mini)
+                                .control_size(ControlSize::Small)
                                 .on_press(|s: &mut AppState| s.change_font_size(true))
                                 .build(kit)
                                 .key("menu-font-inc"),
@@ -800,17 +1015,9 @@ fn render_app_menu(s: &AppState, palette: &Palette, kit: &Kit) -> El {
             });
         }))
         .child(
-            menu_item("study-library", "Library (Dictionaries & Topics)").on_press(
+            menu_item("study-library", "Library (Dictionaries & Topics) ▸").on_press(
                 |s: &mut AppState| {
-                    let m = s
-                        .dict_modules
-                        .first()
-                        .map(|m| m.id.clone())
-                        .unwrap_or_default();
-                    s.open_beside(TabKind::Library {
-                        module: m,
-                        headword: None,
-                    });
+                    s.overlay = Overlay::LibraryModulePicker { for_guest: true };
                 },
             ),
         )
@@ -860,12 +1067,18 @@ fn render_app_menu(s: &AppState, palette: &Palette, kit: &Kit) -> El {
             menu_item("menu-shortcuts", "Keyboard Shortcuts").on_press(|s: &mut AppState| {
                 s.overlay = Overlay::ShortcutsDialog;
             }),
-        )
+        );
+
+    dialog_card("app-menu-dialog", width, height, palette)
+        .h(height)
+        .child(list)
 }
 
 fn render_word_lookup(
     s: &AppState,
     wl: &WordLookupState,
+    width: f32,
+    height: f32,
     palette: &Palette,
     kit: &Kit,
 ) -> El {
@@ -1039,7 +1252,7 @@ fn render_word_lookup(
                         &s.books,
                         s.config.font_size,
                         palette,
-                        true,
+                        false,
                         handle_cite_click,
                         handle_cite_secondary,
                     ));
@@ -1047,13 +1260,15 @@ fn render_word_lookup(
         }
     }
 
-    dialog_card("word-lookup-popover", 620.0, 420.0, palette)
+    dialog_card("word-lookup-popover", width, height, palette)
+        .h(height)
         .child(draggable_header(s, format!("Word Lookup · {}", wl.word), palette, kit))
         .child(h_rule(palette))
         .child(
             row()
                 .w_full()
-                .h(365.0)
+                .grow(1.0)
+                .min_h(0.0)
                 .child(sidebar)
                 .child(v_rule(palette))
                 .child(article),
@@ -1063,6 +1278,8 @@ fn render_word_lookup(
 fn render_tsk_popover(
     s: &AppState,
     tsk: &TskPopoverState,
+    width: f32,
+    height: f32,
     palette: &Palette,
     kit: &Kit,
 ) -> El {
@@ -1110,9 +1327,11 @@ fn render_tsk_popover(
     let preview_col = col()
         .grow(1.0)
         .min_w(0.0)
+        .min_h(0.0)
         .h_full()
         .padding(14.0)
         .gap(12.0)
+        .scroll(ScrollSpec::default())
         .child(
             text(preview_title)
                 .font(ui_text(s, 14.5, 600.0))
@@ -1155,7 +1374,8 @@ fn render_tsk_popover(
                 ),
         );
 
-    dialog_card("tsk-popover", 560.0, 360.0, palette)
+    dialog_card("tsk-popover", width, height, palette)
+        .h(height)
         .child(draggable_header(
             s,
             format!("Treasury ({}) · {}", tsk.letter, tsk.heading),
@@ -1166,19 +1386,35 @@ fn render_tsk_popover(
         .child(
             row()
                 .w_full()
-                .h(305.0)
+                .grow(1.0)
+                .min_h(0.0)
                 .child(refs_col)
                 .child(v_rule(palette))
                 .child(preview_col),
         )
 }
 
-fn render_translator_note(s: &AppState, verse: u8, body: &str, palette: &Palette, kit: &Kit) -> El {
-    dialog_card("translator-note-popover", 400.0, 220.0, palette)
+fn render_translator_note(
+    s: &AppState,
+    verse: u8,
+    body: &str,
+    width: f32,
+    height: f32,
+    palette: &Palette,
+    kit: &Kit,
+) -> El {
+    dialog_card("translator-note-popover", width, height, palette)
+        .h(height)
         .child(draggable_header(s, format!("Translator Note · v. {verse}"), palette, kit))
         .child(h_rule(palette))
         .child(
-            col().padding(14.0).child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .padding(14.0)
+                .scroll(ScrollSpec::default())
+                .child(
                 text(body.to_owned())
                     .w_full()
                     .wrap()
@@ -1198,6 +1434,8 @@ fn render_verse_menu(
     bookmarked: bool,
     has_note: bool,
     highlight: Option<&str>,
+    width: f32,
+    height: f32,
     palette: &Palette,
     kit: &Kit,
 ) -> El {
@@ -1338,16 +1576,24 @@ fn render_verse_menu(
         }),
     );
 
-    let vm_w = (300.0 * s.ui_scale()).max(300.0);
-    dialog_card("verse-menu", vm_w, 440.0, palette)
+    dialog_card("verse-menu", width, height, palette)
+        .h(height)
         .child(draggable_header(s, title, palette, kit))
         .child(h_rule(palette))
-        .child(body)
+        .child(body.grow(1.0).min_h(0.0).scroll(ScrollSpec::default()))
 }
 
-fn render_cite_menu(s: &AppState, at: Ref, palette: &Palette, kit: &Kit) -> El {
+fn render_cite_menu(
+    s: &AppState,
+    at: Ref,
+    width: f32,
+    height: f32,
+    palette: &Palette,
+    kit: &Kit,
+) -> El {
     let title = nav::format_ref(&s.books, at);
-    dialog_card("cite-menu", 240.0, 210.0, palette)
+    dialog_card("cite-menu", width, height, palette)
+        .h(height)
         .child(draggable_header(s, title, palette, kit))
         .child(h_rule(palette))
         .child(
@@ -1382,8 +1628,10 @@ fn render_ws_range_picker(
     s: &AppState,
     target: WsPickTarget,
     for_guest: bool,
+    width: f32,
+    height: f32,
     palette: &Palette,
-    kit: &Kit,
+    _kit: &Kit,
 ) -> El {
     let cur_range = {
         let tab = if for_guest {
@@ -1397,50 +1645,66 @@ fn render_ws_range_picker(
         }
     };
 
-    let title = match target {
-        WsPickTarget::FromBook => "From — Book",
-        WsPickTarget::FromChapter => "From — Chapter",
-        WsPickTarget::FromVerse => "From — Verse",
-        WsPickTarget::ToBook => "To — Book",
-        WsPickTarget::ToChapter => "To — Chapter",
-        WsPickTarget::ToVerse => "To — Verse",
-    };
-
     let mut body = col()
+        .key("ws-range-picker-list")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(4.0)
-        .padding(10.0)
+        .gap(2.0)
+        .padding(6.0)
         .scroll(ScrollSpec::default());
+
+    let pick_row = |key: String, label: String, active: bool, val: u8| {
+        row()
+            .key(key)
+            .w_full()
+            .px(10.0)
+            .py(5.0)
+            .radius(6.0)
+            .justify_between()
+            .center_y()
+            .fill(if active {
+                palette.header_color()
+            } else {
+                palette.elevated_color()
+            })
+            .hover_fill(palette.border_color())
+            .on_press(move |s: &mut AppState| {
+                s.apply_ws_pick(target, val, for_guest);
+            })
+            .child(
+                text(label)
+                    .font(ui_text(s, 13.0, if active { 600.0 } else { 450.0 }))
+                    .color(if active {
+                        palette.accent_color()
+                    } else {
+                        palette.fg()
+                    })
+                    .truncate(),
+            )
+    };
 
     match target {
         WsPickTarget::FromBook | WsPickTarget::ToBook => {
-            for b in &s.books {
-                let id = b.id;
-                body = body.child(
-                    row()
-                        .key(format!("ws-book-{id}"))
-                        .w_full()
-                        .px(10.0)
-                        .py(6.0)
-                        .radius(6.0)
-                        .on_press(move |s: &mut AppState| {
-                            s.apply_ws_pick(target, id, for_guest);
-                        })
-                        .child(
-                            text(b.name.clone())
-                                .font(ui_text(s, 13.0, 500.0))
-                                .color(palette.fg()),
-                        ),
-                );
-            }
-        }
-        WsPickTarget::FromChapter | WsPickTarget::ToChapter => {
-            let book = if target == WsPickTarget::FromChapter {
+            let cur_book = if target == WsPickTarget::FromBook {
                 cur_range.from.book
             } else {
                 cur_range.to.book
+            };
+            for b in &s.books {
+                body = body.child(pick_row(
+                    format!("ws-book-{}", b.id),
+                    b.name.clone(),
+                    b.id == cur_book,
+                    b.id,
+                ));
+            }
+        }
+        WsPickTarget::FromChapter | WsPickTarget::ToChapter => {
+            let (book, cur_ch) = if target == WsPickTarget::FromChapter {
+                (cur_range.from.book, cur_range.from.chapter)
+            } else {
+                (cur_range.to.book, cur_range.to.chapter)
             };
             let max_ch = s
                 .db
@@ -1448,36 +1712,20 @@ fn render_ws_range_picker(
                 .and_then(|c| db::max_chapter(c, book).ok())
                 .unwrap_or(1)
                 .max(1);
-            let mut n = 1u8;
-            while n <= max_ch {
-                let mut r = row().gap(6.0);
-                for _ in 0..7 {
-                    if n > max_ch {
-                        break;
-                    }
-                    let val = n;
-                    r = r.child(
-                        Button::new(val.to_string())
-                            .variant(ButtonVariant::Neutral)
-                            .control_size(ControlSize::Small)
-                            .on_press(move |s: &mut AppState| {
-                                s.apply_ws_pick(target, val, for_guest);
-                            })
-                            .build(kit),
-                    );
-                    n = n.saturating_add(1);
-                    if n == 0 {
-                        break;
-                    }
-                }
-                body = body.child(r);
+            for n in 1..=max_ch {
+                body = body.child(pick_row(
+                    format!("ws-ch-{book}-{n}"),
+                    n.to_string(),
+                    n == cur_ch,
+                    n,
+                ));
             }
         }
         WsPickTarget::FromVerse | WsPickTarget::ToVerse => {
-            let (book, ch) = if target == WsPickTarget::FromVerse {
-                (cur_range.from.book, cur_range.from.chapter)
+            let (book, ch, cur_v) = if target == WsPickTarget::FromVerse {
+                (cur_range.from.book, cur_range.from.chapter, cur_range.from.verse)
             } else {
-                (cur_range.to.book, cur_range.to.chapter)
+                (cur_range.to.book, cur_range.to.chapter, cur_range.to.verse)
             };
             let max_v = s
                 .db
@@ -1485,63 +1733,27 @@ fn render_ws_range_picker(
                 .and_then(|c| db::max_verse(c, book, ch).ok())
                 .unwrap_or(1)
                 .max(1);
-            let mut n = 1u8;
-            while n <= max_v {
-                let mut r = row().gap(6.0);
-                for _ in 0..7 {
-                    if n > max_v {
-                        break;
-                    }
-                    let val = n;
-                    r = r.child(
-                        Button::new(val.to_string())
-                            .variant(ButtonVariant::Neutral)
-                            .control_size(ControlSize::Small)
-                            .on_press(move |s: &mut AppState| {
-                                s.apply_ws_pick(target, val, for_guest);
-                            })
-                            .build(kit),
-                    );
-                    n = n.saturating_add(1);
-                    if n == 0 {
-                        break;
-                    }
-                }
-                body = body.child(r);
+            for n in 1..=max_v {
+                body = body.child(pick_row(
+                    format!("ws-v-{book}-{ch}-{n}"),
+                    format!(":{n}"),
+                    n == cur_v,
+                    n,
+                ));
             }
         }
     }
 
-    dialog_card("ws-range-picker", 350.0, 440.0, palette)
-        .h(440.0)
-        .child(
-            row()
-                .w_full()
-                .px(14.0)
-                .py(10.0)
-                .justify_between()
-                .center_y()
-                .child(
-                    text(title)
-                        .font(ui_text(s, 14.0, 600.0))
-                        .color(palette.fg()),
-                )
-                .child(
-                    IconButton::new(&icons::CLOSE)
-                        .variant(IconButtonVariant::GhostMuted)
-                        .control_size(ControlSize::Mini)
-                        .help("Close")
-                        .on_press(|s: &mut AppState| s.close_overlay())
-                        .build(kit),
-                ),
-        )
-        .child(h_rule(palette))
+    dialog_card("ws-range-picker", width, height, palette)
+        .h(height)
         .child(body)
 }
 
 fn render_library_module_picker(
     s: &AppState,
     for_guest: bool,
+    width: f32,
+    height: f32,
     palette: &Palette,
     kit: &Kit,
 ) -> El {
@@ -1549,33 +1761,63 @@ fn render_library_module_picker(
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(2.0)
-        .padding(8.0)
+        .gap(4.0)
+        .padding(10.0)
         .scroll(ScrollSpec::default());
 
-    for m in &s.dict_modules {
-        let mod_id = m.id.clone();
+    for (group_label, kind_key) in [
+        ("Lexicons", "lexicon"),
+        ("Dictionaries", "dictionary"),
+        ("Topics & Devotionals", "topic"),
+    ] {
+        let group_mods: Vec<_> = s
+            .dict_modules
+            .iter()
+            .filter(|m| m.kind == kind_key)
+            .collect();
+        if group_mods.is_empty() {
+            continue;
+        }
         list = list.child(
-            row()
-                .key(format!("pick-lib-mod-{mod_id}"))
-                .w_full()
-                .px(10.0)
-                .py(8.0)
-                .radius(6.0)
-                .on_press(move |s: &mut AppState| {
-                    s.select_library_module(&mod_id, for_guest);
-                    s.close_overlay();
-                })
-                .child(
-                    text(m.title.clone())
-                        .font(ui_text(s, 13.5, 500.0))
-                        .color(palette.fg()),
-                ),
+            text(group_label)
+                .px(8.0)
+                .pt(6.0)
+                .pb(2.0)
+                .font(ui_text(s, 11.5, 600.0))
+                .color(palette.muted_color()),
         );
+        for m in group_mods {
+            let mod_id = m.id.clone();
+            list = list.child(
+                row()
+                    .key(format!("pick-lib-mod-{mod_id}"))
+                    .w_full()
+                    .px(10.0)
+                    .py(7.0)
+                    .radius(6.0)
+                    .hover_fill(palette.border_color())
+                    .on_press(move |s: &mut AppState| {
+                        if for_guest {
+                            s.open_beside(TabKind::Library {
+                                module: mod_id.clone(),
+                                headword: None,
+                            });
+                        } else {
+                            s.select_library_module(&mod_id, false);
+                            s.close_overlay();
+                        }
+                    })
+                    .child(
+                        text(m.title.clone())
+                            .font(ui_text(s, 13.0, 500.0))
+                            .color(palette.fg()),
+                    ),
+            );
+        }
     }
 
-    dialog_card("lib-mod-picker", 340.0, 460.0, palette)
-        .h(460.0)
+    dialog_card("lib-mod-picker", width, height, palette)
+        .h(height)
         .child(
             row()
                 .w_full()

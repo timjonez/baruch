@@ -522,10 +522,26 @@ fn build_body(
     interlinear: bool,
 ) -> BuiltBody {
     let (stripped, italics) = strip_supplied(stored);
+    let stripped_chars: Vec<char> = stripped.chars().collect();
     let mut word_spans: Vec<WordSpan> = Vec::new();
     for w in words {
-        let Some(span) = map_stored_span(w.start, w.end, stored) else {
+        let Some(mut span) = map_stored_span(w.start, w.end, stored) else {
             continue;
+        };
+        let mut s = (span.start as usize).min(stripped_chars.len());
+        let mut e = (span.end as usize).min(stripped_chars.len());
+        while s < e && !stripped_chars[s].is_alphanumeric() {
+            s += 1;
+        }
+        while e > s && !stripped_chars[e - 1].is_alphanumeric() {
+            e -= 1;
+        }
+        if e <= s {
+            continue;
+        }
+        span = Span {
+            start: s as i32,
+            end: e as i32,
         };
         let codes: Vec<String> = w
             .strongs

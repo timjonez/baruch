@@ -160,7 +160,7 @@ pub struct Tab {
     pub id: u64,
     pub kind: TabKind,
     pub guest: Option<Box<Tab>>,
-    pub history: History<Ref>,
+    pub history: History<TabKind>,
     pub chapter: Option<ChapterCache>,
     pub mhc: StudyCache,
     pub tsk: StudyCache,
@@ -173,12 +173,7 @@ pub struct Tab {
 
 impl Tab {
     pub fn new(id: u64, kind: TabKind) -> Self {
-        let initial = kind.at().unwrap_or(Ref {
-            book: 1,
-            chapter: 1,
-            verse: 1,
-        });
-        let history = History::new(initial);
+        let history = History::new(kind.clone());
         Self {
             id,
             kind,
@@ -331,8 +326,10 @@ pub struct AppState {
     pub theme_override: Option<bool>,
     pub overlay: Overlay,
     pub popover_drag: [f32; 2],
+    pub popover_size: Option<[f32; 2]>,
     pub drag_start_col_w: f32,
     pub drag_start_popover: [f32; 2],
+    pub drag_start_popover_size: [f32; 2],
     pub drag_start_split: f32,
     pub toast: Option<String>,
     pub bookmarks_cache: Vec<Bookmark>,
@@ -402,8 +399,10 @@ impl AppState {
             theme_override: None,
             overlay: Overlay::None,
             popover_drag: [0.0, 0.0],
+            popover_size: None,
             drag_start_col_w: 0.0,
             drag_start_popover: [0.0, 0.0],
+            drag_start_popover_size: [0.0, 0.0],
             drag_start_split: 0.56,
             toast: None,
             bookmarks_cache: Vec::new(),
@@ -449,6 +448,7 @@ impl AppState {
     pub fn close_overlay(&mut self) {
         self.overlay = Overlay::None;
         self.popover_drag = [0.0, 0.0];
+        self.popover_size = None;
     }
 
     pub fn reload_marks_lists(&mut self) {
@@ -513,7 +513,7 @@ impl AppState {
                     TabKind::Passage { at: cur } => {
                         *cur = at;
                         if push_history {
-                            guest.history.navigate(at);
+                            guest.history.navigate(TabKind::Passage { at });
                         }
                         guest.highlight_ranges.clear();
                     }
@@ -522,7 +522,9 @@ impl AppState {
                     }
                     _ => {
                         guest.kind = TabKind::Passage { at };
-                        guest.history.navigate(at);
+                        if push_history {
+                            guest.history.navigate(TabKind::Passage { at });
+                        }
                     }
                 }
             }
@@ -536,20 +538,22 @@ impl AppState {
             TabKind::Passage { at: cur } => {
                 *cur = at;
                 if push_history {
-                    tab.history.navigate(at);
+                    tab.history.navigate(TabKind::Passage { at });
                 }
                 tab.highlight_ranges.clear();
             }
             TabKind::Blank => {
                 tab.kind = TabKind::Passage { at };
-                tab.history.restart(at);
+                tab.history.restart(TabKind::Passage { at });
             }
             TabKind::Mhc { at: cur, .. } | TabKind::Tsk { at: cur, .. } => {
                 *cur = at;
             }
             _ => {
                 tab.kind = TabKind::Passage { at };
-                tab.history.navigate(at);
+                if push_history {
+                    tab.history.navigate(TabKind::Passage { at });
+                }
             }
         }
         // Sync following guest pane if present
@@ -565,6 +569,7 @@ impl AppState {
         }
         self.overlay = Overlay::None;
         self.ensure_active_loaded();
+        self.sync_search_highlights();
         self.persist_config();
     }
 
@@ -617,8 +622,8 @@ impl AppState {
         } else {
             self.current_tab_mut().history.back()
         };
-        if let Some(at) = target {
-            self.navigate_pane(is_guest, at, false);
+        if let Some(kind) = target {
+            self.restore_history_kind(is_guest, kind);
         }
     }
 
@@ -635,9 +640,30 @@ impl AppState {
         } else {
             self.current_tab_mut().history.forward()
         };
-        if let Some(at) = target {
-            self.navigate_pane(is_guest, at, false);
+        if let Some(kind) = target {
+            self.restore_history_kind(is_guest, kind);
         }
+    }
+
+    fn restore_history_kind(&mut self, is_guest: bool, kind: TabKind) {
+        if let TabKind::Passage { at } = kind {
+            self.navigate_pane(is_guest, at, false);
+            return;
+        }
+        if is_guest {
+            if let Some(guest) = self.current_tab_mut().guest.as_deref_mut() {
+                guest.kind = kind;
+                guest.highlight_ranges.clear();
+            }
+        } else {
+            let tab = self.current_tab_mut();
+            tab.kind = kind;
+            tab.highlight_ranges.clear();
+        }
+        self.overlay = Overlay::None;
+        self.ensure_active_loaded();
+        self.sync_search_highlights();
+        self.persist_config();
     }
 
     pub fn new_tab(&mut self, kind: TabKind) {
@@ -789,6 +815,9 @@ impl AppState {
         tab.search.selected = 0;
 
         if raw.is_empty() {
+            if for_guest {
+                self.sync_search_highlights();
+            }
             return;
         }
 
@@ -813,6 +842,9 @@ impl AppState {
                 tab.search.strongs_total = total;
                 tab.search.strongs_hits = occs;
                 tab.search.total = total as i64;
+                if for_guest {
+                    self.sync_search_highlights();
+                }
                 return;
             }
         }
@@ -904,6 +936,9 @@ impl AppState {
             tab.search.by_book = page.by_book;
             tab.search.cursor = Some(page.next);
         }
+        if for_guest {
+            self.sync_search_highlights();
+        }
     }
 
     pub fn load_more_search(&mut self, for_guest: bool) {
@@ -952,6 +987,41 @@ impl AppState {
         ) {
             tab.search.hits.extend(page.hits);
             tab.search.cursor = Some(page.next);
+        }
+    }
+
+    /// Highlight active split-Search matches (Strong's code or query tokens) in the host passage.
+    pub fn sync_search_highlights(&mut self) {
+        let search_info = self
+            .current_tab()
+            .guest
+            .as_deref()
+            .filter(|g| matches!(g.kind, TabKind::Search) && g.search.scope == SearchScope::Kjv)
+            .map(|g| {
+                (
+                    g.search.strongs_code.clone(),
+                    g.search.query_tokens.clone(),
+                    g.search.match_case,
+                )
+            });
+        let Some((strongs_code, tokens, match_case)) = search_info else {
+            return;
+        };
+        if let Some(code) = strongs_code {
+            let tab = self.current_tab_mut();
+            let Some(ch) = &tab.chapter else { return };
+            let ranges = ch
+                .layout
+                .words
+                .iter()
+                .filter(|w| w.codes.iter().any(|c| c.eq_ignore_ascii_case(&code)))
+                .map(|w| (w.span.start, w.span.end))
+                .collect();
+            tab.highlight_ranges = ranges;
+        } else if !tokens.is_empty() {
+            self.highlight_tokens_in_passage(&tokens, match_case);
+        } else {
+            self.current_tab_mut().highlight_ranges.clear();
         }
     }
 
@@ -1683,7 +1753,11 @@ fn query_library_hits(db: &Connection, module: &str, q: &str) -> Vec<DictHit> {
     if module == db::STRONGS_MODULE {
         db::search_strongs(db, q, 120).unwrap_or_default()
     } else if !module.is_empty() {
-        db::search_entries(db, module, q, 120).unwrap_or_default()
+        db::search_entries(db, module, q, 120)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|h| !h.headword.contains("&nbsp;") && !h.headword.contains("No results found."))
+            .collect()
     } else {
         Vec::new()
     }

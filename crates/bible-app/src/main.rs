@@ -193,6 +193,10 @@ fn scene_shortcuts(s: &mut AppState) {
     s.overlay = Overlay::ShortcutsDialog;
 }
 
+fn scene_new_tab(s: &mut AppState) {
+    s.new_tab(TabKind::Blank);
+}
+
 fn main() {
     rune::prewarm_gpu();
     let app = App::new(AppSpec::<AppState> {
@@ -204,6 +208,7 @@ fn main() {
             ("word-study", scene_word_study),
             ("word-lookup", scene_word_lookup),
             ("shortcuts", scene_shortcuts),
+            ("new-tab", scene_new_tab),
         ],
         ..AppSpec::new("Bible", (1220.0, 820.0), AppState::init, views::view)
     })

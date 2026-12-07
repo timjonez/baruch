@@ -11,6 +11,23 @@ use rune::{El, ScrollSpec, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 use std::cmp::Ordering;
 
+pub fn ws_pick_btn_key(target: WsPickTarget, for_guest: bool) -> &'static str {
+    match (target, for_guest) {
+        (WsPickTarget::FromBook, false) => "ws-pick-from-book",
+        (WsPickTarget::FromChapter, false) => "ws-pick-from-ch",
+        (WsPickTarget::FromVerse, false) => "ws-pick-from-v",
+        (WsPickTarget::ToBook, false) => "ws-pick-to-book",
+        (WsPickTarget::ToChapter, false) => "ws-pick-to-ch",
+        (WsPickTarget::ToVerse, false) => "ws-pick-to-v",
+        (WsPickTarget::FromBook, true) => "ws-pick-from-book-guest",
+        (WsPickTarget::FromChapter, true) => "ws-pick-from-ch-guest",
+        (WsPickTarget::FromVerse, true) => "ws-pick-from-v-guest",
+        (WsPickTarget::ToBook, true) => "ws-pick-to-book-guest",
+        (WsPickTarget::ToChapter, true) => "ws-pick-to-ch-guest",
+        (WsPickTarget::ToVerse, true) => "ws-pick-to-v-guest",
+    }
+}
+
 pub fn render_word_study(
     s: &AppState,
     tab: &Tab,
@@ -53,9 +70,25 @@ pub fn render_word_study(
             .variant(ButtonVariant::Neutral)
             .control_size(ControlSize::Small)
             .on_press(move |s: &mut AppState| {
-                s.overlay = Overlay::WordStudyRangePicker { target, for_guest: is_guest };
+                if matches!(
+                    s.overlay,
+                    Overlay::WordStudyRangePicker {
+                        target: t,
+                        for_guest: g,
+                    } if t == target && g == is_guest
+                ) {
+                    s.close_overlay();
+                } else {
+                    s.popover_drag = [0.0, 0.0];
+                    s.popover_size = None;
+                    s.overlay = Overlay::WordStudyRangePicker {
+                        target,
+                        for_guest: is_guest,
+                    };
+                }
             })
             .build(kit)
+            .key(ws_pick_btn_key(target, is_guest))
     };
 
     // From / To 6-menu range pickers (share one line when wide, wrap when narrow)

@@ -4,7 +4,7 @@
 
 use crate::icons;
 use crate::rich_text;
-use crate::state::{AppState, Overlay, Tab};
+use crate::state::{AppState, Tab};
 use crate::theme::Palette;
 use crate::views::{h_rule, overlays, passage, ui_text, v_rule};
 use bible_app_db as db;
@@ -24,26 +24,20 @@ pub fn render_library(
         .iter()
         .find(|m| m.id == lib.module)
         .map(|m| m.title.clone())
-        .unwrap_or_else(|| "Select dictionary".into());
+        .unwrap_or_else(|| lib.module.clone());
 
     let top_bar = row()
         .w_full()
         .h(40.0)
         .px(12.0)
-        .gap(8.0)
+        .gap(10.0)
         .center_y()
         .fill(palette.bg())
         .child(
-            Button::new(format!("{active_mod_title} ▾"))
-                .variant(ButtonVariant::Neutral)
-                .control_size(ControlSize::Small)
-                .on_press(move |s: &mut AppState| {
-                    s.overlay = Overlay::LibraryModulePicker {
-                        for_guest: is_guest,
-                    };
-                })
-                .build(kit)
-                .key(format!("lib-mod-btn-{}", tab.id)),
+            text(active_mod_title.clone())
+                .font(ui_text(s, 13.5, 600.0))
+                .color(palette.fg())
+                .truncate(),
         )
         .child(
             row()
