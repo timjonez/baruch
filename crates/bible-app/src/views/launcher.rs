@@ -1,5 +1,5 @@
 //! New-tab launcher: Book and Chapter dropdowns that fill this tab with a passage,
-//! a wrapping grid of study tools, then grouped library lists.
+//! a row of one-line study tool buttons, then grouped library lists.
 
 use crate::icons;
 use crate::nav::VerseRange;
@@ -11,11 +11,11 @@ use crate::views::passage::book_chapter_pickers;
 use crate::views::{eyebrow, ui_text};
 use crate::workspace::TabKind;
 use rune::{El, ScrollSpec, col, el, icon, row, text};
-use rune_kit::{ControlSize, Kit};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 /// Widest the launcher column grows; it stays centered in wider windows.
 const LAUNCHER_MAX_W: f32 = 660.0;
-/// Flex basis for wrapping grid cells: two per row at full width, one when narrow.
+/// Flex basis for library list cells: two per row at full width, one when narrow.
 const CELL_BASIS: f32 = 260.0;
 
 struct Tool {
@@ -91,9 +91,9 @@ pub fn render_blank_launcher(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                 .color(palette.muted_color()),
         );
 
-    let mut tools = row().w_full().gap(px(10.0)).flex_wrap();
+    let mut tools = row().w_full().gap(6.0).flex_wrap();
     for tool in TOOLS {
-        tools = tools.child(tool_card(s, tool, palette));
+        tools = tools.child(tool_button(tool, kit));
     }
 
     let mut inner = col()
@@ -152,47 +152,17 @@ fn section(s: &AppState, label: &str, body: El, palette: &Palette) -> El {
         .child(body)
 }
 
-/// Wrapping card for one study tool: icon tile over title and one-line description.
-fn tool_card(s: &AppState, tool: &Tool, palette: &Palette) -> El {
-    let sc = s.ui_scale();
-    let px = |v: f32| (v * sc).round();
-    let action = tool.action;
-    col()
+/// One-line button for a study tool, matching the Read dropdowns; the description
+/// is its tooltip.
+fn tool_button(tool: &Tool, kit: &Kit) -> El {
+    Button::new(tool.title)
+        .icon(tool.glyph)
+        .variant(ButtonVariant::Neutral)
+        .control_size(ControlSize::Large)
+        .help(tool.desc)
+        .on_press(tool.action)
+        .build(kit)
         .key(tool.key)
-        .w(px(CELL_BASIS))
-        .grow(1.0)
-        .min_w(px(CELL_BASIS))
-        .padding(px(16.0))
-        .gap(px(10.0))
-        .radius(px(12.0))
-        .fill(palette.elevated_color())
-        .border(1.0, palette.border_color())
-        .hover_fill(palette.hover_color())
-        .on_press(action)
-        .child(
-            el().size(px(34.0), px(34.0))
-                .center()
-                .radius(px(9.0))
-                .fill(palette.word_study_bg())
-                .child(icon(tool.glyph, px(18.0)).color(palette.accent_color())),
-        )
-        .child(
-            col()
-                .w_full()
-                .gap(px(3.0))
-                .child(
-                    text(tool.title)
-                        .font(ui_text(s, 14.0, 600.0))
-                        .color(palette.fg()),
-                )
-                .child(
-                    text(tool.desc)
-                        .w_full()
-                        .wrap()
-                        .font(ui_text(s, 12.5, 400.0).lh(px(18.0)))
-                        .color(palette.muted_color()),
-                ),
-        )
 }
 
 /// One panel listing every library module of `kind`, two columns when there is room.
