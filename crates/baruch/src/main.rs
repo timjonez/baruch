@@ -168,6 +168,21 @@ fn scene_dark(s: &mut AppState) {
     );
 }
 
+fn scene_continuous(s: &mut AppState) {
+    s.persist = false;
+    s.theme_override = Some(false);
+    s.config.continuous = true;
+    s.navigate_to(
+        Ref {
+            book: 19, // Psalms
+            chapter: 117,
+            verse: 1,
+        },
+        false,
+    );
+    s.extend_reel(false);
+}
+
 fn scene_split_mhc(s: &mut AppState) {
     s.persist = false;
     scene_light(s);
@@ -254,6 +269,7 @@ fn main() {
         scenes: &[
             ("light", scene_light),
             ("dark", scene_dark),
+            ("continuous", scene_continuous),
             ("split-mhc", scene_split_mhc),
             ("search", scene_search),
             ("word-study", scene_word_study),
@@ -325,6 +341,7 @@ mod headless_tests {
         let spec_scenes: &[(&str, fn(&mut AppState))] = &[
             ("light", scene_light),
             ("dark", scene_dark),
+            ("continuous", scene_continuous),
             ("split-mhc", scene_split_mhc),
             ("search", scene_search),
             ("word-study", scene_word_study),
@@ -385,6 +402,11 @@ mod headless_tests {
         let next_key = format!("reel-{}-43-4", tab.id);
         let reel: Vec<_> = tab.reel.iter().map(|c| (c.book, c.chapter)).collect();
         assert_eq!(&reel[..2], [(43, 3), (43, 4)], "next chapter not queued: {reel:?}");
+
+        // Chapters are marked by one slim line, not the book-style opener.
+        let marker = rt.presented("chapter-marker-43-4").expect("John 4 marker").0;
+        assert!(marker[3] < 48.0, "marker height {}", marker[3]);
+        assert!(rt.presented("chapter-heading-John-4").is_none());
 
         // Scroll John 4 up to the top of the pane: it becomes the passage.
         let view = rt.presented(&scroll_key).expect("reel scroll").0;

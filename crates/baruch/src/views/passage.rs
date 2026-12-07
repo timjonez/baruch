@@ -3,7 +3,7 @@
 //! superscripts, translator note daggers, and verse actions.
 
 use crate::icons;
-use crate::nav::Ref;
+use crate::nav::{self, Ref};
 use crate::rich_text;
 use crate::state::{AppState, ChapterCache, Overlay, Tab};
 use crate::theme::Palette;
@@ -121,11 +121,6 @@ pub fn render_passage(
         for (i, ch) in tab.reel.iter().enumerate() {
             let active = (ch.book, ch.chapter) == (at.book, at.chapter);
             let (book, chapter) = (ch.book, ch.chapter);
-            let name = s
-                .books
-                .iter()
-                .find(|b| b.id == book)
-                .map_or(book_name.as_str(), |b| b.name.as_str());
             let mut section = col()
                 .key(format!("reel-{}-{book}-{chapter}", tab.id))
                 .w_full()
@@ -135,7 +130,7 @@ pub fn render_passage(
                     }
                 });
             if i > 0 {
-                section = section.pt((56.0 * s.ui_scale()).round());
+                section = section.pt((28.0 * s.ui_scale()).round());
             }
             // Load the next chapter once the last one is on screen, before the reader
             // reaches its end.
@@ -158,7 +153,7 @@ pub fn render_passage(
             );
             column = column.child(
                 section
-                    .child(chapter_heading(s, name, chapter, in_split, palette))
+                    .child(chapter_marker(s, book, chapter, palette))
                     .child(body),
             );
         }
@@ -367,6 +362,21 @@ fn chapter_heading(s: &AppState, book_name: &str, chapter: u8, in_split: bool, p
                 .radius(1.0)
                 .fill(palette.accent_color()),
         )
+}
+
+/// Continuous reading's chapter marker: a muted "JOHN 4" between hairlines, so
+/// chapters run on like one text.
+fn chapter_marker(s: &AppState, book: u8, chapter: u8, palette: &Palette) -> El {
+    let rule = || el().w(0.0).grow(1.0).h(1.0).fill(palette.border_color());
+    row()
+        .key(format!("chapter-marker-{book}-{chapter}"))
+        .w_full()
+        .gap((12.0 * s.ui_scale()).round())
+        .center_y()
+        .pb((18.0 * s.ui_scale()).round())
+        .child(rule())
+        .child(eyebrow(s, &nav::format_chapter(&s.books, book, chapter), palette))
+        .child(rule())
 }
 
 /// Subtle vertical edge guide along each side of the reading column (drag to widen/narrow).
