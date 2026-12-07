@@ -116,6 +116,15 @@ pub fn render_bookmarks(s: &AppState, palette: &Palette, kit: &Kit) -> El {
         .child(row().w_full().justify_center().child(inner))
 }
 
+/// Lines of note text shown per row in the Notes list; the full note opens on click.
+const NOTE_PREVIEW_LINES: usize = 2;
+
+/// One-paragraph preview of a note: line breaks and runs of whitespace collapse to
+/// single spaces so the clamp shows content rather than blank lines.
+fn note_preview(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 pub fn render_notes(s: &AppState, palette: &Palette, kit: &Kit) -> El {
     let col_w = s.effective_column_width();
     let mut inner = col()
@@ -211,11 +220,11 @@ pub fn render_notes(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                             ),
                     )
                     .child(
-                        text(note.text.clone())
+                        text(note_preview(&note.text))
                             .w_full()
-                            .wrap()
+                            .max_lines(NOTE_PREVIEW_LINES)
                             .font(ui_text(s, 13.5, 400.0).lh((20.0 * s.ui_scale()).round()))
-                            .color(palette.fg()),
+                            .color(palette.muted_color()),
                     ),
             );
         }
@@ -228,4 +237,18 @@ pub fn render_notes(s: &AppState, palette: &Palette, kit: &Kit) -> El {
         .min_h(0.0)
         .scroll(rune::ScrollSpec::default())
         .child(row().w_full().justify_center().child(inner))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::note_preview;
+
+    #[test]
+    fn note_preview_collapses_line_breaks() {
+        assert_eq!(
+            note_preview("\n\n  First thought.\n\nSecond   line\tthird\n"),
+            "First thought. Second line third"
+        );
+        assert_eq!(note_preview("   \n "), "");
+    }
 }

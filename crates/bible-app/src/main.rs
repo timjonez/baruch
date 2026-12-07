@@ -281,6 +281,31 @@ mod headless_tests {
     }
 
     #[test]
+    fn notes_list_clamps_long_notes_to_a_preview() {
+        let mut rt = make_runtime();
+        rt.state.new_tab(TabKind::Notes);
+        let long = "A thought about this verse that keeps going. ".repeat(40);
+        rt.state.notes_cache = vec![user_db::Note {
+            book: 43,
+            chapter: 3,
+            verse: 16,
+            text: format!("\n\n{long}\n\nMore after a break."),
+            updated_at: 0,
+        }];
+        let mut rt = Runtime::new(
+            rt.state,
+            views::view,
+            (1220.0, 820.0),
+            Env::new(false, 1.0),
+        );
+        rt.frame(0.0);
+        assert!(rt.presented("notes-view").is_some(), "notes view not shown");
+        let row = rt.presented("note-list-row-0").expect("note row").0;
+        // Header + two 20px preview lines, not the dozen-plus the full note wraps to.
+        assert!(row[3] <= 130.0, "note row height {}", row[3]);
+    }
+
+    #[test]
     fn new_tab_pickers_fill_the_tab_with_a_passage() {
         let mut rt = make_runtime();
         rt.state.new_tab(TabKind::Blank);
