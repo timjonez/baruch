@@ -336,6 +336,10 @@ pub struct AppState {
     pub next_tab_id: u64,
     pub split_ratio: f32,
     pub theme_override: Option<bool>,
+    /// When false, navigation and setting changes stay in memory instead of being
+    /// written to `state.toml`. Snapshot scenes turn this off so rendering a scene
+    /// never moves the user's saved reading position.
+    pub persist: bool,
     pub overlay: Overlay,
     pub app_menu_library_open: bool,
     pub popover_drag: [f32; 2],
@@ -412,6 +416,7 @@ impl AppState {
             next_tab_id: 2,
             split_ratio: 0.56,
             theme_override: None,
+            persist: true,
             overlay: Overlay::None,
             app_menu_library_open: false,
             popover_drag: [0.0, 0.0],
@@ -550,7 +555,9 @@ impl AppState {
             self.config.chapter = at.chapter;
             self.config.verse = at.verse;
         }
-        config::save_state(&self.config);
+        if self.persist {
+            config::save_state(&self.config);
+        }
     }
 
     pub fn set_toast(&mut self, msg: impl Into<String>) {

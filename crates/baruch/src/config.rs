@@ -102,6 +102,10 @@ pub fn locate_database() -> Result<PathBuf, String> {
         return Ok(local);
     }
     let gz = find_data_file(ARCHIVE_NAME);
+    // One unpack at a time: windows (and parallel tests) share a single `.partial`
+    // file, so a second unpacker would truncate or rename it out from under the first.
+    static UNPACK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _unpacking = UNPACK.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(dest) = xdg_db_path() {
         if dest.is_file() && !archive_newer(gz.as_deref(), &dest) {
             return Ok(dest);
@@ -266,7 +270,22 @@ pub fn save_state(state: &State) {
 }
 
 fn state_path() -> Option<PathBuf> {
-    Some(dirs::config_dir()?.join(APP_DIR).join(STATE_NAME))
+    #[cfg(test)]
+    {
+        Some(test_dir().join(STATE_NAME))
+    }
+    #[cfg(not(test))]
+    {
+        Some(dirs::config_dir()?.join(APP_DIR).join(STATE_NAME))
+    }
+}
+
+/// Per-process scratch directory that stands in for the user's config and data
+/// directories under `cargo test`, so tests never read or overwrite real reading
+/// position, settings, bookmarks, notes, or highlights.
+#[cfg(test)]
+pub fn test_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("baruch-test-{}", std::process::id()))
 }
 
 pub fn database_missing_title() -> &'static str {
@@ -282,6 +301,15 @@ pub fn path_display(path: &Path) -> String {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn tests_never_touch_the_real_state_file() {
+        let path = state_path().unwrap();
+        assert!(path.starts_with(test_dir()), "{path:?}");
+        if let Some(real) = dirs::config_dir() {
+            assert!(!path.starts_with(real.join(APP_DIR)), "{path:?}");
+        }
+    }
 
     #[test]
     fn old_state_defaults_paragraphs_on() {

@@ -95,7 +95,14 @@ pub fn user_db_path() -> Option<PathBuf> {
             return Some(p);
         }
     }
-    Some(user_db_path_in(&dirs::data_dir()?))
+    #[cfg(test)]
+    {
+        Some(user_db_path_in(&crate::config::test_dir()))
+    }
+    #[cfg(not(test))]
+    {
+        Some(user_db_path_in(&dirs::data_dir()?))
+    }
 }
 
 pub fn open_default() -> Result<Connection, String> {
@@ -793,6 +800,17 @@ mod tests {
             row.get(0)
         })
         .unwrap()
+    }
+
+    #[test]
+    fn tests_never_touch_the_real_user_db() {
+        if std::env::var_os("BARUCH_USER_DB").is_some()
+            || std::env::var_os("BIBLE_APP_USER_DB").is_some()
+        {
+            return; // explicit override wins; nothing to check
+        }
+        let path = user_db_path().unwrap();
+        assert!(path.starts_with(crate::config::test_dir()), "{path:?}");
     }
 
     #[test]
