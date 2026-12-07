@@ -1,0 +1,19 @@
+[package]
+name = "baruch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+baruch-db = { path = "../baruch-db" }
+dirs.workspace = true
+flate2.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+toml.workspace = true
+ureq.workspace = true

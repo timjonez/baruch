@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       include_db:
-        description: "Force-include data/bible-app.sqlite.gz in this release"
+        description: "Force-include data/baruch.sqlite.gz in this release"
         type: boolean
         default: false
 
@@ -23,14 +23,14 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            asset: bible-app-linux-x86_64.gz
-            bin: target/release/bible-app
+            asset: baruch-linux-x86_64.gz
+            bin: target/release/baruch
           - os: macos-latest
-            asset: bible-app-macos-aarch64.gz
-            bin: target/release/bible-app
+            asset: baruch-macos-aarch64.gz
+            bin: target/release/baruch
           - os: windows-latest
-            asset: bible-app-windows-x86_64.exe.gz
-            bin: target/release/bible-app.exe
+            asset: baruch-windows-x86_64.exe.gz
+            bin: target/release/baruch.exe
 
     steps:
       - uses: actions/checkout@v4
@@ -46,7 +46,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build release binary
-        run: cargo build --release -p bible-app
+        run: cargo build --release -p baruch
 
       - name: Package binary (Unix)
         if: runner.os != 'Windows'
@@ -92,13 +92,13 @@ jobs:
           INCLUDE_DB="${{ inputs.include_db }}"
           PREV_TAG=$(git tag --list 'v*' --sort=-v:refname | grep -Fxv "${GITHUB_REF_NAME}" | head -n 1 || true)
           if [ "$INCLUDE_DB" = "true" ] || [ -z "$PREV_TAG" ]; then
-            echo "Including data/bible-app.sqlite.gz (first release or explicitly requested)."
-            cp data/bible-app.sqlite.gz release-assets/bible-app.sqlite.gz
-          elif [ -n "$(git diff --name-only "$PREV_TAG" HEAD -- data/bible-app.sqlite.gz)" ]; then
-            echo "Including data/bible-app.sqlite.gz (changed since $PREV_TAG)."
-            cp data/bible-app.sqlite.gz release-assets/bible-app.sqlite.gz
+            echo "Including data/baruch.sqlite.gz (first release or explicitly requested)."
+            cp data/baruch.sqlite.gz release-assets/baruch.sqlite.gz
+          elif [ -n "$(git diff --name-only "$PREV_TAG" HEAD -- data/baruch.sqlite.gz)" ]; then
+            echo "Including data/baruch.sqlite.gz (changed since $PREV_TAG)."
+            cp data/baruch.sqlite.gz release-assets/baruch.sqlite.gz
           else
-            echo "Skipping data/bible-app.sqlite.gz (unchanged since $PREV_TAG)."
+            echo "Skipping data/baruch.sqlite.gz (unchanged since $PREV_TAG)."
           fi
 
       - name: Generate SHA256SUMS.txt
