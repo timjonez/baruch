@@ -1,0 +1,436 @@
+//! KJV chapter reader view with per-pane navigation bar, calm centered reading column,
+//! invisible edge resize handles, prose/verse modes, clickable Strong's words, TSK
+//! superscripts, translator note daggers, and verse actions.
+
+use crate::icons;
+use crate::nav::Ref;
+use crate::rich_text;
+use crate::state::{AppState, ChapterCache, Overlay, Tab};
+use crate::theme::Palette;
+use crate::views::{dropdown_button, eyebrow, guest_actions, h_rule, pane_bar_h, ui_text};
+use crate::workspace::TabKind;
+use rune::{Cursor, El, Phase, PointerPress, ScrollSpec, TextEdit, Tx, col, el, row, text};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
+
+pub fn render_passage(
+    s: &AppState,
+    tab: &Tab,
+    at: Ref,
+    is_guest: bool,
+    in_split: bool,
+    palette: &Palette,
+    kit: &Kit,
+) -> El {
+    let col_w = s.effective_column_width();
+    let show_handles = !is_guest && !in_split;
+    let book_name = s
+        .books
+        .iter()
+        .find(|b| b.id == at.book)
+        .map(|b| b.name.clone())
+        .unwrap_or_else(|| "Genesis".into());
+    let can_back = tab.history.can_back();
+    let can_fwd = tab.history.can_forward();
+
+    // Per-pane navigation bar: history arrows on left, centered < [Book] [Chapter] >
+    let nav_bar = row()
+        .key("toolbar")
+        .w_full()
+        .h(pane_bar_h(s))
+        .px(12.0)
+        .center_y()
+        .justify_between()
+        .fill(palette.bg())
+        .child(
+            row()
+                .w(0.0)
+                .grow(1.0)
+                .gap(2.0)
+                .center_y()
+                .child(
+                    IconButton::new(&icons::ARROW_LEFT)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Small)
+                        .disabled(!can_back)
+                        .help("Back in history (Alt+Shift+←)")
+                        .on_press(move |s: &mut AppState| s.history_back_pane(is_guest))
+                        .build(kit)
+                        .key("nav-back"),
+                )
+                .child(
+                    IconButton::new(&icons::ARROW_RIGHT)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Small)
+                        .disabled(!can_fwd)
+                        .help("Forward in history (Alt+Shift+→)")
+                        .on_press(move |s: &mut AppState| s.history_forward_pane(is_guest))
+                        .build(kit)
+                        .key("nav-forward"),
+                ),
+        )
+        .child(
+            row()
+                .gap(6.0)
+                .center_y()
+                .child(
+                    IconButton::new(&icons::CHEVRON_LEFT)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Small)
+                        .help("Previous chapter (Alt+←)")
+                        .on_press(move |s: &mut AppState| s.step_chapter_pane(is_guest, false))
+                        .build(kit)
+                        .key("prev-chapter"),
+                )
+                .child(book_chapter_pickers(s, &book_name, at, is_guest, ControlSize::Regular, kit))
+                .child(
+                    IconButton::new(&icons::CHEVRON_RIGHT)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Small)
+                        .help("Next chapter (Alt+→)")
+                        .on_press(move |s: &mut AppState| s.step_chapter_pane(is_guest, true))
+                        .build(kit)
+                        .key("next-chapter"),
+                ),
+        )
+        // Equal-growth group matching the history group keeps book/chapter centered;
+        // in the side pane it carries the pane actions.
+        .child({
+            let end = row().w(0.0).grow(1.0).center_y().justify_end();
+            if is_guest {
+                end.child(guest_actions(tab, true, kit))
+            } else {
+                end
+            }
+        });
+
+    let open_word_idx = match &s.overlay {
+        Overlay::WordLookup(wl) => Some(wl.word_idx),
+        _ => None,
+    };
+
+    let body = if let Some(ch) = &tab.chapter {
+        let key = passage_text_key(tab.id, ch);
+        rich_text::render_chapter_text(
+            &key,
+            &ch.layout,
+            s.config.font_size,
+            palette,
+            at.verse,
+            &ch.marks,
+            open_word_idx,
+            &tab.highlight_ranges,
+            move |s: &mut AppState, link_id: &str, tx: &mut Tx| {
+                handle_chapter_link(s, link_id, tx.link_rect());
+            },
+            move |s: &mut AppState, link_id: &str, press: PointerPress, tx: &mut Tx| {
+                handle_chapter_secondary(s, link_id, [press.x, press.y], tx);
+            },
+        )
+        .on_secondary_press(move |s: &mut AppState, press: PointerPress, tx: &mut Tx| {
+            s.popover_drag = [0.0, 0.0];
+            s.popover_size = None;
+            let spans = selected_spans_from_tx(s, tx);
+            let verse = spans
+                .first()
+                .map(|x| x.0)
+                .unwrap_or_else(|| s.active_ref().verse);
+            s.open_verse_menu(verse, [press.x, press.y], spans);
+        })
+    } else {
+        text("Loading chapter…")
+            .font(ui_text(s, 14.0, 400.0))
+            .color(palette.muted_color())
+    };
+
+    let mut column = col()
+        .key(format!("passage-col-{}", tab.id))
+        .w_full()
+        .max_w(col_w)
+        .px(28.0)
+        .pt(28.0)
+        .pb(56.0);
+    if tab.chapter.is_some() {
+        column = column.child(chapter_heading(s, &book_name, at.chapter, in_split, palette));
+    }
+    let column = column.child(body);
+
+    let mut content_row = row().w_full().justify_center().items_stretch();
+    if show_handles {
+        content_row = content_row
+            .child(column_resize_handle("col-handle-left", -1.0, palette))
+            .child(column)
+            .child(column_resize_handle("col-handle-right", 1.0, palette));
+    } else {
+        content_row = content_row.child(column);
+    }
+
+    let scroll_area = col()
+        .key(format!("passage-scroll-{}", tab.id))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .child(content_row);
+
+    col()
+        .key(format!("passage-pane-{}", tab.id))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(nav_bar)
+        .child(h_rule(palette))
+        .child(scroll_area)
+}
+
+/// Book and chapter dropdowns for a pane. On a passage they move the passage; on a
+/// blank tab they fill it (a book opens at chapter 1, a chapter opens in the shown
+/// book). Keys anchor the picker popovers, so only one set per pane is on screen.
+pub fn book_chapter_pickers(
+    s: &AppState,
+    book_name: &str,
+    at: Ref,
+    is_guest: bool,
+    size: ControlSize,
+    kit: &Kit,
+) -> El {
+    let book_open =
+        matches!(s.overlay, Overlay::BookPicker { for_guest, .. } if for_guest == is_guest);
+    let chapter_open =
+        matches!(s.overlay, Overlay::ChapterPicker { for_guest, .. } if for_guest == is_guest);
+    row()
+        .gap(6.0)
+        .center_y()
+        .child(
+            dropdown_button(s, book_name.to_owned(), book_open, size, kit)
+                .help("Book")
+                .on_press(move |s: &mut AppState| {
+                    if matches!(s.overlay, Overlay::BookPicker { .. }) {
+                        s.close_overlay();
+                    } else {
+                        let mut filter = TextEdit::new("");
+                        filter.focused = true;
+                        s.overlay = Overlay::BookPicker {
+                            filter,
+                            for_guest: is_guest,
+                        };
+                    }
+                })
+                .build(kit)
+                .key(if is_guest {
+                    "book-picker-btn-guest"
+                } else {
+                    "book-picker-btn"
+                }),
+        )
+        .child(
+            dropdown_button(s, at.chapter.to_string(), chapter_open, size, kit)
+                .help("Chapter")
+                .on_press(move |s: &mut AppState| {
+                    if matches!(s.overlay, Overlay::ChapterPicker { .. }) {
+                        s.close_overlay();
+                    } else {
+                        s.overlay = Overlay::ChapterPicker {
+                            book: at.book,
+                            for_guest: is_guest,
+                        };
+                    }
+                })
+                .build(kit)
+                .key(if is_guest {
+                    "chapter-picker-btn-guest"
+                } else {
+                    "chapter-picker-btn"
+                }),
+        )
+}
+
+/// Title for the top of a chapter: "Psalm 23" in the Psalms, otherwise "Chapter 3".
+pub fn chapter_title(book_name: &str, chapter: u8) -> String {
+    if book_name.eq_ignore_ascii_case("psalms") {
+        format!("Psalm {chapter}")
+    } else {
+        format!("Chapter {chapter}")
+    }
+}
+
+/// Book-style chapter opener: a tracked small-caps book name over a display-serif
+/// chapter title, finished with a short accent rule. Scales with Text Size.
+fn chapter_heading(s: &AppState, book_name: &str, chapter: u8, in_split: bool, palette: &Palette) -> El {
+    let title_scale = if in_split { 1.55 } else { 1.85 };
+    col()
+        .key("chapter-heading")
+        .w_full()
+        .items_center()
+        .gap((6.0 * s.ui_scale()).round())
+        .pb((26.0 * s.ui_scale()).round())
+        .child(eyebrow(s, book_name, palette))
+        .child(
+            text(chapter_title(book_name, chapter))
+                .font(rich_text::serif_display(s.config.font_size, title_scale, 500.0))
+                .color(palette.fg()),
+        )
+        .child(
+            el().mt((8.0 * s.ui_scale()).round())
+                .w((28.0 * s.ui_scale()).round())
+                .h(2.0)
+                .radius(1.0)
+                .fill(palette.accent_color()),
+        )
+}
+
+/// Subtle vertical edge guide along each side of the reading column (drag to widen/narrow).
+pub fn column_resize_handle(key: &str, sign: f32, palette: &Palette) -> El {
+    row()
+        .key(key.to_owned())
+        .w(14.0)
+        .h_full()
+        .justify_center()
+        .hover_group()
+        .cursor(Cursor::ResizeEw)
+        .help("Drag to set the column width")
+        .on_drag(move |s: &mut AppState, drag, _: &mut Tx| match drag.phase {
+            Phase::Down => s.drag_start_col_w = s.effective_column_width(),
+            Phase::Move | Phase::Up => {
+                let next = (s.drag_start_col_w + drag.dx * sign * 2.0).round() as i32;
+                s.set_column_width(next);
+            }
+        })
+        .child(
+            el().w(1.0)
+                .h_full()
+                .fill(palette.column_edge_color())
+                .group_fill(palette.accent_color()),
+        )
+}
+
+fn passage_text_key(tab_id: u64, ch: &ChapterCache) -> String {
+    format!(
+        "passage-text-{}-{}-{}-{}",
+        tab_id, ch.book, ch.chapter, ch.paragraphs
+    )
+}
+
+fn selected_spans_from_tx(s: &AppState, tx: &Tx) -> Vec<(u8, i32, i32)> {
+    let Some(sel) = tx.text_selection() else {
+        return Vec::new();
+    };
+    let Some(ch) = s.current_tab().chapter.as_ref() else {
+        return Vec::new();
+    };
+    let expected_key = passage_text_key(s.current_tab().id, ch);
+    let Some(st) = sel
+        .texts()
+        .iter()
+        .find(|t| t.key() == Some(expected_key.as_str()) && t.is_selected())
+    else {
+        return Vec::new();
+    };
+    let byte_range = st.range();
+    let text = &ch.layout.text;
+    let bs = byte_range.start.min(text.len());
+    let be = byte_range.end.min(text.len());
+    if be <= bs {
+        return Vec::new();
+    }
+    let char_start = text[..bs].chars().count() as i32;
+    let char_end = char_start + text[bs..be].chars().count() as i32;
+    let mut out = Vec::new();
+    for &(v, body_start) in &ch.layout.verse_body {
+        let Some(&(_, v_end)) = ch.layout.verse_end.iter().find(|(vv, _)| *vv == v) else {
+            continue;
+        };
+        let ov_s = char_start.max(body_start);
+        let ov_e = char_end.min(v_end);
+        if ov_e > ov_s {
+            out.push((v, ov_s - body_start, ov_e - body_start));
+        }
+    }
+    out
+}
+
+fn handle_chapter_link(s: &mut AppState, link_id: &str, rect: Option<[f32; 4]>) {
+    s.popover_drag = [0.0, 0.0];
+    if let Some(idx_str) = link_id.strip_prefix("word:") {
+        if let Ok(idx) = idx_str.parse::<usize>() {
+            s.open_word_lookup(idx, rect);
+        }
+    } else if let Some(idx_str) = link_id.strip_prefix("tsk:") {
+        if let Ok(idx) = idx_str.parse::<usize>() {
+            s.open_tsk_popover(idx, rect);
+        }
+    } else if let Some(idx_str) = link_id.strip_prefix("note:") {
+        if let Ok(idx) = idx_str.parse::<usize>() {
+            let note = s
+                .current_tab()
+                .chapter
+                .as_ref()
+                .and_then(|c| c.layout.notes.get(idx))
+                .map(|n| n.text.clone());
+            if let Some(text) = note {
+                s.overlay = Overlay::TranslatorNote {
+                    verse: s.active_ref().verse,
+                    text,
+                    rect,
+                };
+            }
+        }
+    } else if let Some(v_str) = link_id.strip_prefix("verse:") {
+        if let Ok(v) = v_str.parse::<u8>() {
+            let at = Ref {
+                verse: v,
+                ..s.active_ref()
+            };
+            if let TabKind::Passage { at: cur } = &mut s.current_tab_mut().kind {
+                *cur = at;
+            }
+            let pos = rect.map(|r| [r[0], r[1] + r[3]]).unwrap_or([200.0, 140.0]);
+            s.open_verse_menu(v, pos, Vec::new());
+        }
+    }
+}
+
+fn handle_chapter_secondary(s: &mut AppState, link_id: &str, pos: [f32; 2], tx: &Tx) {
+    s.popover_drag = [0.0, 0.0];
+    s.popover_size = None;
+    let spans = selected_spans_from_tx(s, tx);
+    if let Some(v_str) = link_id.strip_prefix("verse:") {
+        if let Ok(v) = v_str.parse::<u8>() {
+            s.open_verse_menu(v, pos, spans);
+            return;
+        }
+    }
+    if let Some(idx_str) = link_id.strip_prefix("word:") {
+        if let Ok(idx) = idx_str.parse::<usize>() {
+            let verse = s.current_tab().chapter.as_ref().and_then(|c| {
+                let sp = c.layout.words.get(idx)?.span;
+                crate::layout::verse_at_offset(&c.layout.verse_start, sp.start)
+            });
+            if let Some(v) = verse {
+                s.open_verse_menu(v, pos, spans);
+                return;
+            }
+        }
+    }
+    let verse = spans
+        .first()
+        .map(|x| x.0)
+        .unwrap_or_else(|| s.active_ref().verse);
+    s.open_verse_menu(verse, pos, spans);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chapter_title;
+
+    #[test]
+    fn psalms_are_titled_as_single_psalms() {
+        assert_eq!(chapter_title("Psalms", 23), "Psalm 23");
+        assert_eq!(chapter_title("psalms", 1), "Psalm 1");
+    }
+
+    #[test]
+    fn other_books_use_chapter() {
+        assert_eq!(chapter_title("John", 3), "Chapter 3");
+        assert_eq!(chapter_title("Proverbs", 31), "Chapter 31");
+    }
+}
