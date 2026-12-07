@@ -4,6 +4,7 @@ use crate::config;
 use crate::history::History;
 use crate::layout::{self, ChapterLayout, LayoutOpts};
 use crate::nav::{self, Ref, VerseRange};
+use crate::updater::{self, CheckOutcome, ReleaseInfo, UpdateStatus};
 use crate::user_db::{self, Bookmark, Note, VerseMarks};
 use crate::workspace::TabKind;
 use bible_app_db::{
@@ -345,6 +346,8 @@ pub struct AppState {
     pub notes_cache: Vec<Note>,
     pub window_width: f32,
     pub window_height: f32,
+    pub update_status: UpdateStatus,
+    pub app_handle: Option<rune::AppHandle<AppState>>,
 }
 
 impl AppState {
@@ -419,10 +422,106 @@ impl AppState {
             notes_cache: Vec::new(),
             window_width: 1280.0,
             window_height: 840.0,
+            update_status: UpdateStatus::Idle,
+            app_handle: None,
         };
         app.reload_marks_lists();
         app.ensure_active_loaded();
         app
+    }
+
+    pub fn check_for_updates(&mut self) {
+        if matches!(
+            self.update_status,
+            UpdateStatus::Checking | UpdateStatus::Downloading { .. }
+        ) {
+            return;
+        }
+        self.update_status = UpdateStatus::Checking;
+        let Some(handle) = self.app_handle.clone() else {
+            return;
+        };
+        let installed_db_sha = config::installed_db_sha256();
+        std::thread::spawn(move || {
+            let result = updater::check_for_update(installed_db_sha.as_deref());
+            handle.update(move |s, _| match result {
+                Ok(CheckOutcome::UpdateAvailable(info)) => {
+                    s.update_status = UpdateStatus::Available(info);
+                }
+                Ok(CheckOutcome::UpToDate) => {
+                    s.update_status = UpdateStatus::Idle;
+                    s.set_toast(format!(
+                        "Bible App is up to date (v{})",
+                        updater::CURRENT_VERSION
+                    ));
+                }
+                Err(message) => {
+                    s.update_status = UpdateStatus::Error {
+                        message,
+                        retry_install: None,
+                    };
+                }
+            });
+        });
+    }
+
+    pub fn start_install_update(&mut self, release: ReleaseInfo) {
+        if matches!(self.update_status, UpdateStatus::Downloading { .. }) {
+            return;
+        }
+        self.persist_config();
+        let version = release.version.clone();
+        self.update_status = UpdateStatus::Downloading {
+            version: version.clone(),
+            stage: "Downloading update…".to_string(),
+        };
+        let Some(handle) = self.app_handle.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            let progress_handle = handle.clone();
+            let progress_version = version.clone();
+            let res = updater::install_update(&release, |stage| {
+                let stage = stage.to_string();
+                let ver = progress_version.clone();
+                progress_handle.update(move |s, _| {
+                    s.update_status = UpdateStatus::Downloading {
+                        version: ver,
+                        stage,
+                    };
+                });
+            });
+            match res {
+                Ok(()) => {
+                    let ver = version.clone();
+                    handle.update(move |s, _| {
+                        s.update_status = UpdateStatus::ReadyToRestart { version: ver };
+                    });
+                    if let Err(err) = updater::restart_self() {
+                        handle.update(move |s, _| {
+                            s.update_status = UpdateStatus::Error {
+                                message: format!(
+                                    "Update installed, but automatic restart failed: {err}"
+                                ),
+                                retry_install: None,
+                            };
+                        });
+                    }
+                }
+                Err(message) => {
+                    handle.update(move |s, _| {
+                        s.update_status = UpdateStatus::Error {
+                            message,
+                            retry_install: Some(release),
+                        };
+                    });
+                }
+            }
+        });
+    }
+
+    pub fn dismiss_update_banner(&mut self) {
+        self.update_status = UpdateStatus::Idle;
     }
 
     pub fn current_tab(&self) -> &Tab {

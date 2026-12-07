@@ -11,6 +11,7 @@ mod shortcuts;
 mod state;
 mod theme;
 mod tsk_parse;
+mod updater;
 mod user_db;
 mod views;
 mod workspace;
@@ -216,7 +217,14 @@ fn main() {
 
     let handle = app.handle();
     app.on_ready(move |_| {
-        let handle = handle.clone();
+        updater::cleanup_old_binary();
+
+        let store_handle = handle.clone();
+        handle.update(move |s, _| {
+            s.app_handle = Some(store_handle);
+        });
+
+        let theme_handle = handle.clone();
         std::thread::spawn(move || {
             let path = theme::omarchy_colors_file();
             let mut last = std::fs::read(&path).ok();
@@ -225,12 +233,28 @@ fn main() {
                 let cur = std::fs::read(&path).ok();
                 if cur != last {
                     last = cur;
-                    handle.update(|s, _| {
+                    theme_handle.update(|s, _| {
                         s.theme_override = None;
                     });
                 }
             }
         });
+
+        if !updater::auto_update_disabled() {
+            let update_handle = handle.clone();
+            let installed_db_sha = config::installed_db_sha256();
+            std::thread::spawn(move || {
+                if let Ok(updater::CheckOutcome::UpdateAvailable(info)) =
+                    updater::check_for_update(installed_db_sha.as_deref())
+                {
+                    update_handle.update(move |s, _| {
+                        if matches!(s.update_status, updater::UpdateStatus::Idle) {
+                            s.update_status = updater::UpdateStatus::Available(info);
+                        }
+                    });
+                }
+            });
+        }
     })
     .run();
 }
@@ -440,5 +464,49 @@ mod headless_tests {
         rt3.frame(0.0);
         assert_eq!(rt3.state.tabs.len(), 2);
         assert!(rt3.presented("blank-launcher").is_some());
+    }
+
+    #[test]
+    fn update_banner_and_menu_item_flow() {
+        let mut rt = make_runtime();
+        assert!(rt.presented("update-banner").is_none());
+
+        // Open App Menu and click "Check for Updates"
+        let (x, y) = rt.find("app-menu-btn").expect("App menu button");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+
+        let (x, y) = rt.find("menu-check-updates").expect("Check for Updates menu item");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+
+        assert!(matches!(rt.state.overlay, Overlay::None));
+        assert_eq!(rt.state.update_status, updater::UpdateStatus::Checking);
+        assert!(rt.presented("update-banner").is_some());
+
+        // Simulate an available update and dismiss it
+        rt.state.update_status = updater::UpdateStatus::Available(updater::ReleaseInfo {
+            version: "0.2.0".into(),
+            tag_name: "v0.2.0".into(),
+            html_url: "https://github.com/timjonez/bible-app/releases/tag/v0.2.0".into(),
+            binary_asset_name: "bible-app-linux-x86_64.gz".into(),
+            binary_download_url: "https://example.com/bible-app-linux-x86_64.gz".into(),
+            binary_sha256: None,
+            db_download_url: None,
+            db_sha256: None,
+        });
+        let mut rt = Runtime::new(rt.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.presented("update-install-btn").is_some());
+
+        let (x, y) = rt.find("update-dismiss-btn").expect("Dismiss update banner button");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+
+        assert_eq!(rt.state.update_status, updater::UpdateStatus::Idle);
+        assert!(rt.find("update-banner").is_none());
     }
 }

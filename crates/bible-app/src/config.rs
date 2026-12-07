@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 
 const APP_DIR: &str = "bible-app";
 const DB_NAME: &str = "bible-app.sqlite";
+const PENDING_DB_NAME: &str = "bible-app.sqlite.pending";
+const DB_SHA_NAME: &str = "bible-app.sqlite.sha256";
+const PENDING_DB_SHA_NAME: &str = "bible-app.sqlite.pending.sha256";
 const ARCHIVE_NAME: &str = "bible-app.sqlite.gz";
 const STATE_NAME: &str = "state.toml";
 
@@ -87,6 +90,7 @@ impl State {
 }
 
 pub fn locate_database() -> Result<PathBuf, String> {
+    apply_pending_db_update();
     if let Ok(p) = std::env::var("BIBLE_APP_DB") {
         let p = PathBuf::from(p);
         if p.is_file() {
@@ -139,6 +143,47 @@ fn archive_newer(gz: Option<&Path>, dest: &Path) -> bool {
 
 fn xdg_db_path() -> Option<PathBuf> {
     Some(dirs::data_dir()?.join(APP_DIR).join(DB_NAME))
+}
+
+pub fn pending_db_path() -> Option<PathBuf> {
+    Some(dirs::data_dir()?.join(APP_DIR).join(PENDING_DB_NAME))
+}
+
+pub fn pending_db_sha_path() -> Option<PathBuf> {
+    Some(dirs::data_dir()?.join(APP_DIR).join(PENDING_DB_SHA_NAME))
+}
+
+fn installed_db_sha_path() -> Option<PathBuf> {
+    Some(dirs::data_dir()?.join(APP_DIR).join(DB_SHA_NAME))
+}
+
+pub fn installed_db_sha256() -> Option<String> {
+    let path = installed_db_sha_path()?;
+    let text = fs::read_to_string(path).ok()?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// Promote a staged database update (`bible-app.sqlite.pending`) before SQLite opens it.
+fn apply_pending_db_update() {
+    let (Some(pending), Some(dest)) = (pending_db_path(), xdg_db_path()) else {
+        return;
+    };
+    if !pending.is_file() {
+        return;
+    }
+    if fs::rename(&pending, &dest).is_ok() {
+        if let (Some(pending_sha), Some(dest_sha)) = (pending_db_sha_path(), installed_db_sha_path())
+        {
+            if pending_sha.is_file() {
+                let _ = fs::rename(pending_sha, dest_sha);
+            }
+        }
+    }
 }
 
 fn find_data_file(name: &str) -> Option<PathBuf> {

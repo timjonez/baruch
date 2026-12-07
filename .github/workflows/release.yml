@@ -1,0 +1,115 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      include_db:
+        description: "Force-include data/bible-app.sqlite.gz in this release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.asset }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset: bible-app-linux-x86_64.gz
+            bin: target/release/bible-app
+          - os: macos-latest
+            asset: bible-app-macos-aarch64.gz
+            bin: target/release/bible-app
+          - os: windows-latest
+            asset: bible-app-windows-x86_64.exe.gz
+            bin: target/release/bible-app.exe
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libasound2-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release -p bible-app
+
+      - name: Package binary (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p dist
+          gzip -9 -c "${{ matrix.bin }}" > "dist/${{ matrix.asset }}"
+
+      - name: Package binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $inStream = [System.IO.File]::OpenRead("${{ matrix.bin }}")
+          $outStream = [System.IO.File]::Create("dist/${{ matrix.asset }}")
+          $gzip = New-Object System.IO.Compression.GZipStream($outStream, [System.IO.Compression.CompressionLevel]::Optimal)
+          $inStream.CopyTo($gzip)
+          $gzip.Dispose()
+          $outStream.Dispose()
+          $inStream.Dispose()
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Include library database if changed
+        shell: bash
+        run: |
+          INCLUDE_DB="${{ inputs.include_db }}"
+          PREV_TAG=$(git tag --list 'v*' --sort=-v:refname | grep -Fxv "${GITHUB_REF_NAME}" | head -n 1 || true)
+          if [ "$INCLUDE_DB" = "true" ] || [ -z "$PREV_TAG" ]; then
+            echo "Including data/bible-app.sqlite.gz (first release or explicitly requested)."
+            cp data/bible-app.sqlite.gz release-assets/bible-app.sqlite.gz
+          elif [ -n "$(git diff --name-only "$PREV_TAG" HEAD -- data/bible-app.sqlite.gz)" ]; then
+            echo "Including data/bible-app.sqlite.gz (changed since $PREV_TAG)."
+            cp data/bible-app.sqlite.gz release-assets/bible-app.sqlite.gz
+          else
+            echo "Skipping data/bible-app.sqlite.gz (unchanged since $PREV_TAG)."
+          fi
+
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/*

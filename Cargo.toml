@@ -17,9 +17,12 @@ thiserror = "2"
 rune = { git = "https://github.com/anomalyco/rune", rev = "605b22339dbfc804c2c0569fc3fe39554f224402" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "605b22339dbfc804c2c0569fc3fe39554f224402" }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
 toml = "0.8"
 dirs = "6"
 flate2 = "1"
+ureq = "3"
 
 [patch.crates-io]
 winit = { git = "https://github.com/anomalyco/rune", rev = "605b22339dbfc804c2c0569fc3fe39554f224402" }
