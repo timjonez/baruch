@@ -17,7 +17,7 @@ mod views;
 mod workspace;
 
 use nav::{Ref, VerseRange};
-use rune::{App, AppSpec, Key, KeyEvent, TextEdit, Tx};
+use rune::{App, AppSpec, Key, KeyEvent, Tx};
 use state::{AppState, Overlay};
 use workspace::TabKind;
 
@@ -50,9 +50,7 @@ fn on_key_capture(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
     // Primary-modifier (Ctrl on Linux/Windows, Cmd on macOS) shortcuts
     if ev.is_command('l') {
-        let mut input = TextEdit::new("");
-        input.focused = true;
-        s.overlay = Overlay::GotoDialog { input };
+        s.open_goto();
         return true;
     }
     if ev.is_command('f') {
@@ -246,6 +244,7 @@ fn main() {
 #[cfg(test)]
 mod headless_tests {
     use super::*;
+    use rune::TextEdit;
     use rune::{Env, Mods, Runtime};
 
     fn make_runtime() -> Runtime<AppState> {
@@ -450,6 +449,7 @@ mod headless_tests {
         assert!(rt3.presented("blank-launcher").is_some());
         for key in [
             "launch-bible",
+            "launch-goto",
             "launch-search",
             "launch-mhc",
             "launch-word-study",

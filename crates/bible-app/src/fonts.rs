@@ -8,6 +8,7 @@
 //! The interface keeps Rune's built-in Inter, which pairs cleanly with Literata.
 
 /// Family name the bundled reading face registers under.
+#[cfg_attr(not(test), allow(dead_code))]
 pub const READING_FAMILY: &str = "Literata";
 
 const LITERATA: &[u8] = include_bytes!("../fonts/Literata-Variable.ttf");

@@ -1,13 +1,12 @@
-//! New-tab launcher: a "Continue reading" hero with the current verse set in the book
-//! face, a wrapping grid of study tools, and grouped library lists.
+//! New-tab launcher: a wrapping grid of the Bible and study tools, then grouped
+//! library lists.
 
 use crate::icons;
-use crate::nav::{self, VerseRange};
+use crate::nav::VerseRange;
 use crate::rich_text;
 use crate::shortcuts;
 use crate::state::AppState;
 use crate::theme::Palette;
-use crate::user_db;
 use crate::views::{eyebrow, ui_text};
 use crate::workspace::TabKind;
 use rune::{El, ScrollSpec, col, el, icon, row, text};
@@ -26,6 +25,23 @@ struct Tool {
 }
 
 const TOOLS: &[Tool] = &[
+    Tool {
+        key: "launch-bible",
+        title: "King James Bible",
+        desc: "Scripture with Strong’s, Treasury, and translator notes",
+        glyph: &icons::BOOK,
+        action: |s| {
+            let at = s.active_ref();
+            s.open_in_current_or_new_tab(TabKind::Passage { at });
+        },
+    },
+    Tool {
+        key: "launch-goto",
+        title: "Go to Reference",
+        desc: "Jump straight to a verse, like Rom 8:28",
+        glyph: &icons::ARROW_RIGHT,
+        action: |s| s.open_goto(),
+    },
     Tool {
         key: "launch-search",
         title: "Search the Library",
@@ -85,7 +101,7 @@ pub fn render_blank_launcher(s: &AppState, palette: &Palette) -> El {
                 .color(palette.fg()),
         )
         .child(
-            text("Pick up where you left off, or open a study tool.")
+            text("Open Scripture, a study tool, or a library resource.")
                 .font(ui_text(s, 13.5, 400.0))
                 .color(palette.muted_color()),
         );
@@ -100,8 +116,7 @@ pub fn render_blank_launcher(s: &AppState, palette: &Palette) -> El {
         .max_w(px(LAUNCHER_MAX_W))
         .gap(px(28.0))
         .child(header)
-        .child(continue_card(s, palette))
-        .child(section(s, "Study tools", tools, palette));
+        .child(section(s, "Bible & study tools", tools, palette));
 
     for &(label, kind, glyph) in LIBRARY_GROUPS {
         if let Some(list) = library_group(s, kind, glyph, palette) {
@@ -135,81 +150,6 @@ fn section(s: &AppState, label: &str, body: El, palette: &Palette) -> El {
         .gap((10.0 * s.ui_scale()).round())
         .child(eyebrow(s, label, palette))
         .child(body)
-}
-
-/// Hero card that reopens the last-read passage, quoting the verse in the book face.
-fn continue_card(s: &AppState, palette: &Palette) -> El {
-    let sc = s.ui_scale();
-    let px = |v: f32| (v * sc).round();
-    let at = s.active_ref();
-    let reference = nav::format_ref(&s.books, at);
-    let chapter = nav::format_chapter(&s.books, at.book, at.chapter);
-    let quote = s
-        .db
-        .as_deref()
-        .map(|c| user_db::verse_quote(c, at.book, at.chapter, at.verse))
-        .unwrap_or_default();
-
-    let mut body = col()
-        .w_full()
-        .gap(px(12.0))
-        .child(
-            row()
-                .w_full()
-                .justify_between()
-                .center_y()
-                .gap(px(12.0))
-                .child(eyebrow(s, "Continue reading", palette))
-                .child(
-                    text(reference)
-                        .font(ui_text(s, 12.5, 600.0))
-                        .color(palette.accent_color()),
-                ),
-        );
-    if !quote.is_empty() {
-        let size = (rich_text::reading_px(s.config.font_size) * 1.08).round();
-        body = body.child(
-            text(format!("“{}”", quote.trim()))
-                .w_full()
-                .wrap()
-                .max_lines(3)
-                .font(
-                    rune::tok::TextStyle::new(size, 400.0)
-                        .family(rich_text::SERIF_FAMILY)
-                        .features(rich_text::PROSE_FEATURES)
-                        .italic()
-                        .lh((size * 1.5).round()),
-                )
-                .color(palette.fg()),
-        );
-    }
-    body = body.child(
-        row()
-            .gap(px(8.0))
-            .center_y()
-            .pt(px(4.0))
-            .child(icon(&icons::BOOK, px(16.0)).color(palette.accent_color()))
-            .child(
-                text(format!("Open {chapter}"))
-                    .font(ui_text(s, 13.5, 600.0))
-                    .color(palette.accent_color()),
-            )
-            .child(icon(&icons::CHEVRON_RIGHT, px(14.0)).color(palette.accent_color())),
-    );
-
-    row()
-        .key("launch-bible")
-        .w_full()
-        .radius(px(14.0))
-        .fill(palette.elevated_color())
-        .border(1.0, palette.border_color())
-        .shadow(px(2.0), px(12.0), palette.shadow_color())
-        .hover_fill(palette.hover_color())
-        .on_press(|s: &mut AppState| {
-            let at = s.active_ref();
-            s.open_in_current_or_new_tab(TabKind::Passage { at });
-        })
-        .child(col().grow(1.0).min_w(0.0).px(px(24.0)).py(px(22.0)).child(body))
 }
 
 /// Wrapping card for one study tool: icon tile over title and one-line description.

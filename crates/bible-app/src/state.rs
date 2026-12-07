@@ -451,6 +451,13 @@ impl AppState {
         config::save_state(&self.config);
     }
 
+    /// Open the Go To dialog with an empty, focused input (Ctrl+L and the launcher).
+    pub fn open_goto(&mut self) {
+        let mut input = TextEdit::new("");
+        input.focused = true;
+        self.overlay = Overlay::GotoDialog { input };
+    }
+
     pub fn set_toast(&mut self, msg: impl Into<String>) {
         self.toast = Some(msg.into());
     }
