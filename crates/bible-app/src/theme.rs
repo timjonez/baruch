@@ -74,6 +74,32 @@ impl Palette {
         })
     }
 
+    pub fn to_kit_scaled(&self, scale: f32) -> Kit {
+        let mut kit = self.to_kit();
+        if (scale - 1.0).abs() > 0.001 {
+            let s = |mut t: rune::tok::TextStyle| {
+                t.size = (t.size * scale).round();
+                if t.line_height > 0.0 {
+                    t.line_height = (t.line_height * scale).round();
+                }
+                t
+            };
+            kit.ty.ui = s(kit.ty.ui);
+            kit.ty.ui_medium = s(kit.ty.ui_medium);
+            kit.ty.ui_compact = s(kit.ty.ui_compact);
+            kit.ty.small = s(kit.ty.small);
+            kit.ty.small_medium = s(kit.ty.small_medium);
+            kit.ty.body = s(kit.ty.body);
+            kit.ty.body_medium = s(kit.ty.body_medium);
+            kit.ty.text_small = s(kit.ty.text_small);
+            kit.ty.text_small_medium = s(kit.ty.text_small_medium);
+            kit.ty.text_xsmall = s(kit.ty.text_xsmall);
+            kit.ty.text_xsmall_medium = s(kit.ty.text_xsmall_medium);
+            kit.ty.mono = s(kit.ty.mono);
+        }
+        kit
+    }
+
     pub fn bg(&self) -> Color {
         parse_hex(&self.background, 1.0)
     }

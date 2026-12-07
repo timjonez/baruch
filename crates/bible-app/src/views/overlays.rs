@@ -9,14 +9,14 @@ use crate::state::{
 };
 use crate::theme::Palette;
 use crate::user_db;
-use crate::views::{h_rule, v_rule};
+use crate::views::{h_rule, ui_text, v_rule};
 use crate::workspace::TabKind;
 use bible_app_db as db;
 use rune::tok::TextStyle;
-use rune::{Color, El, PointerPress, ScrollSpec, TextEdit, Tx, col, el, row, text};
+use rune::{Color, El, Phase, PointerPress, ScrollSpec, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, TextInput};
 
-pub fn render_blank_launcher(_s: &AppState, palette: &Palette, kit: &Kit) -> El {
+pub fn render_blank_launcher(s: &AppState, palette: &Palette, kit: &Kit) -> El {
     let card = |key: &str,
                 title: &str,
                 desc: &str,
@@ -45,12 +45,12 @@ pub fn render_blank_launcher(_s: &AppState, palette: &Palette, kit: &Kit) -> El 
                     .gap(2.0)
                     .child(
                         text(title.to_owned())
-                            .font(TextStyle::new(14.0, 600.0))
+                            .font(ui_text(s, 14.0, 600.0))
                             .color(palette.fg()),
                     )
                     .child(
                         text(desc.to_owned())
-                            .font(TextStyle::new(12.5, 400.0))
+                            .font(ui_text(s, 12.5, 400.0))
                             .color(palette.muted_color()),
                     ),
             )
@@ -70,12 +70,12 @@ pub fn render_blank_launcher(_s: &AppState, palette: &Palette, kit: &Kit) -> El 
                 .gap(10.0)
                 .child(
                     text("Open in this tab")
-                        .font(TextStyle::new(22.0, 600.0).family(rich_text::SERIF_FAMILY))
+                        .font(ui_text(s, 22.0, 600.0).family(rich_text::SERIF_FAMILY))
                         .color(palette.fg()),
                 )
                 .child(
                     text("Choose a passage or study tool to get started.")
-                        .font(TextStyle::new(13.5, 400.0))
+                        .font(ui_text(s, 13.5, 400.0))
                         .color(palette.muted_color()),
                 )
                 .child(el().h(6.0))
@@ -172,7 +172,13 @@ fn anchored_pos(
     (x, y)
 }
 
-pub fn render_overlay(s: &AppState, palette: &Palette, kit: &Kit, win_size: (f32, f32)) -> El {
+pub fn render_overlay(
+    s: &AppState,
+    palette: &Palette,
+    kit: &Kit,
+    win_size: (f32, f32),
+    picker_anchor: Option<[f32; 4]>,
+) -> El {
     // Non-modal floating callouts & menus: transparent click-outside backdrop so the chapter
     // remains clearly readable behind them, and positioned near their trigger/anchor.
     let (content, is_modal) = match &s.overlay {
@@ -195,7 +201,7 @@ pub fn render_overlay(s: &AppState, palette: &Palette, kit: &Kit, win_size: (f32
         } => {
             let (x, y) = anchored_pos(s, win_size, *rect, 400.0, 180.0);
             (
-                render_translator_note(*verse, body, palette, kit).absolute(x, y),
+                render_translator_note(s, *verse, body, palette, kit).absolute(x, y),
                 false,
             )
         }
@@ -208,7 +214,8 @@ pub fn render_overlay(s: &AppState, palette: &Palette, kit: &Kit, win_size: (f32
             highlight,
             pos,
         } => {
-            let (x, y) = anchored_pos(s, win_size, Some([pos[0], pos[1], 1.0, 1.0]), 300.0, 380.0);
+            let vm_w = (300.0 * s.ui_scale()).max(300.0);
+            let (x, y) = anchored_pos(s, win_size, Some([pos[0], pos[1], 1.0, 1.0]), vm_w, 380.0);
             (
                 render_verse_menu(
                     s,
@@ -230,18 +237,30 @@ pub fn render_overlay(s: &AppState, palette: &Palette, kit: &Kit, win_size: (f32
             (render_cite_menu(s, *at, palette, kit).absolute(x, y), false)
         }
         Overlay::AppMenu | Overlay::StudyMenu => {
-            let x = (win_size.0 - 300.0).max(12.0);
+            let menu_w = (290.0 * s.ui_scale()).max(290.0);
+            let x = (win_size.0 - menu_w - 10.0).max(12.0);
             (render_app_menu(s, palette, kit).absolute(x, 46.0), false)
         }
-        Overlay::BookPicker { filter, for_guest } => (
-            render_book_picker(s, filter, *for_guest, palette, kit),
-            true,
-        ),
+        Overlay::BookPicker { filter, for_guest } => {
+            let w = (240.0 * s.ui_scale()).max(240.0);
+            let h = 380.0;
+            let (x, y) = anchored_pos(s, win_size, picker_anchor, w, h);
+            (
+                render_book_picker(s, filter, *for_guest, w, h, palette, kit).absolute(x, y),
+                false,
+            )
+        }
         Overlay::ChapterPicker { book, for_guest } => {
-            (render_chapter_picker(s, *book, *for_guest, palette, kit), true)
+            let w = (120.0 * s.ui_scale()).max(120.0);
+            let h = 340.0;
+            let (x, y) = anchored_pos(s, win_size, picker_anchor, w, h);
+            (
+                render_chapter_picker(s, *book, *for_guest, w, h, palette, kit).absolute(x, y),
+                false,
+            )
         }
         Overlay::GotoDialog { input } => (render_goto_dialog(s, input, palette, kit), true),
-        Overlay::ShortcutsDialog => (render_shortcuts_dialog(palette, kit), true),
+        Overlay::ShortcutsDialog => (render_shortcuts_dialog(s, palette, kit), true),
         Overlay::WordStudyRangePicker { target, for_guest } => (
             render_ws_range_picker(s, *target, *for_guest, palette, kit),
             true,
@@ -292,7 +311,7 @@ fn dialog_card(key: &str, width: f32, max_h: f32, palette: &Palette) -> El {
         .on_press(|_: &mut AppState| {})
 }
 
-fn draggable_header(title: String, palette: &Palette, kit: &Kit) -> El {
+fn draggable_header(s: &AppState, title: String, palette: &Palette, kit: &Kit) -> El {
     row()
         .w_full()
         .px(14.0)
@@ -300,13 +319,18 @@ fn draggable_header(title: String, palette: &Palette, kit: &Kit) -> El {
         .justify_between()
         .center_y()
         .fill(palette.header_color())
-        .on_drag(|s: &mut AppState, drag, _: &mut Tx| {
-            s.popover_drag[0] += drag.dx;
-            s.popover_drag[1] += drag.dy;
+        .on_drag(|s: &mut AppState, drag, _: &mut Tx| match drag.phase {
+            Phase::Down => s.drag_start_popover = s.popover_drag,
+            Phase::Move | Phase::Up => {
+                s.popover_drag = [
+                    s.drag_start_popover[0] + drag.dx,
+                    s.drag_start_popover[1] + drag.dy,
+                ];
+            }
         })
         .child(
             text(title)
-                .font(TextStyle::new(13.5, 600.0))
+                .font(ui_text(s, 13.5, 600.0))
                 .color(palette.fg())
                 .truncate(),
         )
@@ -324,9 +348,19 @@ fn render_book_picker(
     s: &AppState,
     filter: &TextEdit,
     for_guest: bool,
+    width: f32,
+    height: f32,
     palette: &Palette,
     kit: &Kit,
 ) -> El {
+    let cur_book = if for_guest {
+        match s.current_tab().guest.as_deref().map(|g| &g.kind) {
+            Some(TabKind::Passage { at }) => at.book,
+            _ => s.active_ref().book,
+        }
+    } else {
+        s.active_ref().book
+    };
     let q = filter.text.trim().to_lowercase();
     let input = TextInput::new(filter)
         .placeholder("Filter books…")
@@ -334,6 +368,28 @@ fn render_book_picker(
         .on_edit(|s: &mut AppState| match &mut s.overlay {
             Overlay::BookPicker { filter, .. } => filter,
             _ => unreachable!(),
+        })
+        .on_submit(move |s: &mut AppState, _: &mut Tx| {
+            let q = match &s.overlay {
+                Overlay::BookPicker { filter, .. } => filter.text.trim().to_lowercase(),
+                _ => return,
+            };
+            if let Some(b) = s.books.iter().find(|b| {
+                q.is_empty()
+                    || b.name.to_lowercase().contains(&q)
+                    || b.abbrev.to_lowercase().contains(&q)
+            }) {
+                let book_id = b.id;
+                s.navigate_pane(
+                    for_guest,
+                    Ref {
+                        book: book_id,
+                        chapter: 1,
+                        verse: 1,
+                    },
+                    true,
+                );
+            }
         })
         .build(kit)
         .key("book-filter");
@@ -344,7 +400,7 @@ fn render_book_picker(
         .grow(1.0)
         .min_h(0.0)
         .gap(2.0)
-        .padding(8.0)
+        .padding(6.0)
         .scroll(ScrollSpec::default());
 
     for b in &s.books {
@@ -355,58 +411,54 @@ fn render_book_picker(
             continue;
         }
         let book_id = b.id;
+        let active = book_id == cur_book;
         list = list.child(
             row()
                 .key(format!("pick-book-{book_id}"))
                 .w_full()
-                .px(10.0)
-                .py(7.0)
+                .px(8.0)
+                .py(5.0)
                 .radius(6.0)
                 .justify_between()
+                .center_y()
+                .fill(if active {
+                    palette.header_color()
+                } else {
+                    palette.elevated_color()
+                })
+                .hover_fill(palette.border_color())
                 .on_press(move |s: &mut AppState| {
-                    s.overlay = Overlay::ChapterPicker {
-                        book: book_id,
+                    s.navigate_pane(
                         for_guest,
-                    };
+                        Ref {
+                            book: book_id,
+                            chapter: 1,
+                            verse: 1,
+                        },
+                        true,
+                    );
                 })
                 .child(
                     text(b.name.clone())
-                        .font(TextStyle::new(13.5, 500.0))
-                        .color(palette.fg()),
+                        .font(ui_text(s, 13.0, if active { 600.0 } else { 450.0 }))
+                        .color(if active {
+                            palette.accent_color()
+                        } else {
+                            palette.fg()
+                        }),
                 )
                 .child(
                     text(b.abbrev.clone())
-                        .font(TextStyle::new(12.0, 400.0))
+                        .font(ui_text(s, 11.5, 400.0))
                         .color(palette.muted_color()),
                 ),
         );
     }
 
-    dialog_card("book-picker-dialog", 340.0, 480.0, palette)
-        .h(480.0)
-        .child(
-            row()
-                .w_full()
-                .px(14.0)
-                .py(10.0)
-                .justify_between()
-                .center_y()
-                .child(
-                    text("Choose a Book")
-                        .font(TextStyle::new(14.0, 600.0))
-                        .color(palette.fg()),
-                )
-                .child(
-                    IconButton::new(&icons::CLOSE)
-                        .variant(IconButtonVariant::GhostMuted)
-                        .control_size(ControlSize::Mini)
-                        .help("Close")
-                        .on_press(|s: &mut AppState| s.close_overlay())
-                        .build(kit),
-                ),
-        )
+    dialog_card("book-picker-dialog", width, height, palette)
+        .h(height)
+        .child(col().w_full().px(8.0).pt(8.0).pb(4.0).child(input))
         .child(h_rule(palette))
-        .child(col().w_full().px(12.0).pt(10.0).child(input))
         .child(list)
 }
 
@@ -414,15 +466,21 @@ fn render_chapter_picker(
     s: &AppState,
     book: u8,
     for_guest: bool,
+    width: f32,
+    height: f32,
     palette: &Palette,
-    kit: &Kit,
+    _kit: &Kit,
 ) -> El {
-    let book_name = s
-        .books
-        .iter()
-        .find(|b| b.id == book)
-        .map(|b| b.name.clone())
-        .unwrap_or_else(|| "Book".into());
+    let cur_ch = if for_guest {
+        match s.current_tab().guest.as_deref().map(|g| &g.kind) {
+            Some(TabKind::Passage { at }) if at.book == book => at.chapter,
+            _ => 0,
+        }
+    } else if s.active_ref().book == book {
+        s.active_ref().chapter
+    } else {
+        0
+    };
     let max_ch = s
         .db
         .as_deref()
@@ -430,73 +488,61 @@ fn render_chapter_picker(
         .unwrap_or(1)
         .max(1);
 
-    let mut grid = col()
+    let mut list = col()
+        .key("chapter-picker-list")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(6.0)
-        .padding(12.0)
+        .gap(2.0)
+        .padding(6.0)
         .scroll(ScrollSpec::default());
 
-    let mut ch = 1u8;
-    while ch <= max_ch {
-        let mut r = row().gap(6.0);
-        for _ in 0..7 {
-            if ch > max_ch {
-                break;
-            }
-            let c = ch;
-            r = r.child(
-                Button::new(c.to_string())
-                    .variant(ButtonVariant::Neutral)
-                    .control_size(ControlSize::Small)
-                    .on_press(move |s: &mut AppState| {
-                        s.navigate_pane(
-                            for_guest,
-                            Ref {
-                                book,
-                                chapter: c,
-                                verse: 1,
-                            },
-                            true,
-                        );
-                    })
-                    .build(kit)
-                    .key(format!("pick-ch-{book}-{c}")),
-            );
-            ch = ch.saturating_add(1);
-            if ch == 0 {
-                break;
-            }
-        }
-        grid = grid.child(r);
-    }
-
-    dialog_card("chapter-picker-dialog", 360.0, 440.0, palette)
-        .h(440.0)
-        .child(
+    for c in 1..=max_ch {
+        let active = c == cur_ch;
+        list = list.child(
             row()
+                .key(format!("pick-ch-{book}-{c}"))
                 .w_full()
-                .px(14.0)
-                .py(10.0)
+                .px(10.0)
+                .py(5.0)
+                .radius(6.0)
                 .justify_between()
                 .center_y()
+                .fill(if active {
+                    palette.header_color()
+                } else {
+                    palette.elevated_color()
+                })
+                .hover_fill(palette.border_color())
+                .on_press(move |s: &mut AppState| {
+                    s.navigate_pane(
+                        for_guest,
+                        Ref {
+                            book,
+                            chapter: c,
+                            verse: 1,
+                        },
+                        true,
+                    );
+                })
                 .child(
-                    text(format!("{book_name} — Chapters"))
-                        .font(TextStyle::new(14.0, 600.0))
-                        .color(palette.fg()),
-                )
-                .child(
-                    IconButton::new(&icons::CLOSE)
-                        .variant(IconButtonVariant::GhostMuted)
-                        .control_size(ControlSize::Mini)
-                        .help("Close")
-                        .on_press(|s: &mut AppState| s.close_overlay())
-                        .build(kit),
+                    text(c.to_string())
+                        .font(ui_text(s, 13.0, if active { 600.0 } else { 450.0 }))
+                        .color(if active {
+                            palette.accent_color()
+                        } else {
+                            palette.fg()
+                        }),
                 ),
-        )
-        .child(h_rule(palette))
-        .child(grid)
+        );
+    }
+
+    let row_h = (28.0 * s.ui_scale()).round();
+    let card_h = (f32::from(max_ch) * row_h + 16.0).min(height).max(44.0);
+
+    dialog_card("chapter-picker-dialog", width, card_h, palette)
+        .h(card_h)
+        .child(list)
 }
 
 fn render_goto_dialog(
@@ -540,7 +586,7 @@ fn render_goto_dialog(
                 .center_y()
                 .child(
                     text("Go to Reference")
-                        .font(TextStyle::new(15.0, 600.0))
+                        .font(ui_text(s, 15.0, 600.0))
                         .color(palette.fg()),
                 )
                 .child(
@@ -555,7 +601,7 @@ fn render_goto_dialog(
         .child(field)
         .child(
             text(hint)
-                .font(TextStyle::new(12.5, 400.0))
+                .font(ui_text(s, 12.5, 400.0))
                 .color(palette.muted_color()),
         )
         .child(
@@ -590,7 +636,7 @@ fn render_goto_dialog(
         )
 }
 
-fn render_shortcuts_dialog(palette: &Palette, kit: &Kit) -> El {
+fn render_shortcuts_dialog(s: &AppState, palette: &Palette, kit: &Kit) -> El {
     let mut body = col()
         .w_full()
         .grow(1.0)
@@ -602,7 +648,7 @@ fn render_shortcuts_dialog(palette: &Palette, kit: &Kit) -> El {
     for section in shortcuts::SECTIONS {
         let mut sec = col().w_full().gap(6.0).child(
             text(section.title)
-                .font(TextStyle::new(12.0, 600.0))
+                .font(ui_text(s, 12.0, 600.0))
                 .color(palette.muted_color()),
         );
         for sc in section.shortcuts {
@@ -616,7 +662,7 @@ fn render_shortcuts_dialog(palette: &Palette, kit: &Kit) -> El {
                         .border(1.0, palette.border_color())
                         .child(
                             text(*k)
-                                .font(TextStyle::new(11.5, 600.0))
+                                .font(ui_text(s, 11.5, 600.0))
                                 .color(palette.fg()),
                         ),
                 );
@@ -629,7 +675,7 @@ fn render_shortcuts_dialog(palette: &Palette, kit: &Kit) -> El {
                     .py(3.0)
                     .child(
                         text(sc.what)
-                            .font(TextStyle::new(13.0, 400.0))
+                            .font(ui_text(s, 13.0, 400.0))
                             .color(palette.fg()),
                     )
                     .child(caps),
@@ -649,7 +695,7 @@ fn render_shortcuts_dialog(palette: &Palette, kit: &Kit) -> El {
                 .center_y()
                 .child(
                     text("Keyboard Shortcuts")
-                        .font(TextStyle::new(15.0, 600.0))
+                        .font(ui_text(s, 15.0, 600.0))
                         .color(palette.fg()),
                 )
                 .child(
@@ -684,12 +730,14 @@ fn render_app_menu(s: &AppState, palette: &Palette, kit: &Kit) -> El {
             .hover_fill(palette.border_color())
             .child(
                 text(label.to_owned())
-                    .font(TextStyle::new(13.0, 450.0))
-                    .color(palette.fg()),
+                    .font(ui_text(s, 13.0, 450.0))
+                    .color(palette.fg())
+                    .truncate(),
             )
     };
 
-    dialog_card("app-menu-dialog", 290.0, 560.0, palette)
+    let menu_w = (290.0 * s.ui_scale()).max(290.0);
+    dialog_card("app-menu-dialog", menu_w, 580.0, palette)
         .padding(10.0)
         .gap(3.0)
         .child(
@@ -701,7 +749,7 @@ fn render_app_menu(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                 .center_y()
                 .child(
                     text(format!("Text Size ({font_size} pt)"))
-                        .font(TextStyle::new(13.0, 500.0))
+                        .font(ui_text(s, 13.0, 500.0))
                         .color(palette.fg()),
                 )
                 .child(
@@ -849,7 +897,7 @@ fn render_word_lookup(
                 })
                 .child(
                     text(src.label.clone())
-                        .font(TextStyle::new(12.5, if active { 600.0 } else { 400.0 }))
+                        .font(ui_text(s, 12.5, if active { 600.0 } else { 400.0 }))
                         .color(if active {
                             palette.accent_color()
                         } else {
@@ -877,59 +925,81 @@ fn render_word_lookup(
                     let code = db::strongs_code(def);
                     let count = counts.get(i).copied().unwrap_or(0);
                     let code_for_btn = code.clone();
-                    article = article.child(
-                        col()
-                            .w_full()
-                            .gap(6.0)
-                            .pb(10.0)
-                            .child(
-                                row()
-                                    .w_full()
-                                    .justify_between()
-                                    .center_y()
-                                    .child(
-                                        row()
-                                            .gap(8.0)
-                                            .center_y()
-                                            .child(
-                                                text(code)
-                                                    .font(TextStyle::new(14.0, 700.0))
-                                                    .color(palette.accent_color()),
-                                            )
-                                            .child(
-                                                text(def.lemma.clone())
-                                                    .font(TextStyle::new(15.0, 600.0))
-                                                    .color(palette.fg()),
-                                            )
-                                            .child(
-                                                text(def.pronunciation.clone())
-                                                    .font(TextStyle::new(12.5, 400.0).italic())
-                                                    .color(palette.muted_color()),
-                                            ),
-                                    )
-                                    .child(
-                                        Button::new(format!("See all ({count})"))
-                                            .variant(ButtonVariant::Neutral)
-                                            .control_size(ControlSize::Mini)
-                                            .on_press(move |s: &mut AppState| {
-                                                s.open_search_with_query(&code_for_btn, true);
-                                            })
-                                            .build(kit)
-                                            .key(format!("wl-see-all-{i}")),
-                                    ),
-                            )
-                            .child(rich_text::render_cited_text(
-                                &format!("wl-strongs-def-{i}"),
-                                &def.definition,
-                                &s.books,
-                                s.config.font_size,
-                                palette,
-                                false,
-                                handle_cite_click,
-                                handle_cite_secondary,
-                            ))
-                            .child(h_rule(palette)),
-                    );
+                    let (body_text, see_codes) = split_see_also(&def.definition, &def.lang);
+                    let mut card = col()
+                        .w_full()
+                        .gap(6.0)
+                        .pb(10.0)
+                        .child(
+                            row()
+                                .w_full()
+                                .justify_between()
+                                .center_y()
+                                .child(
+                                    row()
+                                        .gap(8.0)
+                                        .center_y()
+                                        .child(
+                                            text(code)
+                                                .font(ui_text(s, 14.0, 700.0))
+                                                .color(palette.accent_color()),
+                                        )
+                                        .child(
+                                            text(def.lemma.clone())
+                                                .font(ui_text(s, 15.0, 600.0))
+                                                .color(palette.fg()),
+                                        )
+                                        .child(
+                                            text(def.pronunciation.clone())
+                                                .font(ui_text(s, 12.5, 400.0).italic())
+                                                .color(palette.muted_color()),
+                                        ),
+                                )
+                                .child(
+                                    Button::new(format!("See all ({count})"))
+                                        .variant(ButtonVariant::Neutral)
+                                        .control_size(ControlSize::Small)
+                                        .on_press(move |s: &mut AppState| {
+                                            s.open_search_with_query(&code_for_btn, true);
+                                        })
+                                        .build(kit)
+                                        .key(format!("wl-see-all-{i}")),
+                                ),
+                        );
+                    if !body_text.is_empty() {
+                        card = card.child(rich_text::render_cited_text(
+                            &format!("wl-strongs-def-{i}"),
+                            &body_text,
+                            &s.books,
+                            s.config.font_size,
+                            palette,
+                            false,
+                            handle_cite_click,
+                            handle_cite_secondary,
+                        ));
+                    }
+                    if !see_codes.is_empty() {
+                        let mut see_row = row().gap(6.0).wrap().center_y().child(
+                            text("See also")
+                                .font(ui_text(s, 12.0, 500.0))
+                                .color(palette.muted_color()),
+                        );
+                        for (j, see_code) in see_codes.into_iter().enumerate() {
+                            let target = see_code.clone();
+                            see_row = see_row.child(
+                                Button::new(see_code)
+                                    .variant(ButtonVariant::Ghost)
+                                    .control_size(ControlSize::Small)
+                                    .on_press(move |s: &mut AppState| {
+                                        s.open_strongs_beside(&target);
+                                    })
+                                    .build(kit)
+                                    .key(format!("wl-see-{i}-{j}")),
+                            );
+                        }
+                        card = card.child(see_row);
+                    }
+                    article = article.child(card.child(h_rule(palette)));
                 }
             }
             WordSourceKind::Lexicon { entries } => {
@@ -940,7 +1010,7 @@ fn render_word_lookup(
                             .gap(6.0)
                             .child(
                                 text(entry.headword.clone())
-                                    .font(TextStyle::new(14.5, 600.0))
+                                    .font(ui_text(s, 14.5, 600.0))
                                     .color(palette.fg()),
                             )
                             .child(rich_text::render_cited_text(
@@ -960,7 +1030,7 @@ fn render_word_lookup(
                 article = article
                     .child(
                         text(entry.headword.clone())
-                            .font(TextStyle::new(15.0, 600.0))
+                            .font(ui_text(s, 15.0, 600.0))
                             .color(palette.fg()),
                     )
                     .child(rich_text::render_cited_text(
@@ -978,7 +1048,7 @@ fn render_word_lookup(
     }
 
     dialog_card("word-lookup-popover", 620.0, 420.0, palette)
-        .child(draggable_header(format!("Word Lookup · {}", wl.word), palette, kit))
+        .child(draggable_header(s, format!("Word Lookup · {}", wl.word), palette, kit))
         .child(h_rule(palette))
         .child(
             row()
@@ -1022,7 +1092,7 @@ fn render_tsk_popover(
                 .on_press(move |s: &mut AppState| s.select_tsk_dest(idx))
                 .child(
                     text(label)
-                        .font(TextStyle::new(12.5, if active { 600.0 } else { 400.0 }))
+                        .font(ui_text(s, 12.5, if active { 600.0 } else { 400.0 }))
                         .color(if active {
                             palette.accent_color()
                         } else {
@@ -1045,7 +1115,7 @@ fn render_tsk_popover(
         .gap(12.0)
         .child(
             text(preview_title)
-                .font(TextStyle::new(14.5, 600.0))
+                .font(ui_text(s, 14.5, 600.0))
                 .color(palette.accent_color()),
         )
         .child(
@@ -1087,6 +1157,7 @@ fn render_tsk_popover(
 
     dialog_card("tsk-popover", 560.0, 360.0, palette)
         .child(draggable_header(
+            s,
             format!("Treasury ({}) · {}", tsk.letter, tsk.heading),
             palette,
             kit,
@@ -1102,16 +1173,16 @@ fn render_tsk_popover(
         )
 }
 
-fn render_translator_note(verse: u8, body: &str, palette: &Palette, kit: &Kit) -> El {
+fn render_translator_note(s: &AppState, verse: u8, body: &str, palette: &Palette, kit: &Kit) -> El {
     dialog_card("translator-note-popover", 400.0, 220.0, palette)
-        .child(draggable_header(format!("Translator Note · v. {verse}"), palette, kit))
+        .child(draggable_header(s, format!("Translator Note · v. {verse}"), palette, kit))
         .child(h_rule(palette))
         .child(
             col().padding(14.0).child(
                 text(body.to_owned())
                     .w_full()
                     .wrap()
-                    .font(TextStyle::new(13.5, 400.0).lh(20.0))
+                    .font(ui_text(s, 13.5, 400.0).lh((20.0 * s.ui_scale()).round()))
                     .color(palette.fg())
                     .selectable(true),
             ),
@@ -1131,30 +1202,42 @@ fn render_verse_menu(
     kit: &Kit,
 ) -> El {
     let title = nav::format_ref(&s.books, at);
-    let mut swatches = row().gap(6.0).center_y();
+    let mut swatches = row().gap(8.0).center_y();
     for &color in user_db::HIGHLIGHT_COLORS {
         let active = highlight == Some(color);
+        let swatch_color = match color {
+            "gold" => palette.yellow_color(),
+            "green" => palette.green_color(),
+            "blue" => palette.blue_color(),
+            "rose" => palette.red_color(),
+            _ => palette.yellow_color(),
+        };
         let c_str = color.to_string();
         swatches = swatches.child(
-            Button::new(color)
-                .variant(if active {
-                    ButtonVariant::Contrast
-                } else {
-                    ButtonVariant::Neutral
-                })
-                .control_size(ControlSize::Mini)
+            el().key(format!("hl-swatch-{color}"))
+                .size(22.0, 22.0)
+                .radius(11.0)
+                .fill(swatch_color)
+                .border(
+                    if active { 2.0 } else { 1.0 },
+                    if active {
+                        palette.fg()
+                    } else {
+                        palette.border_color()
+                    },
+                )
+                .help(format!("Highlight {color}"))
                 .on_press(move |s: &mut AppState| {
                     s.set_highlight(at, Some(&c_str));
                     s.close_overlay();
-                })
-                .build(kit),
+                }),
         );
     }
     if highlight.is_some() {
         swatches = swatches.child(
             Button::new("Clear")
                 .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Mini)
+                .control_size(ControlSize::Small)
                 .on_press(move |s: &mut AppState| {
                     s.set_highlight(at, None);
                     s.close_overlay();
@@ -1163,56 +1246,67 @@ fn render_verse_menu(
         );
     }
 
+    let menu_row = |key: &str, label: &str| {
+        row()
+            .key(key.to_owned())
+            .w_full()
+            .px(8.0)
+            .py(6.0)
+            .radius(6.0)
+            .center_y()
+            .hover_fill(palette.border_color())
+            .child(
+                text(label.to_owned())
+                    .font(ui_text(s, 13.0, 450.0))
+                    .color(palette.fg())
+                    .truncate(),
+            )
+    };
+
     let mut body = col()
-        .padding(12.0)
-        .gap(6.0)
+        .padding(10.0)
+        .gap(3.0)
         .child(
-            Button::new("Copy verse with citation")
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .icon(&icons::COPY)
-                .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+            menu_row("vm-copy", "Copy verse with citation").on_press_tx(
+                move |s: &mut AppState, tx: &mut Tx| {
                     if let Some(txt) = s.copy_verse_citation(at) {
                         tx.copy(txt);
                         s.set_toast(format!("Copied {}", nav::format_ref(&s.books, at)));
                     }
                     s.close_overlay();
-                })
-                .build(kit),
+                },
+            ),
         )
         .child(
-            Button::new(if bookmarked {
-                "Remove bookmark"
-            } else {
-                "Bookmark verse"
-            })
-            .variant(ButtonVariant::Ghost)
-            .control_size(ControlSize::Small)
-            .icon(&icons::BOOKMARK)
+            menu_row(
+                "vm-bookmark",
+                if bookmarked {
+                    "Remove bookmark"
+                } else {
+                    "Bookmark verse"
+                },
+            )
             .on_press(move |s: &mut AppState| {
                 s.toggle_bookmark(at);
                 s.close_overlay();
-            })
-            .build(kit),
+            }),
         )
         .child(
-            Button::new(if has_note { "Edit note" } else { "Add note" })
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .icon(&icons::NOTE)
-                .on_press(move |s: &mut AppState| {
+            menu_row("vm-note", if has_note { "Edit note" } else { "Add note" }).on_press(
+                move |s: &mut AppState| {
                     s.open_note_for(at);
-                })
-                .build(kit),
+                },
+            ),
         )
         .child(h_rule(palette))
         .child(
             col()
-                .gap(4.0)
-                .px(4.0)
+                .gap(6.0)
+                .px(8.0)
+                .py(4.0)
                 .child(
                     text("Highlight")
-                        .font(TextStyle::new(11.5, 600.0))
+                        .font(ui_text(s, 11.5, 600.0))
                         .color(palette.muted_color()),
                 )
                 .child(swatches),
@@ -1221,41 +1315,32 @@ fn render_verse_menu(
 
     if has_mhc {
         body = body.child(
-            Button::new("Matthew Henry’s Commentary")
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .on_press(move |s: &mut AppState| {
-                    s.open_beside(TabKind::Mhc { at, follow: true });
-                })
-                .build(kit),
+            menu_row("vm-mhc", "Matthew Henry’s Commentary").on_press(move |s: &mut AppState| {
+                s.open_beside(TabKind::Mhc { at, follow: true });
+            }),
         );
     }
     if has_tsk {
         body = body.child(
-            Button::new("Treasury of Scripture Knowledge")
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .on_press(move |s: &mut AppState| {
+            menu_row("vm-tsk", "Treasury of Scripture Knowledge").on_press(
+                move |s: &mut AppState| {
                     s.open_beside(TabKind::Tsk { at, follow: true });
-                })
-                .build(kit),
+                },
+            ),
         );
     }
     body = body.child(
-        Button::new("Word Study (this chapter)")
-            .variant(ButtonVariant::Ghost)
-            .control_size(ControlSize::Small)
-            .on_press(move |s: &mut AppState| {
-                s.open_beside(TabKind::WordStudy {
-                    range: VerseRange::chapter(at.book, at.chapter),
-                    follow: true,
-                });
-            })
-            .build(kit),
+        menu_row("vm-ws", "Word Study (this chapter)").on_press(move |s: &mut AppState| {
+            s.open_beside(TabKind::WordStudy {
+                range: VerseRange::chapter(at.book, at.chapter),
+                follow: true,
+            });
+        }),
     );
 
-    dialog_card("verse-menu", 300.0, 420.0, palette)
-        .child(draggable_header(title, palette, kit))
+    let vm_w = (300.0 * s.ui_scale()).max(300.0);
+    dialog_card("verse-menu", vm_w, 440.0, palette)
+        .child(draggable_header(s, title, palette, kit))
         .child(h_rule(palette))
         .child(body)
 }
@@ -1263,7 +1348,7 @@ fn render_verse_menu(
 fn render_cite_menu(s: &AppState, at: Ref, palette: &Palette, kit: &Kit) -> El {
     let title = nav::format_ref(&s.books, at);
     dialog_card("cite-menu", 240.0, 210.0, palette)
-        .child(draggable_header(title, palette, kit))
+        .child(draggable_header(s, title, palette, kit))
         .child(h_rule(palette))
         .child(
             col()
@@ -1345,7 +1430,7 @@ fn render_ws_range_picker(
                         })
                         .child(
                             text(b.name.clone())
-                                .font(TextStyle::new(13.0, 500.0))
+                                .font(ui_text(s, 13.0, 500.0))
                                 .color(palette.fg()),
                         ),
                 );
@@ -1438,7 +1523,7 @@ fn render_ws_range_picker(
                 .center_y()
                 .child(
                     text(title)
-                        .font(TextStyle::new(14.0, 600.0))
+                        .font(ui_text(s, 14.0, 600.0))
                         .color(palette.fg()),
                 )
                 .child(
@@ -1483,7 +1568,7 @@ fn render_library_module_picker(
                 })
                 .child(
                     text(m.title.clone())
-                        .font(TextStyle::new(13.5, 500.0))
+                        .font(ui_text(s, 13.5, 500.0))
                         .color(palette.fg()),
                 ),
         );
@@ -1500,7 +1585,7 @@ fn render_library_module_picker(
                 .center_y()
                 .child(
                     text("Choose Library Work")
-                        .font(TextStyle::new(14.0, 600.0))
+                        .font(ui_text(s, 14.0, 600.0))
                         .color(palette.fg()),
                 )
                 .child(
@@ -1527,6 +1612,46 @@ pub fn parse_cite_id(id: &str) -> Option<Ref> {
         chapter,
         verse,
     })
+}
+
+/// Pull "See H433" / "See 430" cross-references out of a Strong's definition.
+pub fn split_see_also(definition: &str, default_lang: &str) -> (String, Vec<String>) {
+    let lang0 = if default_lang.eq_ignore_ascii_case("G") {
+        "G"
+    } else {
+        "H"
+    };
+    let mut kept_lines = Vec::new();
+    let mut codes = Vec::new();
+    for line in definition.lines() {
+        let trimmed = line.trim();
+        let rest_opt = trimmed
+            .strip_prefix("See ")
+            .or_else(|| trimmed.strip_prefix("see "));
+        if let Some(rest) = rest_opt {
+            let token = rest.trim().trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+            let parsed = if let Some(num) = token.strip_prefix(['H', 'h', 'G', 'g']) {
+                if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()) {
+                    let prefix = if token.starts_with(['G', 'g']) { "G" } else { "H" };
+                    Some(format!("{prefix}{num}"))
+                } else {
+                    None
+                }
+            } else if !token.is_empty() && token.chars().all(|c| c.is_ascii_digit()) {
+                Some(format!("{lang0}{token}"))
+            } else {
+                None
+            };
+            if let Some(code) = parsed {
+                if !codes.contains(&code) {
+                    codes.push(code);
+                }
+                continue;
+            }
+        }
+        kept_lines.push(line);
+    }
+    (kept_lines.join("\n").trim().to_string(), codes)
 }
 
 pub fn handle_cite_click(s: &mut AppState, id: &str, _tx: &mut Tx) {

@@ -5,10 +5,9 @@ use crate::nav::{self, Ref};
 use crate::rich_text;
 use crate::state::{AppState, Tab};
 use crate::theme::Palette;
-use crate::views::h_rule;
+use crate::views::{h_rule, ui_text};
 use crate::workspace::TabKind;
-use bible_app_db::{LibraryKind, MatchMode, SearchScope};
-use rune::tok::TextStyle;
+use bible_app_db::{self as db, LibraryKind, MatchMode, SearchScope};
 use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
 
@@ -32,6 +31,14 @@ pub fn render_search(
             }
         })
         .on_change(move |s: &mut AppState, _: &mut Tx| {
+            {
+                let t = if is_guest {
+                    s.current_tab_mut().guest.as_deref_mut().unwrap()
+                } else {
+                    s.current_tab_mut()
+                };
+                t.search.book_chip = None;
+            }
             s.run_search(is_guest);
         })
         .on_submit(move |s: &mut AppState, _: &mut Tx| {
@@ -50,7 +57,7 @@ pub fn render_search(
                 } else {
                     ButtonVariant::Ghost
                 })
-                .control_size(ControlSize::Mini)
+                .control_size(ControlSize::Small)
                 .on_press(move |s: &mut AppState| {
                     let t = if is_guest {
                         s.current_tab_mut().guest.as_deref_mut().unwrap()
@@ -75,7 +82,7 @@ pub fn render_search(
                 } else {
                     ButtonVariant::Ghost
                 })
-                .control_size(ControlSize::Mini)
+                .control_size(ControlSize::Small)
                 .on_press(move |s: &mut AppState| {
                     let t = if is_guest {
                         s.current_tab_mut().guest.as_deref_mut().unwrap()
@@ -106,7 +113,7 @@ pub fn render_search(
         } else {
             ButtonVariant::Ghost
         })
-        .control_size(ControlSize::Mini)
+        .control_size(ControlSize::Small)
         .on_press(move |s: &mut AppState| {
             let t = if is_guest {
                 s.current_tab_mut().guest.as_deref_mut().unwrap()
@@ -138,7 +145,7 @@ pub fn render_search(
                 } else {
                     ButtonVariant::Neutral
                 })
-                .control_size(ControlSize::Mini)
+                .control_size(ControlSize::Small)
                 .on_press(move |s: &mut AppState| {
                     let t = if is_guest {
                         s.current_tab_mut().guest.as_deref_mut().unwrap()
@@ -150,7 +157,7 @@ pub fn render_search(
                 })
                 .build(kit),
         );
-        for bc in st.by_book.iter().take(18) {
+        for bc in &st.by_book {
             let book_id = bc.book;
             let abbrev = s
                 .books
@@ -166,7 +173,7 @@ pub fn render_search(
                     } else {
                         ButtonVariant::Neutral
                     })
-                    .control_size(ControlSize::Mini)
+                    .control_size(ControlSize::Small)
                     .on_press(move |s: &mut AppState| {
                         let t = if is_guest {
                             s.current_tab_mut().guest.as_deref_mut().unwrap()
@@ -179,7 +186,13 @@ pub fn render_search(
                     .build(kit),
             );
         }
-        header = header.child(chips);
+        header = header.child(
+            col()
+                .w_full()
+                .max_h(72.0)
+                .scroll(ScrollSpec::default())
+                .child(chips),
+        );
     }
 
     let mut results = col()
@@ -204,7 +217,7 @@ pub fn render_search(
                 .border(1.0, palette.accent_color())
                 .child(
                     text(format!("Go to {label}"))
-                        .font(TextStyle::new(13.5, 600.0))
+                        .font(ui_text(s, 13.5, 600.0))
                         .color(palette.accent_color()),
                 )
                 .child(
@@ -213,14 +226,14 @@ pub fn render_search(
                         .child(
                             Button::new("Open")
                                 .variant(ButtonVariant::Contrast)
-                                .control_size(ControlSize::Mini)
+                                .control_size(ControlSize::Small)
                                 .on_press(move |s: &mut AppState| s.navigate_to(go_ref, true))
                                 .build(kit),
                         )
                         .child(
                             Button::new("Beside")
                                 .variant(ButtonVariant::Neutral)
-                                .control_size(ControlSize::Mini)
+                                .control_size(ControlSize::Small)
                                 .on_press(move |s: &mut AppState| {
                                     s.open_beside(TabKind::Passage { at: go_ref });
                                 })
@@ -237,7 +250,7 @@ pub fn render_search(
                 st.strongs_total,
                 st.strongs_hits.len()
             ))
-            .font(TextStyle::new(12.0, 600.0))
+            .font(ui_text(s, 12.0, 600.0))
             .color(palette.muted_color()),
         );
         let mut last_book = 0u8;
@@ -254,10 +267,12 @@ pub fn render_search(
                     text(bname)
                         .pt(8.0)
                         .pb(2.0)
-                        .font(TextStyle::new(12.0, 700.0))
+                        .font(ui_text(s, 12.0, 700.0))
                         .color(palette.muted_color()),
                 );
             }
+            let occ_tokens = occurrence_tokens(occ);
+            let click_occ_tokens = occ_tokens.clone();
             let at = Ref {
                 book: occ.book,
                 chapter: occ.chapter,
@@ -272,9 +287,15 @@ pub fn render_search(
                     .gap(10.0)
                     .radius(6.0)
                     .items_start()
+                    .fill(if idx % 2 == 0 {
+                        palette.elevated_color()
+                    } else {
+                        palette.bg()
+                    })
                     .on_press(move |s: &mut AppState| {
                         if is_guest {
                             s.navigate_to(at, true);
+                            s.highlight_tokens_in_passage(&click_occ_tokens, false);
                         } else {
                             s.open_beside(TabKind::Passage { at });
                         }
@@ -282,7 +303,7 @@ pub fn render_search(
                     .child(
                         text(format!("{}:{}", occ.chapter, occ.verse))
                             .w(44.0)
-                            .font(TextStyle::new(12.5, 600.0))
+                            .font(ui_text(s, 12.5, 600.0))
                             .color(palette.accent_color()),
                     )
                     .child(
@@ -290,8 +311,9 @@ pub fn render_search(
                             rich_text::render_search_snippet(
                                 &format!("strongs-snip-{idx}"),
                                 &occ.text,
-                                &[],
+                                &occ_tokens,
                                 false,
+                                s.ui_scale(),
                                 palette,
                             ),
                         ),
@@ -308,14 +330,14 @@ pub fn render_search(
             text(msg)
                 .w_full()
                 .wrap()
-                .font(TextStyle::new(13.0, 400.0))
+                .font(ui_text(s, 13.0, 400.0))
                 .color(palette.muted_color()),
         );
     } else {
         results = results.child(
             text(format!("{} of {} results", st.hits.len(), st.total))
                 .pb(4.0)
-                .font(TextStyle::new(12.0, 600.0))
+                .font(ui_text(s, 12.0, 600.0))
                 .color(palette.muted_color()),
         );
 
@@ -349,7 +371,7 @@ pub fn render_search(
                     text(group)
                         .pt(if idx == 0 { 2.0 } else { 10.0 })
                         .pb(2.0)
-                        .font(TextStyle::new(12.0, 700.0))
+                        .font(ui_text(s, 12.0, 700.0))
                         .color(palette.muted_color()),
                 );
             }
@@ -410,7 +432,7 @@ pub fn render_search(
                     .child(
                         text(short_ref)
                             .w(if st.scope == SearchScope::All { 88.0 } else { 48.0 })
-                            .font(TextStyle::new(12.5, 600.0))
+                            .font(ui_text(s, 12.5, 600.0))
                             .color(palette.accent_color())
                             .truncate(),
                     )
@@ -421,6 +443,7 @@ pub fn render_search(
                                 &hit.snippet,
                                 &tokens,
                                 match_case,
+                                s.ui_scale(),
                                 palette,
                             ),
                         ),
@@ -449,4 +472,21 @@ pub fn render_search(
         .child(header)
         .child(h_rule(palette))
         .child(results)
+}
+
+fn occurrence_tokens(occ: &db::Occurrence) -> Vec<String> {
+    let chars: Vec<char> = occ.text.chars().collect();
+    let mut out = Vec::new();
+    for sp in &occ.spans {
+        let s = (sp.start() as usize).min(chars.len());
+        let e = (sp.end() as usize).min(chars.len());
+        if e > s {
+            let raw: String = chars[s..e].iter().collect();
+            let clean = raw.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-');
+            if !clean.is_empty() && !out.iter().any(|t: &String| t.eq_ignore_ascii_case(clean)) {
+                out.push(clean.to_string());
+            }
+        }
+    }
+    out
 }

@@ -7,10 +7,9 @@ use crate::nav::Ref;
 use crate::rich_text;
 use crate::state::{AppState, Overlay, Tab};
 use crate::theme::Palette;
-use crate::views::h_rule;
+use crate::views::{h_rule, ui_text};
 use crate::workspace::TabKind;
-use rune::tok::TextStyle;
-use rune::{Cursor, El, PointerPress, ScrollSpec, TextEdit, Tx, col, el, row, text};
+use rune::{Cursor, El, Phase, PointerPress, ScrollSpec, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 pub fn render_passage(
@@ -85,28 +84,44 @@ pub fn render_passage(
                         .variant(ButtonVariant::Neutral)
                         .control_size(ControlSize::Small)
                         .on_press(move |s: &mut AppState| {
-                            let mut filter = TextEdit::new("");
-                            filter.focused = true;
-                            s.overlay = Overlay::BookPicker {
-                                filter,
-                                for_guest: is_guest,
-                            };
+                            if matches!(s.overlay, Overlay::BookPicker { .. }) {
+                                s.close_overlay();
+                            } else {
+                                let mut filter = TextEdit::new("");
+                                filter.focused = true;
+                                s.overlay = Overlay::BookPicker {
+                                    filter,
+                                    for_guest: is_guest,
+                                };
+                            }
                         })
                         .build(kit)
-                        .key("book-picker-btn"),
+                        .key(if is_guest {
+                            "book-picker-btn-guest"
+                        } else {
+                            "book-picker-btn"
+                        }),
                 )
                 .child(
                     Button::new(format!("{} ▾", at.chapter))
                         .variant(ButtonVariant::Neutral)
                         .control_size(ControlSize::Small)
                         .on_press(move |s: &mut AppState| {
-                            s.overlay = Overlay::ChapterPicker {
-                                book: at.book,
-                                for_guest: is_guest,
-                            };
+                            if matches!(s.overlay, Overlay::ChapterPicker { .. }) {
+                                s.close_overlay();
+                            } else {
+                                s.overlay = Overlay::ChapterPicker {
+                                    book: at.book,
+                                    for_guest: is_guest,
+                                };
+                            }
                         })
                         .build(kit)
-                        .key("chapter-picker-btn"),
+                        .key(if is_guest {
+                            "chapter-picker-btn-guest"
+                        } else {
+                            "chapter-picker-btn"
+                        }),
                 )
                 .child(
                     IconButton::new(&icons::CHEVRON_RIGHT)
@@ -148,7 +163,7 @@ pub fn render_passage(
         )
     } else {
         text("Loading chapter…")
-            .font(TextStyle::new(14.0, 400.0))
+            .font(ui_text(s, 14.0, 400.0))
             .color(palette.muted_color())
     };
 
@@ -199,10 +214,12 @@ pub fn column_resize_handle(key: &str, sign: f32, palette: &Palette) -> El {
         .hover_group()
         .cursor(Cursor::ResizeEw)
         .help("Drag to set the column width")
-        .on_drag(move |s: &mut AppState, drag, _: &mut Tx| {
-            let cur = s.effective_column_width();
-            let next = (cur + drag.dx * sign * 2.0).round() as i32;
-            s.set_column_width(next);
+        .on_drag(move |s: &mut AppState, drag, _: &mut Tx| match drag.phase {
+            Phase::Down => s.drag_start_col_w = s.effective_column_width(),
+            Phase::Move | Phase::Up => {
+                let next = (s.drag_start_col_w + drag.dx * sign * 2.0).round() as i32;
+                s.set_column_width(next);
+            }
         })
         .child(
             el().w(1.0)

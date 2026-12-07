@@ -5,9 +5,8 @@
 use crate::nav::{self, Ref, VerseRange, END};
 use crate::state::{self, AppState, Overlay, Tab, WordDetail, WordSortCol, WsPickTarget};
 use crate::theme::Palette;
-use crate::views::h_rule;
+use crate::views::{h_rule, ui_text};
 use bible_app_db::{self as db, Baseline, WordGroup, WordRow};
-use rune::tok::TextStyle;
 use rune::{El, ScrollSpec, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 use std::cmp::Ordering;
@@ -52,7 +51,7 @@ pub fn render_word_study(
     let pick_btn = |label: String, target: WsPickTarget| {
         Button::new(label)
             .variant(ButtonVariant::Neutral)
-            .control_size(ControlSize::Mini)
+            .control_size(ControlSize::Small)
             .on_press(move |s: &mut AppState| {
                 s.overlay = Overlay::WordStudyRangePicker { target, for_guest: is_guest };
             })
@@ -65,7 +64,7 @@ pub fn render_word_study(
         .center_y()
         .child(
             text("From")
-                .font(TextStyle::new(12.0, 500.0))
+                .font(ui_text(s, 12.0, 500.0))
                 .color(palette.muted_color()),
         )
         .child(pick_btn(format!("{from_book} ▾"), WsPickTarget::FromBook))
@@ -83,7 +82,7 @@ pub fn render_word_study(
         .center_y()
         .child(
             text("To")
-                .font(TextStyle::new(12.0, 500.0))
+                .font(ui_text(s, 12.0, 500.0))
                 .color(palette.muted_color()),
         )
         .child(pick_btn(format!("{to_book} ▾"), WsPickTarget::ToBook))
@@ -108,7 +107,7 @@ pub fn render_word_study(
                 } else {
                     ButtonVariant::Ghost
                 })
-                .control_size(ControlSize::Mini)
+                .control_size(ControlSize::Small)
                 .on_press(move |s: &mut AppState| {
                     s.update_word_study_opts(is_guest, |o| o.group = group);
                 })
@@ -119,7 +118,7 @@ pub fn render_word_study(
         .child(
             Button::new(state::baseline_label(ws.opts.baseline))
                 .variant(ButtonVariant::Neutral)
-                .control_size(ControlSize::Mini)
+                .control_size(ControlSize::Small)
                 .on_press(move |s: &mut AppState| {
                     s.update_word_study_opts(is_guest, |o| {
                         o.baseline = match o.baseline {
@@ -141,7 +140,7 @@ pub fn render_word_study(
             } else {
                 ButtonVariant::Ghost
             })
-            .control_size(ControlSize::Mini)
+            .control_size(ControlSize::Small)
             .on_press(move |s: &mut AppState| {
                 s.update_word_study_opts(is_guest, |o| o.hide_common = !o.hide_common);
             })
@@ -158,7 +157,7 @@ pub fn render_word_study(
             } else {
                 ButtonVariant::Ghost
             })
-            .control_size(ControlSize::Mini)
+            .control_size(ControlSize::Small)
             .on_press(move |s: &mut AppState| {
                 s.update_word_study_opts(is_guest, |o| o.supplied = !o.supplied);
             })
@@ -175,7 +174,7 @@ pub fn render_word_study(
             } else {
                 ButtonVariant::Ghost
             })
-            .control_size(ControlSize::Mini)
+            .control_size(ControlSize::Small)
             .on_press(move |s: &mut AppState| {
                 s.update_word_study_opts(is_guest, |o| o.titles = !o.titles);
             })
@@ -188,7 +187,7 @@ pub fn render_word_study(
         ws.stats.verses,
         ws.stats.rows.len()
     ))
-    .font(TextStyle::new(12.0, 500.0))
+    .font(ui_text(s, 12.0, 500.0))
     .color(palette.muted_color());
 
     let header = col()
@@ -210,7 +209,7 @@ pub fn render_word_study(
             .on_press(move |s: &mut AppState| s.toggle_word_study_sort(col_id, is_guest))
             .child(
                 text(format!("{label}{arrow}"))
-                    .font(TextStyle::new(12.0, 600.0))
+                    .font(ui_text(s, 12.0, 600.0))
                     .color(if ws.sort_col == col_id {
                         palette.fg()
                     } else {
@@ -296,26 +295,26 @@ pub fn render_word_study(
                 text(label)
                     .grow(1.0)
                     .min_w(0.0)
-                    .font(TextStyle::new(13.0, if selected { 600.0 } else { 500.0 }))
+                    .font(ui_text(s, 13.0, if selected { 600.0 } else { 500.0 }))
                     .color(palette.fg())
                     .truncate(),
             )
             .child(
                 text(r.count.to_string())
                     .w(54.0)
-                    .font(TextStyle::new(12.5, 600.0))
+                    .font(ui_text(s, 12.5, 600.0))
                     .color(palette.accent_color()),
             )
             .child(
                 text(format!("{:.1}", r.per_k))
                     .w(56.0)
-                    .font(TextStyle::new(12.5, 400.0))
+                    .font(ui_text(s, 12.5, 400.0))
                     .color(palette.muted_color()),
             )
             .child(
                 text(format!("{:+.1}", r.keyness))
                     .w(78.0)
-                    .font(TextStyle::new(12.5, 400.0))
+                    .font(ui_text(s, 12.5, 400.0))
                     .color(if r.keyness >= 3.84 {
                         palette.green_color()
                     } else {
@@ -326,7 +325,7 @@ pub fn render_word_study(
             tr = tr.child(
                 text(top_codes(r))
                     .w(90.0)
-                    .font(TextStyle::new(11.5, 400.0))
+                    .font(ui_text(s, 11.5, 400.0))
                     .color(palette.muted_color())
                     .truncate(),
             );
@@ -368,7 +367,7 @@ fn render_detail_panel(
                 text("Select a word above to see its chapter distribution, Strong’s breakdown, and highlight it in the passage.")
                     .w_full()
                     .wrap()
-                    .font(TextStyle::new(12.5, 400.0))
+                    .font(ui_text(s, 12.5, 400.0))
                     .color(palette.muted_color()),
             );
     };
@@ -389,7 +388,7 @@ fn render_detail_panel(
                 .gap(2.0)
                 .child(
                     text(title)
-                        .font(TextStyle::new(14.0, 600.0))
+                        .font(ui_text(s, 14.0, 600.0))
                         .color(palette.fg()),
                 )
                 .child(
@@ -397,14 +396,14 @@ fn render_detail_panel(
                         "{} occurrences · {:.1} per 1,000 · {:+.1} keyness",
                         d.row.count, d.row.per_k, d.row.keyness
                     ))
-                    .font(TextStyle::new(12.0, 400.0))
+                    .font(ui_text(s, 12.0, 400.0))
                     .color(palette.muted_color()),
                 ),
         )
         .child(
             Button::new("Find in Search")
                 .variant(ButtonVariant::Neutral)
-                .control_size(ControlSize::Mini)
+                .control_size(ControlSize::Small)
                 .on_press(move |s: &mut AppState| {
                     s.open_search_with_query(&search_key, !is_guest);
                 })
@@ -449,7 +448,7 @@ fn render_detail_panel(
             chips = chips.child(
                 Button::new(format!("{word} ({cnt})"))
                     .variant(ButtonVariant::Neutral)
-                    .control_size(ControlSize::Mini)
+                    .control_size(ControlSize::Small)
                     .on_press(move |s: &mut AppState| s.open_search_with_query(&w, !is_guest))
                     .build(kit),
             );
@@ -464,7 +463,7 @@ fn render_detail_panel(
                 };
                 chips = chips.child(
                     text(lbl)
-                        .font(TextStyle::new(11.5, 400.0))
+                        .font(ui_text(s, 11.5, 400.0))
                         .color(palette.muted_color()),
                 );
             } else {
@@ -477,7 +476,7 @@ fn render_detail_panel(
                 chips = chips.child(
                     Button::new(lbl)
                         .variant(ButtonVariant::Neutral)
-                        .control_size(ControlSize::Mini)
+                        .control_size(ControlSize::Small)
                         .on_press(move |s: &mut AppState| {
                             s.open_search_with_query(&code_str, !is_guest);
                         })
@@ -508,7 +507,7 @@ fn render_detail_panel(
             .join(", ");
         panel = panel.child(
             text(format!("Forms: {forms_text}"))
-                .font(TextStyle::new(11.5, 400.0))
+                .font(ui_text(s, 11.5, 400.0))
                 .color(palette.muted_color()),
         );
     }

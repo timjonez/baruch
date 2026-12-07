@@ -6,8 +6,7 @@ use crate::rich_text;
 use crate::state::AppState;
 use crate::theme::Palette;
 use crate::user_db;
-use crate::views::h_rule;
-use rune::tok::TextStyle;
+use crate::views::{h_rule, ui_text};
 use rune::{El, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
@@ -28,7 +27,7 @@ pub fn render_bookmarks(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                 .child(
                     text("Bookmarks")
                         .font(
-                            TextStyle::new(20.0, 600.0)
+                            ui_text(s, 20.0, 600.0)
                                 .family(rich_text::SERIF_FAMILY),
                         )
                         .color(palette.fg()),
@@ -51,7 +50,7 @@ pub fn render_bookmarks(s: &AppState, palette: &Palette, kit: &Kit) -> El {
     if s.bookmarks_cache.is_empty() {
         inner = inner.child(
             text("No bookmarks yet. Press Ctrl+D or right-click any verse to bookmark it.")
-                .font(TextStyle::new(13.5, 400.0))
+                .font(ui_text(s, 13.5, 400.0))
                 .color(palette.muted_color()),
         );
     } else {
@@ -82,14 +81,14 @@ pub fn render_bookmarks(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                             .gap(4.0)
                             .child(
                                 text(title)
-                                    .font(TextStyle::new(13.5, 600.0))
+                                    .font(ui_text(s, 13.5, 600.0))
                                     .color(palette.accent_color()),
                             )
                             .child(
                                 text(quote)
                                     .w_full()
                                     .wrap()
-                                    .font(TextStyle::new(13.0, 400.0).lh(19.0))
+                                    .font(ui_text(s, 13.0, 400.0).lh((19.0 * s.ui_scale()).round()))
                                     .color(palette.fg()),
                             ),
                     )
@@ -131,7 +130,7 @@ pub fn render_notes(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                 .child(
                     text("Study Notes")
                         .font(
-                            TextStyle::new(20.0, 600.0)
+                            ui_text(s, 20.0, 600.0)
                                 .family(rich_text::SERIF_FAMILY),
                         )
                         .color(palette.fg()),
@@ -154,7 +153,7 @@ pub fn render_notes(s: &AppState, palette: &Palette, kit: &Kit) -> El {
     if s.notes_cache.is_empty() {
         inner = inner.child(
             text("No notes yet. Press Ctrl+Shift+N or right-click any verse to add a note.")
-                .font(TextStyle::new(13.5, 400.0))
+                .font(ui_text(s, 13.5, 400.0))
                 .color(palette.muted_color()),
         );
     } else {
@@ -178,7 +177,7 @@ pub fn render_notes(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                             .center_y()
                             .child(
                                 text(title)
-                                    .font(TextStyle::new(13.5, 600.0))
+                                    .font(ui_text(s, 13.5, 600.0))
                                     .color(palette.accent_color()),
                             )
                             .child(
@@ -187,7 +186,7 @@ pub fn render_notes(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                                     .child(
                                         Button::new("Open verse")
                                             .variant(ButtonVariant::Ghost)
-                                            .control_size(ControlSize::Mini)
+                                            .control_size(ControlSize::Small)
                                             .on_press(move |s: &mut AppState| {
                                                 s.navigate_to(at, true);
                                             })
@@ -209,7 +208,7 @@ pub fn render_notes(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                         text(note.text.clone())
                             .w_full()
                             .wrap()
-                            .font(TextStyle::new(13.5, 400.0).lh(20.0))
+                            .font(ui_text(s, 13.5, 400.0).lh((20.0 * s.ui_scale()).round()))
                             .color(palette.fg()),
                     ),
             );

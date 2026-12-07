@@ -8,14 +8,15 @@ use crate::tsk_parse;
 use crate::user_db::VerseMarks;
 use bible_app_db::Book;
 use rune::tok::{Family, TextStyle};
-use rune::{El, Link, LinkPaint, PointerPress, Span, Tx, text};
+use rune::{Direction, El, Link, LinkPaint, PointerPress, Span, Tx, text};
 use std::collections::HashMap;
 use std::ops::Range;
 
 /// Cross-platform book serif stack used for KJV chapters, Matthew Henry, Treasury,
 /// and Library articles.
-pub const SERIF_FAMILY: Family =
-    Family::Named("Georgia, 'Liberation Serif', 'Noto Serif', 'Times New Roman', serif");
+pub const SERIF_FAMILY: Family = Family::Named(
+    "\"Literata\", \"Source Serif 4\", \"Noto Serif\", \"Georgia\", \"Liberation Serif\", serif",
+);
 
 pub fn serif_style(font_size: i32) -> TextStyle {
     // Match 96-DPI CSS pt scaling (~1.28x) so 14pt renders as comfortable book prose.
@@ -295,6 +296,7 @@ pub fn render_cited_text<S: 'static>(
 
     let mut el = text(body.to_owned())
         .key(key.to_owned())
+        .dir(Direction::Ltr)
         .w_full()
         .wrap()
         .font(style)
@@ -317,6 +319,7 @@ pub fn render_search_snippet(
     raw: &str,
     tokens: &[String],
     match_case: bool,
+    ui_scale: f32,
     palette: &Palette,
 ) -> El {
     let (no_notes, _) = layout::split_notes(raw);
@@ -349,7 +352,12 @@ pub fn render_search_snippet(
             while let Some(rel) = hay[from..].find(&needle) {
                 let start = from + rel;
                 let end = start + needle.len();
-                if clean.is_char_boundary(start) && clean.is_char_boundary(end) {
+                let at_word_start = start == 0
+                    || !clean[..start]
+                        .chars()
+                        .next_back()
+                        .is_some_and(char::is_alphanumeric);
+                if at_word_start && clean.is_char_boundary(start) && clean.is_char_boundary(end) {
                     spans.push(
                         Span::new(start, end)
                             .weight(700.0)
@@ -365,7 +373,10 @@ pub fn render_search_snippet(
         .key(key.to_owned())
         .w_full()
         .wrap()
-        .font(TextStyle::new(13.0, 400.0).lh(19.5))
+        .font(
+            TextStyle::new((13.0 * ui_scale).round(), 400.0)
+                .lh((19.5 * ui_scale).round()),
+        )
         .color(palette.fg())
         .spans(spans)
 }

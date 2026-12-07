@@ -331,6 +331,9 @@ pub struct AppState {
     pub theme_override: Option<bool>,
     pub overlay: Overlay,
     pub popover_drag: [f32; 2],
+    pub drag_start_col_w: f32,
+    pub drag_start_popover: [f32; 2],
+    pub drag_start_split: f32,
     pub toast: Option<String>,
     pub bookmarks_cache: Vec<Bookmark>,
     pub notes_cache: Vec<Note>,
@@ -351,6 +354,13 @@ impl AppState {
                         if !mods.iter().any(|m| m.id == l.id) {
                             mods.push(l);
                         }
+                    }
+                    if !mods.iter().any(|m| m.id == db::STRONGS_MODULE) {
+                        mods.push(db::DictModule {
+                            id: db::STRONGS_MODULE.to_string(),
+                            title: "Strong's Concordance".to_string(),
+                            kind: "lexicon".to_string(),
+                        });
                     }
                     (Some(Rc::new(conn)), None, books, mods)
                 }
@@ -392,6 +402,9 @@ impl AppState {
             theme_override: None,
             overlay: Overlay::None,
             popover_drag: [0.0, 0.0],
+            drag_start_col_w: 0.0,
+            drag_start_popover: [0.0, 0.0],
+            drag_start_split: 0.56,
             toast: None,
             bookmarks_cache: Vec::new(),
             notes_cache: Vec::new(),
@@ -685,8 +698,10 @@ impl AppState {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
         let mut guest = Tab::new(id, kind);
-        if let Some(m) = self.dict_modules.first() {
-            guest.library.module = m.id.clone();
+        if !matches!(guest.kind, TabKind::Library { ref module, .. } if !module.is_empty()) {
+            if let Some(m) = self.dict_modules.first() {
+                guest.library.module = m.id.clone();
+            }
         }
         guest.search.mode = match self.config.search_mode {
             1 => MatchMode::AllWords,
@@ -702,6 +717,7 @@ impl AppState {
 
     pub fn close_guest(&mut self) {
         self.current_tab_mut().guest = None;
+        self.current_tab_mut().highlight_ranges.clear();
     }
 
     /// Promote the side-by-side right pane to its own top-level tab.
@@ -709,15 +725,24 @@ impl AppState {
         let Some(guest) = self.current_tab_mut().guest.take() else {
             return;
         };
+        self.current_tab_mut().highlight_ranges.clear();
         self.tabs.push(*guest);
         self.active_tab = self.tabs.len() - 1;
         self.ensure_active_loaded();
     }
 
     pub fn open_search_with_query(&mut self, query: &str, beside: bool) {
-        let mut tab_kind = TabKind::Search;
-        let _ = &mut tab_kind;
         if beside && !self.current_tab().kind.is_blank() && !self.current_tab().kind.is_search() {
+            let already_search = matches!(
+                self.current_tab().guest.as_deref().map(|g| &g.kind),
+                Some(TabKind::Search)
+            );
+            if already_search && query.is_empty() {
+                if let Some(g) = self.current_tab_mut().guest.as_deref_mut() {
+                    g.search.query.focused = true;
+                }
+                return;
+            }
             self.open_beside(TabKind::Search);
             if let Some(g) = &mut self.current_tab_mut().guest {
                 g.search.query = TextEdit::new(query);
@@ -728,9 +753,11 @@ impl AppState {
             if !self.current_tab().kind.is_search() {
                 self.open_in_current_or_new_tab(TabKind::Search);
             }
-            self.current_tab_mut().search.query = TextEdit::new(query);
+            if !query.is_empty() || self.current_tab().search.query.text.is_empty() {
+                self.current_tab_mut().search.query = TextEdit::new(query);
+                self.run_search(false);
+            }
             self.current_tab_mut().search.query.focused = true;
-            self.run_search(false);
         }
     }
 
@@ -776,16 +803,18 @@ impl AppState {
             (raw.clone(), None)
         };
 
-        // Check for Strong's code query like "H430" or "G2316"
-        if let Some((num, lang)) = db::parse_strongs_code(&query_text) {
-            let code = format!("{lang}{num}");
-            let total = db::strongs_occurrence_count(&db, &code).unwrap_or(0);
-            let occs = db::strongs_occurrences(&db, &code, 200).unwrap_or_default();
-            tab.search.strongs_code = Some(code);
-            tab.search.strongs_total = total;
-            tab.search.strongs_hits = occs;
-            tab.search.total = total as i64;
-            return;
+        // Check for Strong's code query like "H430" or "G2316" in KJV scope
+        if tab.search.scope == SearchScope::Kjv {
+            if let Some((num, lang)) = db::parse_strongs_code(&query_text) {
+                let code = format!("{lang}{num}");
+                let total = db::strongs_occurrence_count(&db, &code).unwrap_or(0);
+                let occs = db::strongs_occurrences(&db, &code, 200).unwrap_or_default();
+                tab.search.strongs_code = Some(code);
+                tab.search.strongs_total = total;
+                tab.search.strongs_hits = occs;
+                tab.search.total = total as i64;
+                return;
+            }
         }
 
         // Notes scope uses user_db
@@ -1135,6 +1164,67 @@ impl AppState {
         self.close_overlay();
     }
 
+    pub fn open_strongs_beside(&mut self, code: &str) {
+        self.open_beside(TabKind::Library {
+            module: db::STRONGS_MODULE.to_string(),
+            headword: Some(code.to_string()),
+        });
+    }
+
+    pub fn open_strongs_in_library(&mut self, code: &str, for_guest: bool) {
+        let Some(db) = self.db.clone() else { return };
+        let hit = query_library_hits(&db, db::STRONGS_MODULE, code)
+            .into_iter()
+            .find(|h| h.headword.eq_ignore_ascii_case(code))
+            .or_else(|| query_library_hits(&db, db::STRONGS_MODULE, code).into_iter().next());
+        let Some(h) = hit else { return };
+        self.open_library_entry(db::STRONGS_MODULE, h.i, for_guest);
+    }
+
+    pub fn lookup_strongs_in_popover(&mut self, code: &str) {
+        let Some(db) = self.db.clone() else { return };
+        let Ok(Some(def)) = db::lookup_strongs(&db, code) else {
+            return;
+        };
+        let count = db::strongs_occurrence_count(&db, code).unwrap_or(0);
+        let defs = vec![def];
+        let lexicons = db::lookup_lexicons_for_defs(&db, &defs).unwrap_or_default();
+
+        let mut sources = vec![WordSourceTab {
+            id: "strongs".into(),
+            label: "Strong's".into(),
+            kind: WordSourceKind::Strongs {
+                defs,
+                counts: vec![count],
+            },
+        }];
+        let mut lex_by_mod: Vec<(String, Vec<DictEntry>)> = Vec::new();
+        for entry in lexicons {
+            if let Some((_, list)) = lex_by_mod.iter_mut().find(|(m, _)| *m == entry.module) {
+                list.push(entry);
+            } else {
+                lex_by_mod.push((entry.module.clone(), vec![entry]));
+            }
+        }
+        for (module, entries) in lex_by_mod {
+            let label = match module.as_str() {
+                "BDB" => "BDB Hebrew".into(),
+                "THAYER" => "Thayer Greek".into(),
+                other => other.to_string(),
+            };
+            sources.push(WordSourceTab {
+                id: module,
+                label,
+                kind: WordSourceKind::Lexicon { entries },
+            });
+        }
+        if let Overlay::WordLookup(wl) = &mut self.overlay {
+            wl.word = code.to_string();
+            wl.sources = sources;
+            wl.active_source = 0;
+        }
+    }
+
     pub fn open_word_lookup(&mut self, word_idx: usize, rect: Option<[f32; 4]>) {
         let Some(db) = self.db.clone() else { return };
         let (word_text, codes) = {
@@ -1419,6 +1509,11 @@ impl AppState {
         }
     }
 
+    pub fn ui_scale(&self) -> f32 {
+        self.config.font_size.clamp(layout::MIN_FONT, layout::MAX_FONT) as f32
+            / layout::DEFAULT_FONT as f32
+    }
+
     pub fn select_library_module(&mut self, module: &str, for_guest: bool) {
         let Some(db) = self.db.clone() else { return };
         let tab = if for_guest {
@@ -1462,7 +1557,7 @@ impl AppState {
 
     pub fn open_library_entry(&mut self, module: &str, i: i32, for_guest: bool) {
         let Some(db) = self.db.clone() else { return };
-        let entry = if module == "STRONGS" {
+        let entry = if module == db::STRONGS_MODULE {
             db::get_strongs_entry(&db, i).ok().flatten()
         } else {
             db::get_entry(&db, module, i).ok().flatten()
@@ -1504,7 +1599,7 @@ impl AppState {
             };
             (tab.library.module.clone(), i)
         };
-        let next = if module == "STRONGS" {
+        let next = if module == db::STRONGS_MODULE {
             db::adjacent_strongs(&db, cur_i, forward).ok().flatten()
         } else {
             db::adjacent_entry(&db, &module, cur_i, forward)
@@ -1585,7 +1680,7 @@ impl AppState {
 }
 
 fn query_library_hits(db: &Connection, module: &str, q: &str) -> Vec<DictHit> {
-    if module == "STRONGS" {
+    if module == db::STRONGS_MODULE {
         db::search_strongs(db, q, 120).unwrap_or_default()
     } else if !module.is_empty() {
         db::search_entries(db, module, q, 120).unwrap_or_default()
@@ -1712,7 +1807,7 @@ fn load_single_tab(
                 };
             }
         }
-        TabKind::Library { module, .. } => {
+        TabKind::Library { module, headword } => {
             let m = if module.is_empty() {
                 if tab.library.module.is_empty() {
                     default_module.to_string()
@@ -1725,6 +1820,26 @@ fn load_single_tab(
             if tab.library.module != m || tab.library.hits.is_empty() {
                 tab.library.module = m.clone();
                 tab.library.hits = query_library_hits(db, &m, &tab.library.filter.text);
+            }
+            if let Some(hw) = headword {
+                if tab.library.entry_headword.as_deref() != Some(hw.as_str()) {
+                    let hit = query_library_hits(db, &m, hw)
+                        .into_iter()
+                        .find(|h| h.headword.eq_ignore_ascii_case(hw))
+                        .or_else(|| query_library_hits(db, &m, hw).into_iter().next());
+                    if let Some(h) = hit {
+                        let entry = if m == db::STRONGS_MODULE {
+                            db::get_strongs_entry(db, h.i).ok().flatten()
+                        } else {
+                            db::get_entry(db, &m, h.i).ok().flatten()
+                        };
+                        if let Some((ehw, body)) = entry {
+                            tab.library.entry_index = Some(h.i);
+                            tab.library.entry_headword = Some(ehw);
+                            tab.library.entry_body = Some(body);
+                        }
+                    }
+                }
             }
         }
         TabKind::WordStudy { range, .. } => {

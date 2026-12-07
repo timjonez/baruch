@@ -6,8 +6,8 @@ use crate::icons;
 use crate::rich_text;
 use crate::state::{AppState, Overlay, Tab};
 use crate::theme::Palette;
-use crate::views::{h_rule, overlays, passage, v_rule};
-use rune::tok::TextStyle;
+use crate::views::{h_rule, overlays, passage, ui_text, v_rule};
+use bible_app_db as db;
 use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
 
@@ -51,7 +51,7 @@ pub fn render_library(
                 .child(
                     Button::new("Prev")
                         .variant(ButtonVariant::Ghost)
-                        .control_size(ControlSize::Mini)
+                        .control_size(ControlSize::Small)
                         .icon(&icons::CHEVRON_LEFT)
                         .disabled(lib.entry_index.is_none())
                         .on_press(move |s: &mut AppState| {
@@ -62,7 +62,7 @@ pub fn render_library(
                 .child(
                     Button::new("Next")
                         .variant(ButtonVariant::Ghost)
-                        .control_size(ControlSize::Mini)
+                        .control_size(ControlSize::Small)
                         .icon(&icons::CHEVRON_RIGHT)
                         .disabled(lib.entry_index.is_none())
                         .on_press(move |s: &mut AppState| {
@@ -118,7 +118,7 @@ pub fn render_library(
                 })
                 .child(
                     text(hit.headword.clone())
-                        .font(TextStyle::new(13.0, if active { 600.0 } else { 400.0 }))
+                        .font(ui_text(s, 13.0, if active { 600.0 } else { 400.0 }))
                         .color(if active {
                             palette.accent_color()
                         } else {
@@ -138,7 +138,14 @@ pub fn render_library(
 
     let col_w = s.effective_column_width();
     let article = if let (Some(hw), Some(body)) = (&lib.entry_headword, &lib.entry_body) {
-        let inner = col()
+        let is_strongs = lib.module == db::STRONGS_MODULE;
+        let (body_text, see_codes) = if is_strongs {
+            let lang = if hw.starts_with(['G', 'g']) { "G" } else { "H" };
+            overlays::split_see_also(body, lang)
+        } else {
+            (body.clone(), Vec::new())
+        };
+        let mut inner = col()
             .w_full()
             .max_w(col_w)
             .px(24.0)
@@ -149,19 +156,19 @@ pub fn render_library(
                     .gap(2.0)
                     .child(
                         text(hw.clone())
-                            .font(TextStyle::new(20.0, 600.0).family(rich_text::SERIF_FAMILY))
+                            .font(ui_text(s, 20.0, 600.0).family(rich_text::SERIF_FAMILY))
                             .color(palette.fg()),
                     )
                     .child(
                         text(active_mod_title)
-                            .font(TextStyle::new(12.0, 500.0))
+                            .font(ui_text(s, 12.0, 500.0))
                             .color(palette.muted_color()),
                     ),
             )
             .child(h_rule(palette))
             .child(rich_text::render_cited_text(
                 &format!("lib-body-{}-{}", tab.id, lib.entry_index.unwrap_or(0)),
-                body,
+                &body_text,
                 &s.books,
                 s.config.font_size,
                 palette,
@@ -169,6 +176,28 @@ pub fn render_library(
                 overlays::handle_cite_click,
                 overlays::handle_cite_secondary,
             ));
+
+        if !see_codes.is_empty() {
+            let mut see_row = row().gap(6.0).wrap().center_y().child(
+                text("See also")
+                    .font(ui_text(s, 12.5, 500.0))
+                    .color(palette.muted_color()),
+            );
+            for (j, see_code) in see_codes.into_iter().enumerate() {
+                let target = see_code.clone();
+                see_row = see_row.child(
+                    Button::new(see_code)
+                        .variant(ButtonVariant::Ghost)
+                        .control_size(ControlSize::Small)
+                        .on_press(move |s: &mut AppState| {
+                            s.open_strongs_in_library(&target, is_guest);
+                        })
+                        .build(kit)
+                        .key(format!("lib-see-{}-{j}", tab.id)),
+                );
+            }
+            inner = inner.child(see_row);
+        }
 
         let mut lib_row = row().w_full().justify_center().items_stretch();
         if !is_guest {
@@ -197,14 +226,14 @@ pub fn render_library(
             .gap(8.0)
             .child(
                 text("Library")
-                    .font(TextStyle::new(22.0, 600.0).family(rich_text::SERIF_FAMILY))
+                    .font(ui_text(s, 22.0, 600.0).family(rich_text::SERIF_FAMILY))
                     .color(palette.fg()),
             )
             .child(
                 text("Pick a dictionary, lexicon, or topical work above and choose an entry on the left.")
                     .w_full()
                     .wrap()
-                    .font(TextStyle::new(13.5, 400.0))
+                    .font(ui_text(s, 13.5, 400.0))
                     .color(palette.muted_color()),
             )
     };

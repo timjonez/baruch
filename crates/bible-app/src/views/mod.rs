@@ -14,7 +14,7 @@ use crate::state::{AppState, Overlay, Tab};
 use crate::theme::Palette;
 use crate::workspace::TabKind;
 use rune::tok::TextStyle;
-use rune::{Cx, El, Tx, col, el, row, text};
+use rune::{Cursor, Cx, El, Phase, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 pub fn h_rule(palette: &Palette) -> El {
@@ -25,9 +25,13 @@ pub fn v_rule(palette: &Palette) -> El {
     el().w(1.0).h_full().fill(palette.border_color())
 }
 
+pub fn ui_text(s: &AppState, size: f32, weight: f32) -> TextStyle {
+    TextStyle::new((size * s.ui_scale()).round(), weight)
+}
+
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let palette = Palette::resolve(cx.system_dark(), s.theme_override);
-    let kit = palette.to_kit();
+    let kit = palette.to_kit_scaled(s.ui_scale());
 
     if let Some(err) = &s.db_error {
         return db_error_view(err, &palette, &kit);
@@ -49,11 +53,30 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     if let Some(msg) = &s.toast {
         root = root
             .child(h_rule(&palette))
-            .child(render_toast(msg, &palette, &kit));
+            .child(render_toast(s, msg, &palette, &kit));
     }
 
     if !matches!(s.overlay, Overlay::None) {
-        root = root.child(overlays::render_overlay(s, &palette, &kit, win_size));
+        let picker_anchor = match &s.overlay {
+            Overlay::BookPicker { for_guest, .. } => cx.window_layout(if *for_guest {
+                "book-picker-btn-guest"
+            } else {
+                "book-picker-btn"
+            }),
+            Overlay::ChapterPicker { for_guest, .. } => cx.window_layout(if *for_guest {
+                "chapter-picker-btn-guest"
+            } else {
+                "chapter-picker-btn"
+            }),
+            _ => None,
+        };
+        root = root.child(overlays::render_overlay(
+            s,
+            &palette,
+            &kit,
+            win_size,
+            picker_anchor,
+        ));
     }
 
     root
@@ -121,7 +144,7 @@ fn render_header_bar(s: &AppState, palette: &Palette, kit: &Kit) -> El {
             .on_press(move |s: &mut AppState| s.switch_tab(idx))
             .child(
                 text(title)
-                    .font(TextStyle::new(13.0, if active { 600.0 } else { 400.0 }))
+                    .font(ui_text(s, 13.0, if active { 600.0 } else { 400.0 }))
                     .color(tab_fg)
                     .max_w(190.0)
                     .truncate(),
@@ -202,30 +225,44 @@ fn render_workspace(s: &AppState, win_w: f32, palette: &Palette, kit: &Kit) -> E
     }
 
     let guest = tab.guest.as_deref().unwrap();
-    let left_weight = s.split_ratio.clamp(0.28, 0.75);
-    let right_weight = (1.0 - left_weight).max(0.25);
+    let divider_w = 9.0;
+    let avail = (win_w - divider_w).max(540.0);
+    let ratio = s.split_ratio.clamp(0.25, 0.78);
+    let left_w = (avail * ratio).clamp(260.0, (avail - 280.0).max(260.0));
 
     let left_pane = col()
         .key("split-left")
-        .grow(left_weight)
+        .w(left_w)
         .min_w(260.0)
         .min_h(0.0)
         .h_full()
         .child(render_tab_content(s, tab, false, true, palette, kit));
 
-    let divider = el()
+    let divider = row()
         .key("split-divider")
-        .w(5.0)
+        .w(divider_w)
         .h_full()
-        .fill(palette.border_color())
-        .on_drag(move |s: &mut AppState, drag, _: &mut Tx| {
-            let delta = drag.dx / win_w.max(600.0);
-            s.split_ratio = (s.split_ratio + delta).clamp(0.30, 0.72);
-        });
+        .justify_center()
+        .hover_group()
+        .cursor(Cursor::ResizeEw)
+        .help("Drag to resize panes")
+        .on_drag(move |s: &mut AppState, drag, _: &mut Tx| match drag.phase {
+            Phase::Down => s.drag_start_split = s.split_ratio,
+            Phase::Move | Phase::Up => {
+                let delta = drag.dx / avail;
+                s.split_ratio = (s.drag_start_split + delta).clamp(0.25, 0.78);
+            }
+        })
+        .child(
+            el().w(1.0)
+                .h_full()
+                .fill(palette.border_color())
+                .group_fill(palette.accent_color()),
+        );
 
     let right_pane = col()
         .key("split-right")
-        .grow(right_weight)
+        .grow(1.0)
         .min_w(280.0)
         .min_h(0.0)
         .h_full()
@@ -261,7 +298,7 @@ fn render_guest_header(s: &AppState, guest: &Tab, palette: &Palette, kit: &Kit) 
                 } else {
                     ButtonVariant::Ghost
                 })
-                .control_size(ControlSize::Mini)
+                .control_size(ControlSize::Small)
                 .on_press(|s: &mut AppState| s.toggle_follow(true))
                 .build(kit)
                 .key("guest-follow-btn"),
@@ -271,7 +308,7 @@ fn render_guest_header(s: &AppState, guest: &Tab, palette: &Palette, kit: &Kit) 
         .child(
             Button::new("Move to tab")
                 .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Mini)
+                .control_size(ControlSize::Small)
                 .on_press(|s: &mut AppState| s.move_guest_to_tab())
                 .build(kit)
                 .key("guest-move-tab"),
@@ -296,7 +333,7 @@ fn render_guest_header(s: &AppState, guest: &Tab, palette: &Palette, kit: &Kit) 
         .fill(palette.header_color())
         .child(
             text(title)
-                .font(TextStyle::new(13.0, 600.0))
+                .font(ui_text(s, 13.0, 600.0))
                 .color(palette.fg())
                 .truncate(),
         )
@@ -333,7 +370,7 @@ fn render_tab_content(
     }
 }
 
-fn render_toast(msg: &str, palette: &Palette, kit: &Kit) -> El {
+fn render_toast(s: &AppState, msg: &str, palette: &Palette, kit: &Kit) -> El {
     row()
         .key("toast-bar")
         .w_full()
@@ -344,7 +381,7 @@ fn render_toast(msg: &str, palette: &Palette, kit: &Kit) -> El {
         .fill(palette.elevated_color())
         .child(
             text(msg.to_owned())
-                .font(TextStyle::new(12.5, 500.0))
+                .font(ui_text(s, 12.5, 500.0))
                 .color(palette.fg()),
         )
         .child(

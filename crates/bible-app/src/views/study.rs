@@ -6,9 +6,8 @@ use crate::nav::{self, Ref};
 use crate::rich_text;
 use crate::state::{AppState, Tab};
 use crate::theme::Palette;
-use crate::views::{h_rule, overlays, passage};
+use crate::views::{h_rule, overlays, passage, ui_text};
 use crate::workspace::TabKind;
-use rune::tok::TextStyle;
 use rune::{El, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextArea};
 
@@ -90,7 +89,7 @@ fn render_commentary_sections(
         .child(
             text(title.to_owned())
                 .font(
-                    TextStyle::new(17.0, 600.0)
+                    ui_text(s, 17.0, 600.0)
                         .family(rich_text::SERIF_FAMILY),
                 )
                 .color(palette.fg()),
@@ -103,7 +102,7 @@ fn render_commentary_sections(
                 .child(
                     Button::new("Prev")
                         .variant(ButtonVariant::Ghost)
-                        .control_size(ControlSize::Mini)
+                        .control_size(ControlSize::Small)
                         .icon(&icons::CHEVRON_LEFT)
                         .on_press(move |s: &mut AppState| step_study_chapter(s, is_guest, false))
                         .build(kit),
@@ -111,7 +110,7 @@ fn render_commentary_sections(
                 .child(
                     Button::new("Next")
                         .variant(ButtonVariant::Ghost)
-                        .control_size(ControlSize::Mini)
+                        .control_size(ControlSize::Small)
                         .icon(&icons::CHEVRON_RIGHT)
                         .on_press(move |s: &mut AppState| step_study_chapter(s, is_guest, true))
                         .build(kit),
@@ -123,7 +122,7 @@ fn render_commentary_sections(
     if sections.is_empty() {
         inner = inner.child(
             text(empty_msg.to_owned())
-                .font(TextStyle::new(13.5, 400.0))
+                .font(ui_text(s, 13.5, 400.0))
                 .color(palette.muted_color()),
         );
     } else {
@@ -137,7 +136,7 @@ fn render_commentary_sections(
                     .pb(10.0)
                     .child(
                         text(heading.clone())
-                            .font(TextStyle::new(13.5, 600.0))
+                            .font(ui_text(s, 13.5, 600.0))
                             .color(if is_current {
                                 palette.accent_color()
                             } else {
@@ -257,7 +256,7 @@ pub fn render_note_editor(
                 .child(
                     text(format!("Note · {title}"))
                         .font(
-                            TextStyle::new(17.0, 600.0)
+                            ui_text(s, 17.0, 600.0)
                                 .family(rich_text::SERIF_FAMILY),
                         )
                         .color(palette.fg()),
@@ -268,7 +267,7 @@ pub fn render_note_editor(
                         .child(
                             Button::new("Save")
                                 .variant(ButtonVariant::Contrast)
-                                .control_size(ControlSize::Mini)
+                                .control_size(ControlSize::Small)
                                 .on_press(move |s: &mut AppState| {
                                     s.save_active_note(is_guest);
                                     s.set_toast(format!("Saved note for {toast_title}"));
@@ -278,7 +277,7 @@ pub fn render_note_editor(
                         .child(
                             Button::new("Open verse")
                                 .variant(ButtonVariant::Ghost)
-                                .control_size(ControlSize::Mini)
+                                .control_size(ControlSize::Small)
                                 .on_press(move |s: &mut AppState| {
                                     s.navigate_to(at, true);
                                 })
