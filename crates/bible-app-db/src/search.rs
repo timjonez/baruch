@@ -1453,7 +1453,24 @@ fn window_snippet_with_case(
         flat.to_lowercase()
     };
     let mut at = 0usize;
-    for token in tokens {
+    // Center on the whole phrase when it appears, not the first common word
+    // ("the church" should not window around an earlier "the").
+    let phrase = tokens
+        .iter()
+        .filter(|t| !t.is_empty())
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let phrase_at = (tokens.len() > 1)
+        .then(|| {
+            if match_case {
+                flat.find(&phrase)
+            } else {
+                haystack.find(&phrase.to_lowercase())
+            }
+        })
+        .flatten();
+    for token in tokens.iter().filter(|_| phrase_at.is_none()) {
         let needle = if match_case {
             token.clone()
         } else {
@@ -1475,6 +1492,9 @@ fn window_snippet_with_case(
             at = pos;
             break;
         }
+    }
+    if let Some(pos) = phrase_at {
+        at = pos;
     }
     let start = at.saturating_sub(width / 3);
     let start = floor_char(&flat, start);
@@ -2370,6 +2390,20 @@ mod tests {
             80,
         );
         assert!(snippet.to_lowercase().contains("earth"), "{snippet}");
+    }
+
+    #[test]
+    fn snippet_centers_on_the_phrase_not_its_first_word() {
+        let filler = "the world ".repeat(30);
+        let text = format!("{filler}and now the church in a family");
+        let tokens = ["the".to_string(), "church".to_string()];
+        let snippet = window_snippet(&text, &tokens, 80);
+        assert!(snippet.contains("the church"), "{snippet}");
+        let snippet = window_snippet_with_case(&text, &tokens, 80, true);
+        assert!(snippet.contains("the church"), "{snippet}");
+        // Without the phrase it still falls back to the first word.
+        let snippet = window_snippet("the world only", &tokens, 80);
+        assert!(snippet.contains("the world"), "{snippet}");
     }
 
     #[test]

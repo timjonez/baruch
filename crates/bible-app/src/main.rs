@@ -2,6 +2,7 @@
 
 mod config;
 mod fonts;
+mod highlight;
 mod history;
 mod icons;
 mod layout;
@@ -292,6 +293,65 @@ mod headless_tests {
     }
 
     #[test]
+    fn exact_phrase_commentary_hits_show_and_highlight_the_phrase() {
+        let mut rt = make_runtime();
+        rt.state.open_in_current_or_new_tab(TabKind::Search);
+        {
+            let st = &mut rt.state.current_tab_mut().search;
+            st.query = TextEdit::new("the church");
+            st.scope = bible_app_db::SearchScope::Commentary;
+            st.mode = bible_app_db::MatchMode::ExactWord;
+            st.match_case = true;
+        }
+        rt.state.run_search(false);
+        let st = &rt.state.current_tab().search;
+        assert!(!st.hits.is_empty());
+        for hit in &st.hits {
+            let found: Vec<_> = st.highlight.find(&hit.snippet).into_iter().map(|r| &hit.snippet[r]).collect();
+            assert!(
+                !found.is_empty() && found.iter().all(|m| *m == "the church"),
+                "{} {:?}: {found:?} in {}",
+                hit.module,
+                hit.verse,
+                hit.snippet
+            );
+        }
+    }
+
+    #[test]
+    fn side_search_highlights_match_the_mode_in_the_passage() {
+        let mut rt = make_runtime();
+        rt.state.navigate_to(Ref { book: 1, chapter: 4, verse: 1 }, false);
+        rt.state.open_search_with_query("eve", true);
+        let passage_words = |s: &AppState| -> Vec<String> {
+            let tab = s.current_tab();
+            let text: Vec<char> = tab.chapter.as_ref().unwrap().layout.text.chars().collect();
+            tab.highlight_ranges
+                .iter()
+                .map(|&(a, b)| text[a as usize..b as usize].iter().collect())
+                .collect()
+        };
+
+        // Exact word: only "Eve" (4:1), never every / whosoever / sevenfold.
+        rt.state.current_tab_mut().guest.as_deref_mut().unwrap().search.mode =
+            bible_app_db::MatchMode::ExactWord;
+        rt.state.run_search(true);
+        assert_eq!(passage_words(&rt.state), ["Eve"]);
+
+        // Still right after stepping to another chapter and back.
+        rt.state.step_chapter(true);
+        rt.state.step_chapter(false);
+        assert_eq!(passage_words(&rt.state), ["Eve"]);
+
+        // Contains highlights inside words, matching what Contains finds.
+        rt.state.current_tab_mut().guest.as_deref_mut().unwrap().search.mode =
+            bible_app_db::MatchMode::Phrase;
+        rt.state.run_search(true);
+        let words = passage_words(&rt.state);
+        assert!(words.len() > 1 && words.iter().all(|w| w.eq_ignore_ascii_case("eve")), "{words:?}");
+    }
+
+    #[test]
     fn typed_search_waits_for_a_pause() {
         let mut rt = make_runtime();
         rt.state.open_in_current_or_new_tab(TabKind::Search);
@@ -312,7 +372,7 @@ mod headless_tests {
         assert!(ran);
         assert!(next.is_none());
         assert!(rt.state.current_tab().search.total > 0);
-        assert!(rt.state.current_tab().search.query_tokens.iter().any(|t| t.contains("church")));
+        assert!(!rt.state.current_tab().search.highlight.is_empty());
         assert!(!rt.state.run_due_searches(99.0).0);
 
         // Clearing the box clears results immediately.

@@ -1,6 +1,7 @@
 //! Full-text, Strong's, NEAR/N, and reference search view with book filter chips,
 //! grouped results by book/source, rich italic/bold snippets, pagination, and open-beside.
 
+use crate::highlight::HighlightQuery;
 use crate::nav::{self, Ref};
 use crate::rich_text;
 use crate::state::{AppState, SEARCH_DEBOUNCE, Tab};
@@ -254,8 +255,8 @@ pub fn render_search(
                         .color(palette.muted_color()),
                 );
             }
-            let occ_tokens = occurrence_tokens(occ);
-            let click_occ_tokens = occ_tokens.clone();
+            let occ_highlight = HighlightQuery::forms(&occurrence_tokens(occ));
+            let click_occ_highlight = occ_highlight.clone();
             let at = Ref {
                 book: occ.book,
                 chapter: occ.chapter,
@@ -279,7 +280,7 @@ pub fn render_search(
                     .on_press(move |s: &mut AppState| {
                         if is_guest {
                             s.navigate_to(at, true);
-                            s.highlight_tokens_in_passage(&click_occ_tokens, false);
+                            s.highlight_query_in_passage(&click_occ_highlight);
                         } else {
                             s.open_beside(TabKind::Passage { at });
                         }
@@ -295,8 +296,7 @@ pub fn render_search(
                             rich_text::render_search_snippet(
                                 &format!("strongs-snip-{idx}"),
                                 &occ.text,
-                                &occ_tokens,
-                                false,
+                                &occ_highlight,
                                 s.ui_scale(),
                                 palette,
                             ),
@@ -326,8 +326,7 @@ pub fn render_search(
         );
 
         let mut last_group = String::new();
-        let tokens = st.query_tokens.clone();
-        let match_case = st.match_case;
+        let highlight = &st.highlight;
 
         for (idx, hit) in st.hits.iter().enumerate() {
             let group = if st.scope == SearchScope::All {
@@ -375,9 +374,8 @@ pub fn render_search(
                 hit.headword.clone().unwrap_or_else(|| hit.title.clone())
             };
 
-            let hit_module = hit.module.clone();
-            let hit_hw = hit.headword.clone();
-            let click_tokens = tokens.clone();
+            let target = hit_target(hit, ref_opt);
+            let click_highlight = highlight.clone();
 
             results = results.child(
                 row()
@@ -394,25 +392,15 @@ pub fn render_search(
                         palette.bg()
                     })
                     .hover_fill(palette.hover_color())
-                    .on_press(move |s: &mut AppState| {
-                        if let Some(at) = ref_opt {
-                            if is_guest {
-                                s.navigate_to(at, true);
-                                s.highlight_tokens_in_passage(&click_tokens, match_case);
-                            } else {
-                                s.open_beside(TabKind::Passage { at });
-                            }
-                        } else {
-                            let kind = TabKind::Library {
-                                module: hit_module.clone(),
-                                headword: hit_hw.clone(),
-                            };
-                            if is_guest {
-                                s.new_tab(kind);
-                            } else {
-                                s.open_beside(kind);
-                            }
+                    .on_press(move |s: &mut AppState| match target.clone() {
+                        // A verse in a side Search pane moves the host passage and
+                        // marks the match there.
+                        TabKind::Passage { at } if is_guest => {
+                            s.navigate_to(at, true);
+                            s.highlight_query_in_passage(&click_highlight);
                         }
+                        kind if is_guest => s.new_tab(kind),
+                        kind => s.open_beside(kind),
                     })
                     .child(
                         text(short_ref)
@@ -426,8 +414,7 @@ pub fn render_search(
                             rich_text::render_search_snippet(
                                 &format!("search-snip-{}-{idx}", tab.id),
                                 &hit.snippet,
-                                &tokens,
-                                match_case,
+                                highlight,
                                 s.ui_scale(),
                                 palette,
                             ),
@@ -474,4 +461,70 @@ fn occurrence_tokens(occ: &db::Occurrence) -> Vec<String> {
         }
     }
     out
+}
+
+/// Where a search hit opens: verses in the Bible, commentary in its commentary
+/// view at that verse, notes in the note editor, and dictionary, topic, and
+/// lexicon entries in the Library.
+fn hit_target(hit: &db::LibraryHit, at: Option<Ref>) -> TabKind {
+    let library = || TabKind::Library {
+        module: hit.module.clone(),
+        headword: hit.headword.clone(),
+    };
+    match (hit.kind, at) {
+        (LibraryKind::Verse, Some(at)) => TabKind::Passage { at },
+        (LibraryKind::Commentary, Some(at)) if hit.module.eq_ignore_ascii_case("TSK") => {
+            TabKind::Tsk { at, follow: false }
+        }
+        (LibraryKind::Commentary, Some(at)) => TabKind::Mhc { at, follow: false },
+        (LibraryKind::Note, Some(at)) => TabKind::Note { at },
+        _ => library(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hit(kind: LibraryKind, module: &str) -> db::LibraryHit {
+        db::LibraryHit {
+            kind,
+            module: module.into(),
+            title: "t".into(),
+            book: Some(1),
+            chapter: Some(4),
+            verse: Some(1),
+            headword: Some("Church".into()),
+            snippet: String::new(),
+        }
+    }
+
+    #[test]
+    fn hits_open_in_their_own_resource() {
+        let at = Some(Ref { book: 1, chapter: 4, verse: 1 });
+        let r = at.unwrap();
+        assert!(matches!(
+            hit_target(&hit(LibraryKind::Verse, "KJV"), at),
+            TabKind::Passage { at } if at == r
+        ));
+        assert!(matches!(
+            hit_target(&hit(LibraryKind::Commentary, "MHC"), at),
+            TabKind::Mhc { at, follow: false } if at == r
+        ));
+        assert!(matches!(
+            hit_target(&hit(LibraryKind::Commentary, "TSK"), at),
+            TabKind::Tsk { at, follow: false } if at == r
+        ));
+        assert!(matches!(
+            hit_target(&hit(LibraryKind::Note, "Notes"), at),
+            TabKind::Note { at } if at == r
+        ));
+        for kind in [LibraryKind::Dictionary, LibraryKind::Topic, LibraryKind::Lexicon] {
+            assert!(matches!(
+                hit_target(&hit(kind, "Easton"), at),
+                TabKind::Library { ref module, ref headword }
+                    if module == "Easton" && headword.as_deref() == Some("Church")
+            ));
+        }
+    }
 }

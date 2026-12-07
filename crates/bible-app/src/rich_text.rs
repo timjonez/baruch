@@ -2,6 +2,7 @@
 //! TSK superscripts, translator note daggers, italics, highlights, bookmarks, and notes)
 //! and study articles (with clickable Scripture citation links).
 
+use crate::highlight::HighlightQuery;
 use crate::layout::{self, ChapterLayout};
 use crate::theme::Palette;
 use crate::tsk_parse;
@@ -339,12 +340,11 @@ pub fn render_cited_text<S: 'static>(
 }
 
 /// Render a search snippet: strips `[supplied]` brackets into italic spans, strips trailing
-/// `{translator notes}`, and bolds/highlights any matched query tokens.
+/// `{translator notes}`, and bolds/highlights search matches per the match mode.
 pub fn render_search_snippet(
     key: &str,
     raw: &str,
-    tokens: &[String],
-    match_case: bool,
+    highlight: &HighlightQuery,
     ui_scale: f32,
     palette: &Palette,
 ) -> El {
@@ -359,40 +359,12 @@ pub fn render_search_snippet(
         }
     }
 
-    let hay = if match_case {
-        clean.clone()
-    } else {
-        clean.to_lowercase()
-    };
-    if hay.len() == clean.len() {
-        for tok in tokens {
-            let needle = if match_case {
-                tok.clone()
-            } else {
-                tok.to_lowercase()
-            };
-            if needle.is_empty() {
-                continue;
-            }
-            let mut from = 0;
-            while let Some(rel) = hay[from..].find(&needle) {
-                let start = from + rel;
-                let end = start + needle.len();
-                let at_word_start = start == 0
-                    || !clean[..start]
-                        .chars()
-                        .next_back()
-                        .is_some_and(char::is_alphanumeric);
-                if at_word_start && clean.is_char_boundary(start) && clean.is_char_boundary(end) {
-                    spans.push(
-                        Span::new(start, end)
-                            .weight(700.0)
-                            .bg(palette.search_hit_bg(), 1.0),
-                    );
-                }
-                from = end.max(start + 1);
-            }
-        }
+    for r in highlight.find(&clean) {
+        spans.push(
+            Span::new(r.start, r.end)
+                .weight(700.0)
+                .bg(palette.search_hit_bg(), 1.0),
+        );
     }
 
     text(clean)
