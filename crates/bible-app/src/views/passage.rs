@@ -31,10 +31,6 @@ pub fn render_passage(
         .unwrap_or_else(|| "Genesis".into());
     let can_back = tab.history.can_back();
     let can_fwd = tab.history.can_forward();
-    let book_open =
-        matches!(s.overlay, Overlay::BookPicker { for_guest, .. } if for_guest == is_guest);
-    let chapter_open =
-        matches!(s.overlay, Overlay::ChapterPicker { for_guest, .. } if for_guest == is_guest);
 
     // Per-pane navigation bar: history arrows on left, centered < [Book] [Chapter] >
     let nav_bar = row()
@@ -85,46 +81,7 @@ pub fn render_passage(
                         .build(kit)
                         .key("prev-chapter"),
                 )
-                .child(
-                    dropdown_button(s, book_name.clone(), book_open, ControlSize::Regular, kit)
-                        .on_press(move |s: &mut AppState| {
-                            if matches!(s.overlay, Overlay::BookPicker { .. }) {
-                                s.close_overlay();
-                            } else {
-                                let mut filter = TextEdit::new("");
-                                filter.focused = true;
-                                s.overlay = Overlay::BookPicker {
-                                    filter,
-                                    for_guest: is_guest,
-                                };
-                            }
-                        })
-                        .build(kit)
-                        .key(if is_guest {
-                            "book-picker-btn-guest"
-                        } else {
-                            "book-picker-btn"
-                        }),
-                )
-                .child(
-                    dropdown_button(s, at.chapter.to_string(), chapter_open, ControlSize::Regular, kit)
-                        .on_press(move |s: &mut AppState| {
-                            if matches!(s.overlay, Overlay::ChapterPicker { .. }) {
-                                s.close_overlay();
-                            } else {
-                                s.overlay = Overlay::ChapterPicker {
-                                    book: at.book,
-                                    for_guest: is_guest,
-                                };
-                            }
-                        })
-                        .build(kit)
-                        .key(if is_guest {
-                            "chapter-picker-btn-guest"
-                        } else {
-                            "chapter-picker-btn"
-                        }),
-                )
+                .child(book_chapter_pickers(s, &book_name, at, is_guest, ControlSize::Regular, kit))
                 .child(
                     IconButton::new(&icons::CHEVRON_RIGHT)
                         .variant(IconButtonVariant::GhostMuted)
@@ -218,6 +175,68 @@ pub fn render_passage(
         .child(nav_bar)
         .child(h_rule(palette))
         .child(scroll_area)
+}
+
+/// Book and chapter dropdowns for a pane. On a passage they move the passage; on a
+/// blank tab they fill it (a book opens at chapter 1, a chapter opens in the shown
+/// book). Keys anchor the picker popovers, so only one set per pane is on screen.
+pub fn book_chapter_pickers(
+    s: &AppState,
+    book_name: &str,
+    at: Ref,
+    is_guest: bool,
+    size: ControlSize,
+    kit: &Kit,
+) -> El {
+    let book_open =
+        matches!(s.overlay, Overlay::BookPicker { for_guest, .. } if for_guest == is_guest);
+    let chapter_open =
+        matches!(s.overlay, Overlay::ChapterPicker { for_guest, .. } if for_guest == is_guest);
+    row()
+        .gap(6.0)
+        .center_y()
+        .child(
+            dropdown_button(s, book_name.to_owned(), book_open, size, kit)
+                .help("Book")
+                .on_press(move |s: &mut AppState| {
+                    if matches!(s.overlay, Overlay::BookPicker { .. }) {
+                        s.close_overlay();
+                    } else {
+                        let mut filter = TextEdit::new("");
+                        filter.focused = true;
+                        s.overlay = Overlay::BookPicker {
+                            filter,
+                            for_guest: is_guest,
+                        };
+                    }
+                })
+                .build(kit)
+                .key(if is_guest {
+                    "book-picker-btn-guest"
+                } else {
+                    "book-picker-btn"
+                }),
+        )
+        .child(
+            dropdown_button(s, at.chapter.to_string(), chapter_open, size, kit)
+                .help("Chapter")
+                .on_press(move |s: &mut AppState| {
+                    if matches!(s.overlay, Overlay::ChapterPicker { .. }) {
+                        s.close_overlay();
+                    } else {
+                        s.overlay = Overlay::ChapterPicker {
+                            book: at.book,
+                            for_guest: is_guest,
+                        };
+                    }
+                })
+                .build(kit)
+                .key(if is_guest {
+                    "chapter-picker-btn-guest"
+                } else {
+                    "chapter-picker-btn"
+                }),
+        )
 }
 
 /// Title for the top of a chapter: "Psalm 23" in the Psalms, otherwise "Chapter 3".

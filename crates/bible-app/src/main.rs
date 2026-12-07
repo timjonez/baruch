@@ -281,6 +281,37 @@ mod headless_tests {
     }
 
     #[test]
+    fn new_tab_pickers_fill_the_tab_with_a_passage() {
+        let mut rt = make_runtime();
+        rt.state.new_tab(TabKind::Blank);
+        rt.frame(1.0 / 60.0);
+
+        // A book opens at chapter 1 in this same tab
+        rt.click("book-picker-btn");
+        rt.frame(1.0 / 60.0);
+        rt.click("pick-book-2"); // Exodus
+        rt.frame(1.0 / 60.0);
+        assert!(matches!(
+            rt.state.current_tab().kind,
+            TabKind::Passage { at } if at.book == 2 && at.chapter == 1
+        ));
+
+        // A chapter opens in the shown book, again in place
+        rt.state.new_tab(TabKind::Blank);
+        let tabs = rt.state.tabs.len();
+        rt.frame(1.0 / 60.0);
+        rt.click("chapter-picker-btn");
+        rt.frame(1.0 / 60.0);
+        rt.click("pick-ch-2-5");
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.tabs.len(), tabs);
+        assert!(matches!(
+            rt.state.current_tab().kind,
+            TabKind::Passage { at } if at.book == 2 && at.chapter == 5
+        ));
+    }
+
+    #[test]
     fn opens_split_mhc_and_moves_to_tab() {
         let mut rt = make_runtime();
         let (x, y) = rt.find("app-menu-btn").expect("App menu button");
@@ -448,8 +479,8 @@ mod headless_tests {
         assert_eq!(rt3.state.tabs.len(), 2);
         assert!(rt3.presented("blank-launcher").is_some());
         for key in [
-            "launch-bible",
-            "launch-goto",
+            "book-picker-btn",
+            "chapter-picker-btn",
             "launch-search",
             "launch-mhc",
             "launch-word-study",

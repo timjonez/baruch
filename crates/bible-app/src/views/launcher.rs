@@ -1,5 +1,5 @@
-//! New-tab launcher: a wrapping grid of the Bible and study tools, then grouped
-//! library lists.
+//! New-tab launcher: Book and Chapter dropdowns that fill this tab with a passage,
+//! a wrapping grid of study tools, then grouped library lists.
 
 use crate::icons;
 use crate::nav::VerseRange;
@@ -7,9 +7,11 @@ use crate::rich_text;
 use crate::shortcuts;
 use crate::state::AppState;
 use crate::theme::Palette;
+use crate::views::passage::book_chapter_pickers;
 use crate::views::{eyebrow, ui_text};
 use crate::workspace::TabKind;
 use rune::{El, ScrollSpec, col, el, icon, row, text};
+use rune_kit::{ControlSize, Kit};
 
 /// Widest the launcher column grows; it stays centered in wider windows.
 const LAUNCHER_MAX_W: f32 = 660.0;
@@ -25,23 +27,6 @@ struct Tool {
 }
 
 const TOOLS: &[Tool] = &[
-    Tool {
-        key: "launch-bible",
-        title: "King James Bible",
-        desc: "Scripture with Strong’s, Treasury, and translator notes",
-        glyph: &icons::BOOK,
-        action: |s| {
-            let at = s.active_ref();
-            s.open_in_current_or_new_tab(TabKind::Passage { at });
-        },
-    },
-    Tool {
-        key: "launch-goto",
-        title: "Go to Reference",
-        desc: "Jump straight to a verse, like Rom 8:28",
-        glyph: &icons::ARROW_RIGHT,
-        action: |s| s.open_goto(),
-    },
     Tool {
         key: "launch-search",
         title: "Search the Library",
@@ -88,7 +73,7 @@ const LIBRARY_GROUPS: &[(&str, &str, &rune::Icon)] = &[
     ("Topics & Devotionals", "topic", &icons::LIBRARY),
 ];
 
-pub fn render_blank_launcher(s: &AppState, palette: &Palette) -> El {
+pub fn render_blank_launcher(s: &AppState, palette: &Palette, kit: &Kit) -> El {
     let sc = s.ui_scale();
     let px = |v: f32| (v * sc).round();
 
@@ -101,7 +86,7 @@ pub fn render_blank_launcher(s: &AppState, palette: &Palette) -> El {
                 .color(palette.fg()),
         )
         .child(
-            text("Open Scripture, a study tool, or a library resource.")
+            text("Open a passage, a study tool, or a library resource.")
                 .font(ui_text(s, 13.5, 400.0))
                 .color(palette.muted_color()),
         );
@@ -116,7 +101,8 @@ pub fn render_blank_launcher(s: &AppState, palette: &Palette) -> El {
         .max_w(px(LAUNCHER_MAX_W))
         .gap(px(28.0))
         .child(header)
-        .child(section(s, "Bible & study tools", tools, palette));
+        .child(section(s, "Read", read_pickers(s, kit), palette))
+        .child(section(s, "Study", tools, palette));
 
     for &(label, kind, glyph) in LIBRARY_GROUPS {
         if let Some(list) = library_group(s, kind, glyph, palette) {
@@ -141,6 +127,20 @@ pub fn render_blank_launcher(s: &AppState, palette: &Palette) -> El {
                 .pb(px(56.0))
                 .child(inner),
         )
+}
+
+/// Book and chapter of the last passage; choosing either opens it in this tab.
+fn read_pickers(s: &AppState, kit: &Kit) -> El {
+    let at = s.active_ref();
+    let book_name = s
+        .books
+        .iter()
+        .find(|b| b.id == at.book)
+        .map(|b| b.name.clone())
+        .unwrap_or_else(|| "Genesis".into());
+    row()
+        .w_full()
+        .child(book_chapter_pickers(s, &book_name, at, false, ControlSize::Large, kit))
 }
 
 /// Eyebrow label over a block of launcher content.
