@@ -196,6 +196,11 @@ impl Palette {
         parse_hex(&self.orange, 1.0)
     }
 
+    /// Soft drop shadow for raised cards.
+    pub fn shadow_color(&self) -> Color {
+        parse_hex("#000000", if self.dark { 0.28 } else { 0.06 })
+    }
+
     /// Quiet underline for Scripture citations so links read as links without
     /// shouting over the prose.
     pub fn link_underline(&self) -> Color {

@@ -198,6 +198,11 @@ fn scene_new_tab(s: &mut AppState) {
     s.new_tab(TabKind::Blank);
 }
 
+fn scene_new_tab_light(s: &mut AppState) {
+    s.theme_override = Some(false);
+    s.new_tab(TabKind::Blank);
+}
+
 fn main() {
     rune::prewarm_gpu();
     fonts::register();
@@ -211,6 +216,7 @@ fn main() {
             ("word-lookup", scene_word_lookup),
             ("shortcuts", scene_shortcuts),
             ("new-tab", scene_new_tab),
+            ("new-tab-light", scene_new_tab_light),
         ],
         ..AppSpec::new("Bible", (1220.0, 820.0), AppState::init, views::view)
     })
@@ -442,5 +448,14 @@ mod headless_tests {
         rt3.frame(0.0);
         assert_eq!(rt3.state.tabs.len(), 2);
         assert!(rt3.presented("blank-launcher").is_some());
+        for key in [
+            "launch-bible",
+            "launch-search",
+            "launch-mhc",
+            "launch-word-study",
+            "launch-bookmarks",
+        ] {
+            assert!(rt3.presented(key).is_some(), "launcher card {key} missing");
+        }
     }
 }

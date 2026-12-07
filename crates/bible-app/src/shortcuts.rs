@@ -8,6 +8,15 @@ const PRIMARY: &str = "⌘";
 #[cfg(not(target_os = "macos"))]
 const PRIMARY: &str = "Ctrl";
 
+/// Label for the primary modifier plus `key`: "⌘L" on macOS, "Ctrl+L" elsewhere.
+pub fn primary_chord(key: &str) -> String {
+    if PRIMARY == "Ctrl" {
+        format!("Ctrl+{key}")
+    } else {
+        format!("{PRIMARY}{key}")
+    }
+}
+
 pub struct Shortcut {
     /// Keys pressed together, in order, as shown on their keycaps.
     pub keys: &'static [&'static str],
@@ -144,5 +153,17 @@ mod tests {
                 assert!(!sc.what.is_empty());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod chord_tests {
+    use super::*;
+
+    #[test]
+    fn primary_chord_uses_platform_modifier() {
+        let chord = primary_chord("L");
+        assert!(chord.ends_with('L'));
+        assert!(chord.starts_with(PRIMARY));
     }
 }

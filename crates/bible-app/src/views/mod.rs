@@ -1,6 +1,7 @@
 //! Top-level Rune window layout: unified tab/header bar (tabs + new tab on left,
 //! search + app menu on right), primary + split study pane, toast bar, and overlays.
 
+pub mod launcher;
 pub mod library;
 pub mod marks;
 pub mod overlays;
@@ -416,7 +417,7 @@ fn render_tab_content(
         TabKind::Library { .. } => library::render_library(s, tab, is_guest, palette, kit),
         TabKind::Bookmarks => marks::render_bookmarks(s, palette, kit),
         TabKind::Notes => marks::render_notes(s, palette, kit),
-        TabKind::Blank => overlays::render_blank_launcher(s, palette, kit),
+        TabKind::Blank => launcher::render_blank_launcher(s, palette),
     }
 }
 
