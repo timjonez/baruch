@@ -81,12 +81,12 @@ fn render_commentary_sections(
         .py(20.0)
         .gap(14.0);
 
-    let mut header = row()
-        .w_full()
-        .justify_between()
-        .center_y()
-        .pb(4.0)
-        .child(
+    // In a split pane the guest header already shows the title
+    let mut header = row().w_full().justify_between().center_y().pb(4.0);
+    if is_guest {
+        header = header.justify_end();
+    } else {
+        header = header.child(
             text(title.to_owned())
                 .font(
                     ui_text(s, 17.0, 600.0)
@@ -94,6 +94,7 @@ fn render_commentary_sections(
                 )
                 .color(palette.fg()),
         );
+    }
 
     if !follow {
         header = header.child(
@@ -117,11 +118,15 @@ fn render_commentary_sections(
                 ),
         );
     }
-    inner = inner.child(header).child(h_rule(palette));
+    if !(is_guest && follow) {
+        inner = inner.child(header).child(h_rule(palette));
+    }
 
     if sections.is_empty() {
         inner = inner.child(
             text(empty_msg.to_owned())
+                .w_full()
+                .wrap()
                 .font(ui_text(s, 13.5, 400.0))
                 .color(palette.muted_color()),
         );

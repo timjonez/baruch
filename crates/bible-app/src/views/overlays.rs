@@ -13,14 +13,14 @@ use crate::user_db;
 use crate::views::{h_rule, ui_text, v_rule};
 use crate::workspace::TabKind;
 use bible_app_db as db;
-use rune::{Color, Cursor, El, Phase, PointerPress, ScrollSpec, TextEdit, Tx, col, el, row, text};
+use rune::{Color, Cursor, El, Phase, PointerPress, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, TextInput};
 
-pub fn render_blank_launcher(s: &AppState, palette: &Palette, kit: &Kit) -> El {
+pub fn render_blank_launcher(s: &AppState, palette: &Palette, _kit: &Kit) -> El {
     let card = |key: &str,
                 title: &str,
                 desc: &str,
-                icon: &'static rune::Icon,
+                glyph: &'static rune::Icon,
                 action: fn(&mut AppState)| {
         row()
             .key(key.to_owned())
@@ -30,15 +30,15 @@ pub fn render_blank_launcher(s: &AppState, palette: &Palette, kit: &Kit) -> El {
             .center_y()
             .radius(10.0)
             .fill(palette.elevated_color())
+            .hover_fill(palette.hover_color())
             .border(1.0, palette.border_color())
             .on_press(action)
             .child(
-                el().size(28.0, 28.0).center().child(
-                    IconButton::new(icon)
-                        .variant(IconButtonVariant::Ghost)
-                        .control_size(ControlSize::Small)
-                        .build(kit),
-                ),
+                el().size(32.0, 32.0)
+                    .center()
+                    .radius(8.0)
+                    .fill(palette.word_study_bg())
+                    .child(icon(glyph, (18.0 * s.ui_scale()).round()).color(palette.accent_color())),
             )
             .child(
                 col()
@@ -92,7 +92,7 @@ pub fn render_blank_launcher(s: &AppState, palette: &Palette, kit: &Kit) -> El {
             "launch-mhc",
             "Matthew Henry’s Commentary",
             "Whole-Bible commentary linked to every verse",
-            &icons::BOOK,
+            &icons::LIBRARY,
             |s| {
                 let at = s.active_ref();
                 s.open_in_current_or_new_tab(TabKind::Mhc { at, follow: false });
@@ -149,7 +149,7 @@ pub fn render_blank_launcher(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                             .radius(7.0)
                             .fill(palette.elevated_color())
                             .border(1.0, palette.border_color())
-                            .hover_fill(palette.header_color())
+                            .hover_fill(palette.hover_color())
                             .on_press(move |s: &mut AppState| {
                                 s.open_in_current_or_new_tab(TabKind::Library {
                                     module: mod_id.clone(),
@@ -165,7 +165,13 @@ pub fn render_blank_launcher(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                     );
                 }
                 if pair.len() == 1 {
-                    r = r.child(el().grow(1.0).min_w(0.0));
+                    // Same padding and border as a cell so the lone cell keeps the column width
+                    r = r.child(
+                        el().grow(1.0)
+                            .min_w(0.0)
+                            .px(10.0)
+                            .border(1.0, Color::TRANSPARENT),
+                    );
                 }
                 rows_col = rows_col.child(r);
             }
@@ -537,20 +543,22 @@ pub fn render_overlay(
         let sub_h = (win_size.1 - 120.0).clamp(240.0, 440.0);
         let sub_x = (menu_x - sub_w - 6.0).max(12.0);
         let sub_y = (menu_y + 135.0).clamp(46.0, (win_size.1 - sub_h - 12.0).max(46.0));
-        layer = layer.child(render_library_submenu(s, sub_w, sub_h, palette).absolute(sub_x, sub_y));
+        layer = layer.child(render_library_submenu(s, sub_w, sub_h, palette, kit).absolute(sub_x, sub_y));
     }
     layer
 }
 
-fn dialog_card(key: &str, width: f32, max_h: f32, palette: &Palette) -> El {
-    col()
+fn dialog_card(key: &str, width: f32, max_h: f32, palette: &Palette, kit: &Kit) -> El {
+    let card = col()
         .key(key.to_owned())
         .w(width)
         .max_h(max_h)
         .radius(12.0)
+        .clip_rounded(12.0)
         .fill(palette.elevated_color())
         .border(1.0, palette.border_color())
-        .on_press(|_: &mut AppState| {})
+        .on_press(|_: &mut AppState| {});
+    kit.elevate(card, &kit.elevation.floating)
 }
 
 fn draggable_header(s: &AppState, title: String, palette: &Palette, kit: &Kit) -> El {
@@ -692,7 +700,7 @@ fn render_book_picker(
         );
     }
 
-    dialog_card("book-picker-dialog", width, height, palette)
+    dialog_card("book-picker-dialog", width, height, palette, kit)
         .h(height)
         .child(col().w_full().px(8.0).pt(8.0).pb(4.0).child(input))
         .child(h_rule(palette))
@@ -706,7 +714,7 @@ fn render_chapter_picker(
     width: f32,
     height: f32,
     palette: &Palette,
-    _kit: &Kit,
+    kit: &Kit,
 ) -> El {
     let cur_ch = if for_guest {
         match s.current_tab().guest.as_deref().map(|g| &g.kind) {
@@ -774,7 +782,7 @@ fn render_chapter_picker(
         );
     }
 
-    dialog_card("chapter-picker-dialog", width, height, palette)
+    dialog_card("chapter-picker-dialog", width, height, palette, kit)
         .h(height)
         .child(list)
 }
@@ -812,7 +820,7 @@ fn render_goto_dialog(
         .build(kit)
         .key("goto-input");
 
-    dialog_card("goto-dialog", width, height, palette)
+    dialog_card("goto-dialog", width, height, palette, kit)
         .h(height)
         .padding(16.0)
         .gap(12.0)
@@ -921,7 +929,7 @@ fn render_shortcuts_dialog(s: &AppState, width: f32, height: f32, palette: &Pale
         body = body.child(sec);
     }
 
-    dialog_card("shortcuts-dialog", width, height, palette)
+    dialog_card("shortcuts-dialog", width, height, palette, kit)
         .h(height)
         .child(
             row()
@@ -956,22 +964,30 @@ fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit
     let paragraphs = s.config.paragraphs;
     let is_dark = palette.dark;
 
-    let menu_item = |key: &str, label: &str| {
-        row()
+    let menu_item_with = |key: &str, label: &str, trailing: Option<&'static rune::Icon>| {
+        let mut item = row()
             .key(key.to_owned())
             .w_full()
             .px(8.0)
             .py(6.0)
+            .gap(8.0)
             .radius(6.0)
             .center_y()
+            .justify_between()
             .hover_fill(palette.border_color())
             .child(
                 text(label.to_owned())
+                    .min_w(0.0)
                     .font(ui_text(s, 13.0, 450.0))
                     .color(palette.fg())
                     .truncate(),
-            )
+            );
+        if let Some(i) = trailing {
+            item = item.child(icon(i, (14.0 * s.ui_scale()).round()).color(palette.muted_color()));
+        }
+        item
     };
+    let menu_item = |key: &str, label: &str| menu_item_with(key, label, None);
 
     let list = col()
         .w_full()
@@ -1014,13 +1030,10 @@ fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit
                 ),
         )
         .child(
-            menu_item(
+            menu_item_with(
                 "menu-toggle-para",
-                if paragraphs {
-                    "✓ Paragraphs"
-                } else {
-                    "Paragraphs (off · verse per block)"
-                },
+                "Paragraphs",
+                paragraphs.then_some(kit.glyph.check_small),
             )
             .on_press(|s: &mut AppState| s.toggle_paragraphs()),
         )
@@ -1040,7 +1053,11 @@ fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit
             });
         }))
         .child(
-            menu_item("study-library", "Library (Dictionaries & Topics) ▸")
+            menu_item_with(
+                "study-library",
+                "Library (Dictionaries & Topics)",
+                Some(&icons::CHEVRON_RIGHT),
+            )
                 .fill(if s.app_menu_library_open {
                     palette.border_color()
                 } else {
@@ -1098,7 +1115,7 @@ fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit
             }),
         );
 
-    dialog_card("app-menu-dialog", width, height, palette)
+    dialog_card("app-menu-dialog", width, height, palette, kit)
         .h(height)
         .child(list)
 }
@@ -1152,6 +1169,11 @@ fn render_word_lookup(
                     palette.elevated_color()
                 } else {
                     palette.header_color()
+                })
+                .hover_fill(if active {
+                    palette.elevated_color()
+                } else {
+                    palette.hover_color()
                 })
                 .on_press(move |s: &mut AppState| {
                     if let Overlay::WordLookup(w) = &mut s.overlay {
@@ -1259,7 +1281,7 @@ fn render_word_lookup(
                         ));
                     }
                     if !see_codes.is_empty() {
-                        let mut see_row = row().gap(6.0).wrap().center_y().child(
+                        let mut see_row = row().w_full().gap(6.0).flex_wrap().center_y().child(
                             text("See also")
                                 .font(ui_text(s, 12.0, 500.0))
                                 .color(palette.muted_color()),
@@ -1308,7 +1330,7 @@ fn render_word_lookup(
             }
             WordSourceKind::Dict { entries, active } => {
                 if entries.len() > 1 {
-                    let mut tabs_row = row().gap(4.0).wrap().center_y();
+                    let mut tabs_row = row().w_full().gap(4.0).flex_wrap().center_y();
                     for (i, entry) in entries.iter().enumerate() {
                         let is_cur = i == *active;
                         tabs_row = tabs_row.child(
@@ -1358,7 +1380,7 @@ fn render_word_lookup(
         }
     }
 
-    dialog_card("word-lookup-popover", width, height, palette)
+    dialog_card("word-lookup-popover", width, height, palette, kit)
         .h(height)
         .child(draggable_header(s, format!("Word Lookup · {}", wl.word), palette, kit))
         .child(h_rule(palette))
@@ -1403,6 +1425,11 @@ fn render_tsk_popover(
                     palette.elevated_color()
                 } else {
                     palette.header_color()
+                })
+                .hover_fill(if active {
+                    palette.elevated_color()
+                } else {
+                    palette.hover_color()
                 })
                 .on_press(move |s: &mut AppState| s.select_tsk_dest(idx))
                 .child(
@@ -1472,7 +1499,7 @@ fn render_tsk_popover(
                 ),
         );
 
-    dialog_card("tsk-popover", width, height, palette)
+    dialog_card("tsk-popover", width, height, palette, kit)
         .h(height)
         .child(draggable_header(
             s,
@@ -1501,7 +1528,7 @@ fn render_translator_note(
     palette: &Palette,
     kit: &Kit,
 ) -> El {
-    dialog_card("translator-note-popover", width, height, palette)
+    dialog_card("translator-note-popover", width, height, palette, kit)
         .h(height)
         .child(draggable_header(s, format!("Translator Note · v. {verse}"), palette, kit))
         .child(h_rule(palette))
@@ -1690,7 +1717,7 @@ fn render_verse_menu(
         }),
     );
 
-    dialog_card("verse-menu", width, height, palette)
+    dialog_card("verse-menu", width, height, palette, kit)
         .h(height)
         .child(draggable_header(s, title, palette, kit))
         .child(h_rule(palette))
@@ -1706,7 +1733,7 @@ fn render_cite_menu(
     kit: &Kit,
 ) -> El {
     let title = nav::format_ref(&s.books, at);
-    dialog_card("cite-menu", width, height, palette)
+    dialog_card("cite-menu", width, height, palette, kit)
         .h(height)
         .child(draggable_header(s, title, palette, kit))
         .child(h_rule(palette))
@@ -1752,7 +1779,7 @@ fn render_resource_menu(
     let hw_beside = headword.clone();
     let mod_tab = module.to_string();
     let hw_tab = headword;
-    dialog_card("resource-menu", width, height, palette)
+    dialog_card("resource-menu", width, height, palette, kit)
         .h(height)
         .child(draggable_header(s, label.to_owned(), palette, kit))
         .child(h_rule(palette))
@@ -1797,7 +1824,7 @@ fn render_ws_range_picker(
     width: f32,
     height: f32,
     palette: &Palette,
-    _kit: &Kit,
+    kit: &Kit,
 ) -> El {
     let cur_range = {
         let tab = if for_guest {
@@ -1910,7 +1937,7 @@ fn render_ws_range_picker(
         }
     }
 
-    dialog_card("ws-range-picker", width, height, palette)
+    dialog_card("ws-range-picker", width, height, palette, kit)
         .h(height)
         .child(body)
 }
@@ -1920,6 +1947,7 @@ fn render_library_submenu(
     width: f32,
     height: f32,
     palette: &Palette,
+    kit: &Kit,
 ) -> El {
     let mut list = col()
         .w_full()
@@ -1976,7 +2004,7 @@ fn render_library_submenu(
         }
     }
 
-    dialog_card("app-menu-library-submenu", width, height, palette)
+    dialog_card("app-menu-library-submenu", width, height, palette, kit)
         .h(height)
         .child(list)
 }
@@ -2048,7 +2076,7 @@ fn render_library_module_picker(
         }
     }
 
-    dialog_card("lib-mod-picker", width, height, palette)
+    dialog_card("lib-mod-picker", width, height, palette, kit)
         .h(height)
         .child(
             row()

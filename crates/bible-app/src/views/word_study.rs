@@ -5,7 +5,7 @@
 use crate::nav::{self, Ref, VerseRange, END};
 use crate::state::{self, AppState, Overlay, Tab, WordDetail, WordSortCol, WsPickTarget};
 use crate::theme::Palette;
-use crate::views::{h_rule, ui_text};
+use crate::views::{dropdown_button, h_rule, toggle_button, ui_text};
 use bible_app_db::{self as db, Baseline, WordGroup, WordRow};
 use rune::{El, ScrollSpec, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
@@ -66,9 +66,11 @@ pub fn render_word_study(
     };
 
     let pick_btn = |label: String, target: WsPickTarget| {
-        Button::new(label)
-            .variant(ButtonVariant::Neutral)
-            .control_size(ControlSize::Small)
+        let open = matches!(
+            s.overlay,
+            Overlay::WordStudyRangePicker { target: t, for_guest: g } if t == target && g == is_guest
+        );
+        dropdown_button(s, label, open, ControlSize::Small, kit)
             .on_press(move |s: &mut AppState| {
                 if matches!(
                     s.overlay,
@@ -100,13 +102,13 @@ pub fn render_word_study(
                 .font(ui_text(s, 12.0, 500.0))
                 .color(palette.muted_color()),
         )
-        .child(pick_btn(format!("{from_book} ▾"), WsPickTarget::FromBook))
+        .child(pick_btn(from_book.clone(), WsPickTarget::FromBook))
         .child(pick_btn(
-            format!("{} ▾", range.from.chapter),
+            range.from.chapter.to_string(),
             WsPickTarget::FromChapter,
         ))
         .child(pick_btn(
-            format!(":{} ▾", range.from.verse),
+            format!(":{}", range.from.verse),
             WsPickTarget::FromVerse,
         ));
 
@@ -118,19 +120,19 @@ pub fn render_word_study(
                 .font(ui_text(s, 12.0, 500.0))
                 .color(palette.muted_color()),
         )
-        .child(pick_btn(format!("{to_book} ▾"), WsPickTarget::ToBook))
-        .child(pick_btn(format!("{to_ch} ▾"), WsPickTarget::ToChapter))
-        .child(pick_btn(format!(":{to_v} ▾"), WsPickTarget::ToVerse));
+        .child(pick_btn(to_book.clone(), WsPickTarget::ToBook))
+        .child(pick_btn(to_ch.to_string(), WsPickTarget::ToChapter))
+        .child(pick_btn(format!(":{to_v}"), WsPickTarget::ToVerse));
 
     let range_bar = row()
         .w_full()
         .gap(14.0)
         .center_y()
-        .wrap()
+        .flex_wrap()
         .child(from_group)
         .child(to_group);
 
-    let mut opts_bar = row().w_full().gap(4.0).wrap().center_y();
+    let mut opts_bar = row().w_full().gap(4.0).flex_wrap().center_y();
     for group in [WordGroup::Form, WordGroup::Family, WordGroup::Strongs] {
         let active = ws.opts.group == group;
         opts_bar = opts_bar.child(
@@ -163,55 +165,25 @@ pub fn render_word_study(
                 .build(kit),
         )
         .child(
-            Button::new(if ws.opts.hide_common {
-                "✓ Hide common"
-            } else {
-                "Hide common"
-            })
-            .variant(if ws.opts.hide_common {
-                ButtonVariant::Neutral
-            } else {
-                ButtonVariant::Ghost
-            })
-            .control_size(ControlSize::Small)
-            .on_press(move |s: &mut AppState| {
-                s.update_word_study_opts(is_guest, |o| o.hide_common = !o.hide_common);
-            })
-            .build(kit),
+            toggle_button("Hide common", ws.opts.hide_common, kit)
+                .on_press(move |s: &mut AppState| {
+                    s.update_word_study_opts(is_guest, |o| o.hide_common = !o.hide_common);
+                })
+                .build(kit),
         )
         .child(
-            Button::new(if ws.opts.supplied {
-                "✓ Supplied"
-            } else {
-                "Supplied"
-            })
-            .variant(if ws.opts.supplied {
-                ButtonVariant::Neutral
-            } else {
-                ButtonVariant::Ghost
-            })
-            .control_size(ControlSize::Small)
-            .on_press(move |s: &mut AppState| {
-                s.update_word_study_opts(is_guest, |o| o.supplied = !o.supplied);
-            })
-            .build(kit),
+            toggle_button("Supplied", ws.opts.supplied, kit)
+                .on_press(move |s: &mut AppState| {
+                    s.update_word_study_opts(is_guest, |o| o.supplied = !o.supplied);
+                })
+                .build(kit),
         )
         .child(
-            Button::new(if ws.opts.titles {
-                "✓ Titles"
-            } else {
-                "Titles"
-            })
-            .variant(if ws.opts.titles {
-                ButtonVariant::Neutral
-            } else {
-                ButtonVariant::Ghost
-            })
-            .control_size(ControlSize::Small)
-            .on_press(move |s: &mut AppState| {
-                s.update_word_study_opts(is_guest, |o| o.titles = !o.titles);
-            })
-            .build(kit),
+            toggle_button("Titles", ws.opts.titles, kit)
+                .on_press(move |s: &mut AppState| {
+                    s.update_word_study_opts(is_guest, |o| o.titles = !o.titles);
+                })
+                .build(kit),
         );
 
     let summary = text(format!(
@@ -260,7 +232,7 @@ pub fn render_word_study(
     let show_strongs_col = ws.opts.group != WordGroup::Strongs;
     let mut table_hdr = row()
         .w_full()
-        .px(12.0)
+        .px(16.0)
         .py(7.0)
         .gap(8.0)
         .fill(palette.header_color())
@@ -320,6 +292,11 @@ pub fn render_word_study(
                 palette.elevated_color()
             } else {
                 palette.bg()
+            })
+            .hover_fill(if selected {
+                palette.word_open_bg()
+            } else {
+                palette.hover_color()
             })
             .on_press(move |s: &mut AppState| {
                 s.select_word_study_row(&row_key, is_guest);
@@ -474,7 +451,7 @@ fn render_detail_panel(
     }
 
     // Breakdown chips (Strong's codes or English renderings)
-    let mut chips = row().w_full().gap(4.0).wrap();
+    let mut chips = row().w_full().gap(4.0).flex_wrap().center_y();
     if group == WordGroup::Strongs {
         for (word, cnt) in d.renderings.iter().take(8) {
             let w = word.clone();

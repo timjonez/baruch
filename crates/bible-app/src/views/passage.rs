@@ -7,10 +7,10 @@ use crate::nav::Ref;
 use crate::rich_text;
 use crate::state::{AppState, Overlay, Tab};
 use crate::theme::Palette;
-use crate::views::{h_rule, ui_text};
+use crate::views::{dropdown_button, h_rule, pane_bar_h, ui_text};
 use crate::workspace::TabKind;
 use rune::{Cursor, El, Phase, PointerPress, ScrollSpec, TextEdit, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
+use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
 
 pub fn render_passage(
     s: &AppState,
@@ -31,18 +31,24 @@ pub fn render_passage(
         .unwrap_or_else(|| "Genesis".into());
     let can_back = tab.history.can_back();
     let can_fwd = tab.history.can_forward();
+    let book_open =
+        matches!(s.overlay, Overlay::BookPicker { for_guest, .. } if for_guest == is_guest);
+    let chapter_open =
+        matches!(s.overlay, Overlay::ChapterPicker { for_guest, .. } if for_guest == is_guest);
 
     // Per-pane navigation bar: history arrows on left, centered < [Book] [Chapter] >
     let nav_bar = row()
         .key("toolbar")
         .w_full()
-        .h((40.0 * s.ui_scale()).round())
+        .h(pane_bar_h(s))
         .px(12.0)
         .center_y()
         .justify_between()
         .fill(palette.bg())
         .child(
             row()
+                .w(0.0)
+                .grow(1.0)
                 .gap(2.0)
                 .center_y()
                 .child(
@@ -80,9 +86,7 @@ pub fn render_passage(
                         .key("prev-chapter"),
                 )
                 .child(
-                    Button::new(format!("{book_name} ▾"))
-                        .variant(ButtonVariant::Neutral)
-                        .control_size(ControlSize::Regular)
+                    dropdown_button(s, book_name, book_open, ControlSize::Regular, kit)
                         .on_press(move |s: &mut AppState| {
                             if matches!(s.overlay, Overlay::BookPicker { .. }) {
                                 s.close_overlay();
@@ -103,9 +107,7 @@ pub fn render_passage(
                         }),
                 )
                 .child(
-                    Button::new(format!("{} ▾", at.chapter))
-                        .variant(ButtonVariant::Neutral)
-                        .control_size(ControlSize::Regular)
+                    dropdown_button(s, at.chapter.to_string(), chapter_open, ControlSize::Regular, kit)
                         .on_press(move |s: &mut AppState| {
                             if matches!(s.overlay, Overlay::ChapterPicker { .. }) {
                                 s.close_overlay();
@@ -133,7 +135,8 @@ pub fn render_passage(
                         .key("next-chapter"),
                 ),
         )
-        .child(el().w(60.0)); // balance left history arrows so book/chapter stays visually centered
+        // Equal-growth spacer matching the history group keeps book/chapter centered
+        .child(el().w(0.0).grow(1.0));
 
     let open_word_idx = match &s.overlay {
         Overlay::WordLookup(wl) => Some(wl.word_idx),

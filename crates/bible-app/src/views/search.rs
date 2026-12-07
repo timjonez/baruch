@@ -5,7 +5,7 @@ use crate::nav::{self, Ref};
 use crate::rich_text;
 use crate::state::{AppState, Tab};
 use crate::theme::Palette;
-use crate::views::{h_rule, ui_text};
+use crate::views::{h_rule, toggle_button, ui_text};
 use crate::workspace::TabKind;
 use bible_app_db::{self as db, LibraryKind, MatchMode, SearchScope};
 use rune::{El, ScrollSpec, Tx, col, row, text};
@@ -47,7 +47,7 @@ pub fn render_search(
         .build(kit)
         .key(format!("search-input-{}", tab.id));
 
-    let mut scope_row = row().gap(4.0).wrap();
+    let mut scope_row = row().w_full().gap(4.0).flex_wrap();
     for scope in SearchScope::ALL {
         let active = st.scope == scope;
         scope_row = scope_row.child(
@@ -72,7 +72,7 @@ pub fn render_search(
         );
     }
 
-    let mut mode_row = row().gap(4.0).wrap().center_y();
+    let mut mode_row = row().w_full().gap(4.0).flex_wrap().center_y();
     for mode in MatchMode::ALL {
         let active = st.mode == mode;
         mode_row = mode_row.child(
@@ -103,18 +103,7 @@ pub fn render_search(
         );
     }
     mode_row = mode_row.child(
-        Button::new(if st.match_case {
-            "Match case: On"
-        } else {
-            "Match case"
-        })
-        .variant(if st.match_case {
-            ButtonVariant::Contrast
-        } else {
-            ButtonVariant::Ghost
-        })
-        .control_size(ControlSize::Small)
-        .on_press(move |s: &mut AppState| {
+        toggle_button("Match case", st.match_case, kit).on_press(move |s: &mut AppState| {
             let t = if is_guest {
                 s.current_tab_mut().guest.as_deref_mut().unwrap()
             } else {
@@ -137,7 +126,7 @@ pub fn render_search(
         .child(mode_row);
 
     if !st.by_book.is_empty() {
-        let mut chips = row().gap(4.0).wrap();
+        let mut chips = row().w_full().gap(4.0).flex_wrap();
         chips = chips.child(
             Button::new(format!("All ({})", st.total))
                 .variant(if st.book_chip.is_none() {
@@ -292,6 +281,7 @@ pub fn render_search(
                     } else {
                         palette.bg()
                     })
+                    .hover_fill(palette.hover_color())
                     .on_press(move |s: &mut AppState| {
                         if is_guest {
                             s.navigate_to(at, true);
@@ -409,6 +399,7 @@ pub fn render_search(
                     } else {
                         palette.bg()
                     })
+                    .hover_fill(palette.hover_color())
                     .on_press(move |s: &mut AppState| {
                         if let Some(at) = ref_opt {
                             if is_guest {

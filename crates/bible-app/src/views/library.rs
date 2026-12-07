@@ -6,7 +6,7 @@ use crate::icons;
 use crate::rich_text;
 use crate::state::{AppState, Tab};
 use crate::theme::Palette;
-use crate::views::{h_rule, overlays, passage, ui_text, v_rule};
+use crate::views::{h_rule, overlays, pane_bar_h, passage, ui_text, v_rule};
 use bible_app_db as db;
 use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
@@ -28,13 +28,15 @@ pub fn render_library(
 
     let top_bar = row()
         .w_full()
-        .h(40.0)
+        .h(pane_bar_h(s))
         .px(12.0)
         .gap(10.0)
         .center_y()
+        .justify_between()
         .fill(palette.bg())
         .child(
             text(active_mod_title.clone())
+                .min_w(0.0)
                 .font(ui_text(s, 13.5, 600.0))
                 .color(palette.fg())
                 .truncate(),
@@ -107,6 +109,11 @@ pub fn render_library(
                 } else {
                     palette.header_color()
                 })
+                .hover_fill(if active {
+                    palette.elevated_color()
+                } else {
+                    palette.hover_color()
+                })
                 .on_press(move |s: &mut AppState| {
                     s.open_library_entry(&m, entry_i, is_guest);
                 })
@@ -172,7 +179,7 @@ pub fn render_library(
             ));
 
         if !see_codes.is_empty() {
-            let mut see_row = row().gap(6.0).wrap().center_y().child(
+            let mut see_row = row().w_full().gap(6.0).flex_wrap().center_y().child(
                 text("See also")
                     .font(ui_text(s, 12.5, 500.0))
                     .color(palette.muted_color()),

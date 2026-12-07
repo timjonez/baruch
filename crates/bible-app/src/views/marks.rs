@@ -50,6 +50,8 @@ pub fn render_bookmarks(s: &AppState, palette: &Palette, kit: &Kit) -> El {
     if s.bookmarks_cache.is_empty() {
         inner = inner.child(
             text("No bookmarks yet. Press Ctrl+D or right-click any verse to bookmark it.")
+                .w_full()
+                .wrap()
                 .font(ui_text(s, 13.5, 400.0))
                 .color(palette.muted_color()),
         );
@@ -72,6 +74,7 @@ pub fn render_bookmarks(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                     .justify_between()
                     .center_y()
                     .fill(palette.elevated_color())
+                    .hover_fill(palette.hover_color())
                     .border(1.0, palette.border_color())
                     .on_press(move |s: &mut AppState| s.navigate_to(at, true))
                     .child(
@@ -153,6 +156,8 @@ pub fn render_notes(s: &AppState, palette: &Palette, kit: &Kit) -> El {
     if s.notes_cache.is_empty() {
         inner = inner.child(
             text("No notes yet. Press Ctrl+Shift+N or right-click any verse to add a note.")
+                .w_full()
+                .wrap()
                 .font(ui_text(s, 13.5, 400.0))
                 .color(palette.muted_color()),
         );
@@ -168,6 +173,7 @@ pub fn render_notes(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                     .gap(6.0)
                     .radius(8.0)
                     .fill(palette.elevated_color())
+                    .hover_fill(palette.hover_color())
                     .border(1.0, palette.border_color())
                     .on_press(move |s: &mut AppState| s.open_note_for(at))
                     .child(

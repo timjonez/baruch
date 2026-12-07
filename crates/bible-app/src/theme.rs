@@ -165,6 +165,11 @@ impl Palette {
         parse_hex(&self.foreground, if self.dark { 0.14 } else { 0.12 })
     }
 
+    /// Fill for clickable rows and cards under the pointer.
+    pub fn hover_color(&self) -> Color {
+        parse_hex(&self.foreground, if self.dark { 0.08 } else { 0.06 })
+    }
+
     pub fn column_edge_color(&self) -> Color {
         parse_hex(&self.foreground, 0.08)
     }

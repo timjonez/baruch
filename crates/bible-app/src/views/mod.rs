@@ -14,7 +14,7 @@ use crate::state::{AppState, Overlay, Tab};
 use crate::theme::Palette;
 use crate::workspace::TabKind;
 use rune::tok::TextStyle;
-use rune::{Cursor, Cx, El, Phase, Tx, col, el, row, text};
+use rune::{Cursor, Cx, El, Phase, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 pub fn h_rule(palette: &Palette) -> El {
@@ -27,6 +27,40 @@ pub fn v_rule(palette: &Palette) -> El {
 
 pub fn ui_text(s: &AppState, size: f32, weight: f32) -> TextStyle {
     TextStyle::new((size * s.ui_scale()).round(), weight)
+}
+
+/// Shared height for the bar atop every pane so side-by-side bottom rules line up.
+pub fn pane_bar_h(s: &AppState) -> f32 {
+    (40.0 * s.ui_scale()).round()
+}
+
+/// Neutral button that opens a picker, with a trailing chevron that flips while open.
+pub fn dropdown_button(
+    s: &AppState,
+    label: impl Into<String>,
+    open: bool,
+    size: ControlSize,
+    kit: &Kit,
+) -> Button {
+    let chevron = if open {
+        kit.glyph.chevron_up
+    } else {
+        kit.glyph.chevron_down
+    };
+    Button::new(label)
+        .variant(ButtonVariant::Neutral)
+        .control_size(size)
+        .expanded(open)
+        .trailing(icon(chevron, (14.0 * s.ui_scale()).round()).color(kit.c.icon_muted))
+}
+
+/// Small on/off filter button: ghost while off, pressed with a check mark while on.
+pub fn toggle_button(label: impl Into<String>, on: bool, kit: &Kit) -> Button {
+    let b = Button::new(label)
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::Small)
+        .pressed(on);
+    if on { b.icon(kit.glyph.check_small) } else { b }
 }
 
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
@@ -139,16 +173,21 @@ fn render_header_bar(s: &AppState, palette: &Palette, kit: &Kit) -> El {
             palette.muted_color()
         };
 
-        let item = row()
+        let mut item = row()
             .key(format!("tab-{}", tab.id))
-            .h(30.0)
-            .px(12.0)
-            .gap(8.0)
+            .h((30.0 * s.ui_scale()).round())
+            .pl(12.0)
+            .pr(6.0)
+            .gap(6.0)
             .center_y()
             .radius(7.0)
             .fill(tab_bg)
             .border(if active { 1.0 } else { 0.0 }, palette.border_color())
-            .on_press(move |s: &mut AppState| s.switch_tab(idx))
+            .on_press(move |s: &mut AppState| s.switch_tab(idx));
+        if !active {
+            item = item.hover_fill(palette.hover_color());
+        }
+        let item = item
             .child(
                 text(title)
                     .font(ui_text(s, 13.0, if active { 600.0 } else { 400.0 }))
@@ -299,13 +338,8 @@ fn render_guest_header(s: &AppState, guest: &Tab, palette: &Palette, kit: &Kit) 
     let mut actions = row().gap(4.0).center_y();
     if show_follow {
         actions = actions.child(
-            Button::new(if following { "Following" } else { "Follow" })
-                .variant(if following {
-                    ButtonVariant::Contrast
-                } else {
-                    ButtonVariant::Ghost
-                })
-                .control_size(ControlSize::Small)
+            toggle_button("Follow", following, kit)
+                .help("Keep this pane on the verse you are reading")
                 .on_press(|s: &mut AppState| s.toggle_follow(true))
                 .build(kit)
                 .key("guest-follow-btn"),
@@ -333,13 +367,15 @@ fn render_guest_header(s: &AppState, guest: &Tab, palette: &Palette, kit: &Kit) 
     row()
         .key("guest-header")
         .w_full()
-        .h(38.0)
+        .h(pane_bar_h(s))
         .px(12.0)
+        .gap(8.0)
         .center_y()
         .justify_between()
         .fill(palette.header_color())
         .child(
             text(title)
+                .min_w(0.0)
                 .font(ui_text(s, 13.0, 600.0))
                 .color(palette.fg())
                 .truncate(),
