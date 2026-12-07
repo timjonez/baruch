@@ -5,7 +5,7 @@
 use crate::icons;
 use crate::nav::Ref;
 use crate::rich_text;
-use crate::state::{AppState, Overlay, Tab};
+use crate::state::{AppState, ChapterCache, Overlay, Tab};
 use crate::theme::Palette;
 use crate::views::{dropdown_button, h_rule, pane_bar_h, ui_text};
 use crate::workspace::TabKind;
@@ -144,10 +144,7 @@ pub fn render_passage(
     };
 
     let body = if let Some(ch) = &tab.chapter {
-        let key = format!(
-            "passage-text-{}-{}-{}-{}",
-            tab.id, ch.book, ch.chapter, ch.paragraphs
-        );
+        let key = passage_text_key(tab.id, ch);
         rich_text::render_chapter_text(
             &key,
             &ch.layout,
@@ -242,6 +239,13 @@ pub fn column_resize_handle(key: &str, sign: f32, palette: &Palette) -> El {
         )
 }
 
+fn passage_text_key(tab_id: u64, ch: &ChapterCache) -> String {
+    format!(
+        "passage-text-{}-{}-{}-{}",
+        tab_id, ch.book, ch.chapter, ch.paragraphs
+    )
+}
+
 fn selected_spans_from_tx(s: &AppState, tx: &Tx) -> Vec<(u8, i32, i32)> {
     let Some(sel) = tx.text_selection() else {
         return Vec::new();
@@ -249,7 +253,7 @@ fn selected_spans_from_tx(s: &AppState, tx: &Tx) -> Vec<(u8, i32, i32)> {
     let Some(ch) = s.current_tab().chapter.as_ref() else {
         return Vec::new();
     };
-    let expected_key = format!("chapter-text-{}", s.current_tab().id);
+    let expected_key = passage_text_key(s.current_tab().id, ch);
     let Some(st) = sel
         .texts()
         .iter()
