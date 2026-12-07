@@ -12,6 +12,7 @@ pub mod word_study;
 use crate::icons;
 use crate::state::{AppState, Overlay, Tab};
 use crate::theme::Palette;
+use crate::updater::{self, UpdateStatus};
 use crate::workspace::TabKind;
 use rune::tok::TextStyle;
 use rune::{Cursor, Cx, El, Phase, Tx, col, el, icon, row, text};
@@ -81,8 +82,15 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .h_full()
         .fill(palette.bg())
         .child(header)
-        .child(h_rule(&palette))
-        .child(body);
+        .child(h_rule(&palette));
+
+    if !matches!(s.update_status, UpdateStatus::Idle) {
+        root = root
+            .child(render_update_banner(s, &palette, &kit))
+            .child(h_rule(&palette));
+    }
+
+    root = root.child(body);
 
     if let Some(msg) = &s.toast {
         root = root
@@ -411,6 +419,121 @@ fn render_tab_content(
         TabKind::Notes => marks::render_notes(s, palette, kit),
         TabKind::Blank => overlays::render_blank_launcher(s, palette, kit),
     }
+}
+
+fn render_update_banner(s: &AppState, palette: &Palette, kit: &Kit) -> El {
+    let mut actions = row().gap(6.0).center_y();
+    let label: String = match &s.update_status {
+        UpdateStatus::Idle => return el(),
+        UpdateStatus::Checking => "Checking for updates…".to_string(),
+        UpdateStatus::Available(rel) => {
+            let rel_clone = rel.clone();
+            actions = actions
+                .child(
+                    Button::new("Update & Restart")
+                        .variant(ButtonVariant::Contrast)
+                        .control_size(ControlSize::Small)
+                        .on_press(move |s: &mut AppState| s.start_install_update(rel_clone.clone()))
+                        .build(kit)
+                        .key("update-install-btn"),
+                )
+                .child(
+                    IconButton::new(&icons::CLOSE)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Mini)
+                        .help("Dismiss")
+                        .on_press(|s: &mut AppState| s.dismiss_update_banner())
+                        .build(kit)
+                        .key("update-dismiss-btn"),
+                );
+            if rel.has_db_update() {
+                format!("Update available: v{} (includes library update)", rel.version)
+            } else {
+                format!("Update available: v{}", rel.version)
+            }
+        }
+        UpdateStatus::Downloading { version, stage } => {
+            format!("Updating to v{version} — {stage}")
+        }
+        UpdateStatus::ReadyToRestart { version } => {
+            actions = actions
+                .child(
+                    Button::new("Restart Now")
+                        .variant(ButtonVariant::Contrast)
+                        .control_size(ControlSize::Small)
+                        .on_press(|s: &mut AppState| {
+                            s.persist_config();
+                            if let Err(err) = updater::restart_self() {
+                                s.update_status = UpdateStatus::Error {
+                                    message: err,
+                                    retry_install: None,
+                                };
+                            }
+                        })
+                        .build(kit)
+                        .key("update-restart-btn"),
+                )
+                .child(
+                    IconButton::new(&icons::CLOSE)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Mini)
+                        .help("Dismiss")
+                        .on_press(|s: &mut AppState| s.dismiss_update_banner())
+                        .build(kit)
+                        .key("update-dismiss-btn"),
+                );
+            format!("v{version} installed. Restart to finish updating.")
+        }
+        UpdateStatus::Error {
+            message,
+            retry_install,
+        } => {
+            let retry_rel = retry_install.clone();
+            actions = actions
+                .child(
+                    Button::new("Retry")
+                        .variant(ButtonVariant::Neutral)
+                        .control_size(ControlSize::Small)
+                        .on_press(move |s: &mut AppState| {
+                            if let Some(rel) = retry_rel.clone() {
+                                s.start_install_update(rel);
+                            } else {
+                                s.check_for_updates();
+                            }
+                        })
+                        .build(kit)
+                        .key("update-retry-btn"),
+                )
+                .child(
+                    IconButton::new(&icons::CLOSE)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Mini)
+                        .help("Dismiss")
+                        .on_press(|s: &mut AppState| s.dismiss_update_banner())
+                        .build(kit)
+                        .key("update-dismiss-btn"),
+                );
+            format!("Update failed: {message}")
+        }
+    };
+
+    row()
+        .key("update-banner")
+        .w_full()
+        .h((38.0 * s.ui_scale()).round())
+        .px(14.0)
+        .gap(12.0)
+        .center_y()
+        .justify_between()
+        .fill(palette.elevated_color())
+        .child(
+            text(label)
+                .min_w(0.0)
+                .font(ui_text(s, 12.5, 500.0))
+                .color(palette.fg())
+                .truncate(),
+        )
+        .child(actions)
 }
 
 fn render_toast(s: &AppState, msg: &str, palette: &Palette, kit: &Kit) -> El {

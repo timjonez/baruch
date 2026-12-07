@@ -74,6 +74,15 @@ On first launch the app unpacks `data/baruch.sqlite.gz` to your platform’s app
 
 Mouse back/forward buttons also walk history. In Search, arrow keys preview a hit, Enter opens it beside Search and keeps the list, Esc returns to the previous passage.
 
+## Updates
+
+`bible-app` checks GitHub Releases in the background on launch and shows a non-intrusive banner when a newer version is available. You can also check manually from the main menu (**Check for Updates**).
+
+- **Binary & checksum verification:** Updates download the platform binary archive (`baruch-<os>-<arch>.gz`), verify its SHA-256 against `SHA256SUMS.txt`, atomically replace the executable, and restart the app.
+- **Optional library database updates:** If a release includes a newer `baruch.sqlite.gz`, it is downloaded, verified, and staged to swap in cleanly on restart. Releases where the library has not changed only download the binary.
+- **Publishing a release:** Bump `version` in `Cargo.toml`, commit, and push a version tag (e.g. `git tag v0.2.0 && git push origin v0.2.0`). The GitHub Actions workflow in `.github/workflows/release.yml` builds Linux, macOS, and Windows binaries, attaches `baruch.sqlite.gz` when changed, generates `SHA256SUMS.txt`, and publishes the GitHub Release.
+- Set `BARUCH_NO_AUTO_UPDATE=1` to disable background update checks on launch.
+
 ## Files
 
 | Path | Contents |
@@ -82,3 +91,4 @@ Mouse back/forward buttons also walk history. In Search, arrow keys preview a hi
 | `~/.local/share/baruch/user.sqlite` | Bookmarks, notes, highlights |
 | `~/.config/baruch/state.toml` | Last position, font size, paragraphs |
 | `BARUCH_THEME` | Optional path to an Omarchy-style `colors.toml` |
+| `BARUCH_NO_AUTO_UPDATE` | Set to `1` to disable background update checks |

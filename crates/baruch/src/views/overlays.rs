@@ -10,6 +10,7 @@ use crate::state::{
     WsPickTarget,
 };
 use crate::theme::Palette;
+use crate::updater::{self, UpdateStatus};
 use crate::user_db;
 use crate::views::{h_rule, ui_text, v_rule};
 use crate::workspace::TabKind;
@@ -442,7 +443,7 @@ pub fn render_overlay(
         }
         Overlay::AppMenu | Overlay::StudyMenu => {
             let menu_w = (290.0 * s.ui_scale()).max(290.0);
-            let (w, h) = popup_size(s, menu_w, 496.0, 240.0, 200.0, win_size);
+            let (w, h) = popup_size(s, menu_w, 536.0, 240.0, 200.0, win_size);
             let x = (win_size.0 - w - 10.0 + s.popover_drag[0])
                 .clamp(12.0, (win_size.0 - w - 12.0).max(12.0));
             let y = (46.0 + s.popover_drag[1]).clamp(46.0, (win_size.1 - h - 12.0).max(46.0));
@@ -1520,7 +1521,66 @@ fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit
                 s.popover_size = None;
                 s.overlay = Overlay::AboutDialog { section: 0 };
             }),
-        );
+        )
+        .child(h_rule(palette))
+        .child({
+            let (update_label, version_tag) = match &s.update_status {
+                UpdateStatus::Available(rel) => (
+                    format!("Update to v{}", rel.version),
+                    format!("v{}", updater::CURRENT_VERSION),
+                ),
+                UpdateStatus::Checking => (
+                    "Checking for Updates…".to_string(),
+                    format!("v{}", updater::CURRENT_VERSION),
+                ),
+                UpdateStatus::Downloading { version, .. } => (
+                    format!("Updating to v{version}…"),
+                    format!("v{}", updater::CURRENT_VERSION),
+                ),
+                _ => (
+                    "Check for Updates".to_string(),
+                    format!("v{}", updater::CURRENT_VERSION),
+                ),
+            };
+            let available_rel = match &s.update_status {
+                UpdateStatus::Available(rel) => Some(rel.clone()),
+                _ => None,
+            };
+            row()
+                .key("menu-check-updates")
+                .w_full()
+                .px(8.0)
+                .py(6.0)
+                .gap(8.0)
+                .radius(6.0)
+                .center_y()
+                .justify_between()
+                .hover_fill(palette.border_color())
+                .on_press(move |s: &mut AppState| {
+                    s.close_overlay();
+                    if let Some(rel) = available_rel.clone() {
+                        s.start_install_update(rel);
+                    } else {
+                        s.check_for_updates();
+                    }
+                })
+                .child(
+                    text(update_label)
+                        .min_w(0.0)
+                        .font(ui_text(s, 13.0, 450.0))
+                        .color(if matches!(s.update_status, UpdateStatus::Available(_)) {
+                            palette.accent_color()
+                        } else {
+                            palette.fg()
+                        })
+                        .truncate(),
+                )
+                .child(
+                    text(version_tag)
+                        .font(ui_text(s, 11.5, 450.0))
+                        .color(palette.muted_color()),
+                )
+        });
 
     dialog_card("app-menu-dialog", width, height, palette, kit)
         .h(height)
