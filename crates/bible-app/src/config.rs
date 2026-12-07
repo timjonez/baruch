@@ -180,7 +180,11 @@ fn extract_gzip(src: &Path, dest: &Path) -> io::Result<()> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = dest.with_extension("sqlite.partial");
+    // A temp file per extractor: two processes (or parallel tests) unpacking at
+    // once must not interleave writes into one shared partial file.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dest.with_extension(format!("sqlite.{}-{seq}.partial", std::process::id()));
     {
         let input = fs::File::open(src)?;
         let mut decoder = flate2::read::GzDecoder::new(input);
@@ -272,6 +276,28 @@ mod tests {
         }
         extract_gzip(&src, &dest).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), b"sqlite-payload");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_extracts_never_interleave() {
+        let dir = std::env::temp_dir().join(format!("bible-app-gz-par-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("t.sqlite.gz");
+        let dest = dir.join("t.sqlite");
+        let payload: Vec<u8> = (0..4_000_000u32).flat_map(|i| i.to_le_bytes()).collect();
+        {
+            let file = fs::File::create(&src).unwrap();
+            let mut enc = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
+            enc.write_all(&payload).unwrap();
+            enc.finish().unwrap();
+        }
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| extract_gzip(&src, &dest).unwrap());
+            }
+        });
+        assert!(fs::read(&dest).unwrap() == payload, "extracted database was corrupted");
         let _ = fs::remove_dir_all(&dir);
     }
 }
