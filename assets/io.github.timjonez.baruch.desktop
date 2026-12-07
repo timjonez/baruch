@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Baruch
+Comment=King James Bible reader with offline study library
+Exec=baruch
+Icon=io.github.timjonez.baruch
+Terminal=false
+Categories=Education;Literature;Utility;
+Keywords=Bible;KJV;Scripture;Commentary;Strong;Lexicon;Study;
+StartupNotify=true
+StartupWMClass=io.github.timjonez.baruch

@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/bible-app",
-    "crates/bible-app-db",
+    "crates/baruch",
+    "crates/baruch-db",
 ]
 
 [workspace.package]
