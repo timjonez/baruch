@@ -1,5 +1,5 @@
 //! New-tab launcher: Book and Chapter dropdowns that fill this tab with a passage,
-//! a row of one-line study tool buttons, then grouped library lists.
+//! a stack of one-line study tool buttons, then grouped library lists.
 
 use crate::icons;
 use crate::nav::VerseRange;
@@ -91,7 +91,7 @@ pub fn render_blank_launcher(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                 .color(palette.muted_color()),
         );
 
-    let mut tools = row().w_full().gap(6.0).flex_wrap();
+    let mut tools = col().w_full().gap(6.0).items_start();
     for tool in TOOLS {
         tools = tools.child(tool_button(tool, kit));
     }
