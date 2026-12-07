@@ -1,8 +1,8 @@
 # bible-app
 
-A native Linux reader for the King James Bible, with a local library of public-domain commentary, lexicons, dictionaries, and topical works.
+A native, cross-platform reader for the King James Bible, with a local library of public-domain commentary, lexicons, dictionaries, and topical works.
 
-It is a GTK 4 / libadwaita desktop app. The whole library lives in a shipped SQLite file, so reading and study stay offline after the first unpack.
+It is built in Rust with [Rune](https://github.com/anomalyco/rune) (OpenCode’s GPU-rendered native UI framework) for macOS, Windows, and Linux. The whole library lives in a shipped SQLite file, so reading and study stay offline after the first unpack.
 
 ## What it has
 
@@ -35,7 +35,7 @@ Licenses for the dumps (Open Scriptures BDB is CC BY 4.0) are in [`data/README.m
 
 **Keep local marks.** Right-click a verse to bookmark it or add a note. Select words and highlight them. A bookmark underlines the verse number; a note washes it. Bookmarks, notes, and highlights are verse-anchored, stored separately from the library, and exportable as Markdown.
 
-**Follow the desktop theme.** On Omarchy the window tracks the current theme. Elsewhere it follows the libadwaita light/dark scheme and accent color.
+**Follow the desktop theme.** Automatically follows the OS light/dark appearance on macOS, Windows, and Linux, with a manual Light/Dark switch in the menu. On Omarchy (or when `BIBLE_APP_THEME` points to an Omarchy-style `colors.toml`), it loads that palette instead.
 
 **Find your way around.** Tagged words show a pointer and underline on hover.
 The menu's Keyboard Shortcuts dialog (Ctrl+?) lists reading and study controls.
@@ -49,13 +49,9 @@ The Library bar includes a dictionary picker and an introductory empty page.
 cargo run -p bible-app
 ```
 
-Needs a C toolchain plus the GTK 4 and libadwaita development libraries. On Debian/Ubuntu:
+No GTK 4 or libadwaita libraries are required. Rune renders natively with Metal on macOS, DirectX 12 on Windows, and Vulkan/CPU on Linux. On Linux hosts that open windows, ensure runtime `libxkbcommon` and `libwayland-client` (or X11) are installed.
 
-```bash
-sudo apt install build-essential pkg-config libgtk-4-dev libadwaita-1-dev
-```
-
-On first launch the app unpacks `data/bible-app.sqlite.gz` to `~/.local/share/bible-app/bible-app.sqlite`. Point `BIBLE_APP_DB` at an unpacked copy to skip that.
+On first launch the app unpacks `data/bible-app.sqlite.gz` to your platform’s application data directory (`~/.local/share/bible-app/bible-app.sqlite` on Linux, `~/Library/Application Support/bible-app/bible-app.sqlite` on macOS, `%APPDATA%\bible-app\bible-app.sqlite` on Windows). Point `BIBLE_APP_DB` at an unpacked copy to skip that.
 
 ## Shortcuts
 

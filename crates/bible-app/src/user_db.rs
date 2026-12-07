@@ -527,7 +527,6 @@ pub fn list_notes(conn: &Connection) -> rusqlite::Result<Vec<Note>> {
     rows.collect()
 }
 
-#[cfg(test)]
 pub fn get_highlight(conn: &Connection, at: Ref) -> rusqlite::Result<Option<String>> {
     conn.query_row(
         "SELECT color FROM highlights
@@ -540,7 +539,6 @@ pub fn get_highlight(conn: &Connection, at: Ref) -> rusqlite::Result<Option<Stri
     .optional()
 }
 
-#[cfg(test)]
 pub fn set_highlight(
     conn: &Connection,
     at: Ref,
