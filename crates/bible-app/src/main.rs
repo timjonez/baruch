@@ -286,23 +286,29 @@ mod headless_tests {
         rt.state.new_tab(TabKind::Blank);
         rt.frame(1.0 / 60.0);
 
-        // A book opens at chapter 1 in this same tab
+        // Picking a book stages chapter 1; Open fills this same tab
         rt.click("book-picker-btn");
         rt.frame(1.0 / 60.0);
         rt.click("pick-book-2"); // Exodus
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.current_tab().kind.is_blank());
+        rt.click("launch-open");
         rt.frame(1.0 / 60.0);
         assert!(matches!(
             rt.state.current_tab().kind,
             TabKind::Passage { at } if at.book == 2 && at.chapter == 1
         ));
 
-        // A chapter opens in the shown book, again in place
+        // A chapter is staged in the shown book, then opened in place
         rt.state.new_tab(TabKind::Blank);
         let tabs = rt.state.tabs.len();
         rt.frame(1.0 / 60.0);
         rt.click("chapter-picker-btn");
         rt.frame(1.0 / 60.0);
         rt.click("pick-ch-2-5");
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.current_tab().kind.is_blank());
+        rt.click("launch-open");
         rt.frame(1.0 / 60.0);
         assert_eq!(rt.state.tabs.len(), tabs);
         assert!(matches!(
@@ -485,8 +491,30 @@ mod headless_tests {
             "launch-mhc",
             "launch-word-study",
             "launch-bookmarks",
+            "launch-notes",
+            "launch-open",
         ] {
             assert!(rt3.presented(key).is_some(), "launcher card {key} missing");
         }
+
+        // Picking a book/chapter on a blank tab stages it; Open fills the tab.
+        rt3.state.pick_ref(false, Ref { book: 19, chapter: 23, verse: 1 });
+        assert!(rt3.state.current_tab().kind.is_blank());
+        assert!(matches!(rt3.state.overlay, Overlay::None));
+        assert_eq!(rt3.state.active_ref().book, 19);
+        assert_eq!(rt3.state.active_ref().chapter, 23);
+        rt3.state.open_launch_ref();
+        assert!(matches!(
+            rt3.state.current_tab().kind,
+            TabKind::Passage { at } if at.book == 19 && at.chapter == 23
+        ));
+        assert!(rt3.state.current_tab().launch_ref.is_none());
+
+        // Off a blank tab, picking still navigates immediately.
+        rt3.state.pick_ref(false, Ref { book: 43, chapter: 3, verse: 1 });
+        assert!(matches!(
+            rt3.state.current_tab().kind,
+            TabKind::Passage { at } if at.book == 43 && at.chapter == 3
+        ));
     }
 }

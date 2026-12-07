@@ -1,5 +1,5 @@
-//! New-tab launcher: Book and Chapter dropdowns that fill this tab with a passage,
-//! a stack of one-line study tool buttons, then grouped library lists.
+//! New-tab launcher: Book and Chapter dropdowns with an Open button that fills this
+//! tab with the passage, a card of study tools, then grouped library cards.
 
 use crate::icons;
 use crate::nav::VerseRange;
@@ -59,10 +59,17 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         key: "launch-bookmarks",
-        title: "Bookmarks & Notes",
-        desc: "Saved verses and notes, exportable to Markdown",
+        title: "Bookmarks",
+        desc: "Saved verses, exportable to Markdown",
         glyph: &icons::BOOKMARK,
         action: |s| s.open_in_current_or_new_tab(TabKind::Bookmarks),
+    },
+    Tool {
+        key: "launch-notes",
+        title: "Notes",
+        desc: "Your study notes on verses, exportable to Markdown",
+        glyph: &icons::NOTE,
+        action: |s| s.open_in_current_or_new_tab(TabKind::Notes),
     },
 ];
 
@@ -91,10 +98,16 @@ pub fn render_blank_launcher(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                 .color(palette.muted_color()),
         );
 
-    let mut tools = col().w_full().gap(6.0).items_start();
-    for tool in TOOLS {
-        tools = tools.child(tool_button(tool, kit));
-    }
+    let tools = launcher_card(
+        s,
+        palette,
+        TOOLS.iter().map(|tool| {
+            let action = tool.action;
+            card_item(s, palette, tool.key, tool.glyph, tool.title.to_owned())
+                .help(tool.desc)
+                .on_press(move |s: &mut AppState| action(s))
+        }),
+    );
 
     let mut inner = col()
         .w_full()
@@ -129,7 +142,8 @@ pub fn render_blank_launcher(s: &AppState, palette: &Palette, kit: &Kit) -> El {
         )
 }
 
-/// Book and chapter of the last passage; choosing either opens it in this tab.
+/// Book and chapter pickers (seeded with the last passage) plus an Open button that
+/// fills this tab with the chosen chapter.
 fn read_pickers(s: &AppState, kit: &Kit) -> El {
     let at = s.active_ref();
     let book_name = s
@@ -140,7 +154,20 @@ fn read_pickers(s: &AppState, kit: &Kit) -> El {
         .unwrap_or_else(|| "Genesis".into());
     row()
         .w_full()
+        .gap(6.0)
+        .center_y()
+        .flex_wrap()
         .child(book_chapter_pickers(s, &book_name, at, false, ControlSize::Large, kit))
+        .child(
+            Button::new("Open")
+                .icon(&icons::ARROW_RIGHT)
+                .variant(ButtonVariant::Submit)
+                .control_size(ControlSize::Large)
+                .help(format!("Read {book_name} {}", at.chapter))
+                .on_press(|s: &mut AppState| s.open_launch_ref())
+                .build(kit)
+                .key("launch-open"),
+        )
 }
 
 /// Eyebrow label over a block of launcher content.
@@ -152,66 +179,66 @@ fn section(s: &AppState, label: &str, body: El, palette: &Palette) -> El {
         .child(body)
 }
 
-/// One-line button for a study tool, matching the Read dropdowns; the description
-/// is its tooltip.
-fn tool_button(tool: &Tool, kit: &Kit) -> El {
-    Button::new(tool.title)
-        .icon(tool.glyph)
-        .variant(ButtonVariant::Neutral)
-        .control_size(ControlSize::Large)
-        .help(tool.desc)
-        .on_press(tool.action)
-        .build(kit)
-        .key(tool.key)
-}
-
-/// One panel listing every library module of `kind`, two columns when there is room.
+/// One panel listing every library module of `kind`.
 fn library_group(s: &AppState, kind: &str, glyph: &'static rune::Icon, palette: &Palette) -> Option<El> {
-    let sc = s.ui_scale();
-    let px = |v: f32| (v * sc).round();
     let mods: Vec<_> = s.dict_modules.iter().filter(|m| m.kind == kind).collect();
     if mods.is_empty() {
         return None;
     }
-    let mut list = row().w_full().gap(px(2.0)).flex_wrap();
-    for m in mods {
-        let mod_id = m.id.clone();
-        list = list.child(
-            row()
-                .key(format!("launch-lib-{mod_id}"))
-                .w(px(CELL_BASIS))
-                .grow(1.0)
-                .min_w(px(CELL_BASIS))
-                .px(px(10.0))
-                .py(px(8.0))
-                .gap(px(10.0))
-                .center_y()
-                .radius(px(8.0))
-                .hover_fill(palette.hover_color())
-                .on_press(move |s: &mut AppState| {
+    Some(launcher_card(
+        s,
+        palette,
+        mods.into_iter().map(|m| {
+            let mod_id = m.id.clone();
+            card_item(s, palette, &format!("launch-lib-{mod_id}"), glyph, m.title.clone()).on_press(
+                move |s: &mut AppState| {
                     s.open_in_current_or_new_tab(TabKind::Library {
                         module: mod_id.clone(),
                         headword: None,
                     });
-                })
-                .child(icon(glyph, px(15.0)).color(palette.muted_color()))
-                .child(
-                    text(m.title.clone())
-                        .font(ui_text(s, 13.0, 500.0))
-                        .color(palette.fg())
-                        .truncate(),
-                ),
-        );
+                },
+            )
+        }),
+    ))
+}
+
+/// Bordered panel of launcher items, two columns when there is room.
+fn launcher_card(s: &AppState, palette: &Palette, items: impl IntoIterator<Item = El>) -> El {
+    let px = |v: f32| (v * s.ui_scale()).round();
+    let mut list = row().w_full().gap(px(2.0)).flex_wrap();
+    for item in items {
+        list = list.child(item);
     }
-    Some(
-        col()
-            .w_full()
-            .padding(px(6.0))
-            .radius(px(12.0))
-            .fill(palette.elevated_color())
-            .border(1.0, palette.border_color())
-            .child(list),
-    )
+    col()
+        .w_full()
+        .padding(px(6.0))
+        .radius(px(12.0))
+        .fill(palette.elevated_color())
+        .border(1.0, palette.border_color())
+        .child(list)
+}
+
+/// One clickable icon + title cell inside a [`launcher_card`]; callers attach the action.
+fn card_item(s: &AppState, palette: &Palette, key: &str, glyph: &'static rune::Icon, title: String) -> El {
+    let px = |v: f32| (v * s.ui_scale()).round();
+    row()
+        .key(key.to_owned())
+        .w(px(CELL_BASIS))
+        .grow(1.0)
+        .min_w(px(CELL_BASIS))
+        .px(px(10.0))
+        .py(px(8.0))
+        .gap(px(10.0))
+        .center_y()
+        .radius(px(8.0))
+        .hover_fill(palette.hover_color())
+        .child(icon(glyph, px(15.0)).color(palette.muted_color()))
+        .child(
+            text(title)
+                .font(ui_text(s, 13.0, 500.0))
+                .color(palette.fg())
+                .truncate(),
+        )
 }
 
 /// Quiet footer pointing at the keyboard routes into the same places.

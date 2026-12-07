@@ -447,14 +447,13 @@ fn render_book_picker(
                     || b.abbrev.to_lowercase().contains(&q)
             }) {
                 let book_id = b.id;
-                s.navigate_pane(
+                s.pick_ref(
                     for_guest,
                     Ref {
                         book: book_id,
                         chapter: 1,
                         verse: 1,
                     },
-                    true,
                 );
             }
         })
@@ -495,14 +494,13 @@ fn render_book_picker(
                 })
                 .hover_fill(palette.border_color())
                 .on_press(move |s: &mut AppState| {
-                    s.navigate_pane(
+                    s.pick_ref(
                         for_guest,
                         Ref {
                             book: book_id,
                             chapter: 1,
                             verse: 1,
                         },
-                        true,
                     );
                 })
                 .child(
@@ -577,14 +575,13 @@ fn render_chapter_picker(
                 })
                 .hover_fill(palette.border_color())
                 .on_press(move |s: &mut AppState| {
-                    s.navigate_pane(
+                    s.pick_ref(
                         for_guest,
                         Ref {
                             book,
                             chapter: c,
                             verse: 1,
                         },
-                        true,
                     );
                 })
                 .child(

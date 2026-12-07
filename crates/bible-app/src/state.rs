@@ -169,6 +169,8 @@ pub struct Tab {
     pub word_study: WordStudyState,
     pub note_editor: TextEdit,
     pub highlight_ranges: Vec<(i32, i32)>,
+    /// Reference chosen in a blank tab's Read pickers, waiting for the Open button.
+    pub launch_ref: Option<Ref>,
 }
 
 impl Tab {
@@ -187,6 +189,7 @@ impl Tab {
             word_study: WordStudyState::default(),
             note_editor: TextEdit::new(""),
             highlight_ranges: Vec::new(),
+            launch_ref: None,
         }
     }
 
@@ -435,11 +438,31 @@ impl AppState {
     }
 
     pub fn active_ref(&self) -> Ref {
-        self.current_tab().kind.at().unwrap_or(Ref {
+        let tab = self.current_tab();
+        tab.kind.at().or(tab.launch_ref).unwrap_or(Ref {
             book: self.config.book.max(1),
             chapter: self.config.chapter.max(1),
             verse: self.config.verse.max(1),
         })
+    }
+
+    /// Book/chapter picker choice. A blank tab stages it for the launcher's Open
+    /// button; any other pane navigates straight away.
+    pub fn pick_ref(&mut self, is_guest: bool, at: Ref) {
+        if !is_guest && self.current_tab().kind.is_blank() {
+            let at = self.clamp_ref(at);
+            self.current_tab_mut().launch_ref = Some(at);
+            self.close_overlay();
+        } else {
+            self.navigate_pane(is_guest, at, true);
+        }
+    }
+
+    /// Open the blank tab's staged (or last-read) reference in this tab.
+    pub fn open_launch_ref(&mut self) {
+        let at = self.active_ref();
+        self.current_tab_mut().launch_ref = None;
+        self.navigate_to(at, true);
     }
 
     pub fn persist_config(&mut self) {
