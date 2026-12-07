@@ -1,5 +1,6 @@
 //! Overlays, anchored movable callout popovers, dialogs, menus, and blank launcher.
 
+use crate::docs::{self, DocBlock};
 use crate::icons;
 use crate::nav::{self, Ref, VerseRange};
 use crate::rich_text;
@@ -426,7 +427,7 @@ pub fn render_overlay(
         }
         Overlay::AppMenu | Overlay::StudyMenu => {
             let menu_w = (290.0 * s.ui_scale()).max(290.0);
-            let (w, h) = popup_size(s, menu_w, 460.0, 240.0, 200.0, win_size);
+            let (w, h) = popup_size(s, menu_w, 496.0, 240.0, 200.0, win_size);
             let x = (win_size.0 - w - 10.0 + s.popover_drag[0])
                 .clamp(12.0, (win_size.0 - w - 12.0).max(12.0));
             let y = (46.0 + s.popover_drag[1]).clamp(46.0, (win_size.1 - h - 12.0).max(46.0));
@@ -477,6 +478,16 @@ pub fn render_overlay(
             let card = render_shortcuts_dialog(s, w, h, palette, kit);
             (
                 resizable_popup(card, w, h, 360.0, 260.0, win_size, false),
+                true,
+            )
+        }
+        Overlay::AboutDialog { section } => {
+            let def_w = (760.0 * s.ui_scale()).min(win_size.0 - 32.0).max(480.0);
+            let def_h = (580.0 * s.ui_scale()).min(win_size.1 - 64.0).max(320.0);
+            let (w, h) = popup_size(s, def_w, def_h, 480.0, 320.0, win_size);
+            let card = render_about_dialog(s, *section, w, h, palette, kit);
+            (
+                resizable_popup(card, w, h, 480.0, 320.0, win_size, false),
                 true,
             )
         }
@@ -956,6 +967,378 @@ fn render_shortcuts_dialog(s: &AppState, width: f32, height: f32, palette: &Pale
         .child(body)
 }
 
+fn render_about_dialog(
+    s: &AppState,
+    section_idx: usize,
+    width: f32,
+    height: f32,
+    palette: &Palette,
+    kit: &Kit,
+) -> El {
+    let sections = docs::SECTIONS;
+    let active_idx = section_idx.min(sections.len().saturating_sub(1));
+    let active_sec = &sections[active_idx];
+
+    let sidebar_w = (196.0 * s.ui_scale()).round().min(width * 0.36);
+    let mut sidebar = col()
+        .key("about-sidebar")
+        .w(sidebar_w)
+        .h_full()
+        .gap(3.0)
+        .padding(10.0)
+        .fill(palette.header_color())
+        .scroll(ScrollSpec::default())
+        .child(
+            text("GUIDE")
+                .px(8.0)
+                .pt(2.0)
+                .pb(4.0)
+                .font(ui_text(s, 11.0, 600.0))
+                .color(palette.muted_color()),
+        );
+
+    for (idx, sec) in sections.iter().enumerate() {
+        let is_active = idx == active_idx;
+        sidebar = sidebar.child(
+            row()
+                .key(format!("about-nav-{}", sec.id))
+                .w_full()
+                .px(8.0)
+                .py(7.0)
+                .radius(6.0)
+                .fill(if is_active {
+                    palette.elevated_color()
+                } else {
+                    palette.header_color()
+                })
+                .border(
+                    if is_active { 1.0 } else { 0.0 },
+                    palette.border_color(),
+                )
+                .hover_fill(if is_active {
+                    palette.elevated_color()
+                } else {
+                    palette.hover_color()
+                })
+                .on_press(move |s: &mut AppState| {
+                    s.overlay = Overlay::AboutDialog { section: idx };
+                })
+                .child(
+                    text(sec.title)
+                        .font(ui_text(s, 12.5, if is_active { 600.0 } else { 450.0 }))
+                        .color(if is_active {
+                            palette.accent_color()
+                        } else {
+                            palette.fg()
+                        })
+                        .truncate(),
+                ),
+        );
+    }
+
+    let body_lh = (20.5 * s.ui_scale()).round();
+    let mut article = col()
+        .key(format!("about-body-{active_idx}"))
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .h_full()
+        .padding(20.0)
+        .gap(14.0)
+        .scroll(ScrollSpec::default());
+
+    if active_idx == 0 {
+        article = article.child(
+            row()
+                .w_full()
+                .padding(14.0)
+                .gap(12.0)
+                .center_y()
+                .radius(10.0)
+                .fill(palette.header_color())
+                .border(1.0, palette.border_color())
+                .child(
+                    el().size(36.0, 36.0)
+                        .center()
+                        .radius(9.0)
+                        .fill(palette.word_study_bg())
+                        .child(
+                            icon(&icons::BOOK, (20.0 * s.ui_scale()).round())
+                                .color(palette.accent_color()),
+                        ),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(3.0)
+                        .child(
+                            row()
+                                .gap(8.0)
+                                .center_y()
+                                .child(
+                                    text(docs::APP_NAME)
+                                        .font(
+                                            ui_text(s, 16.0, 600.0)
+                                                .family(rich_text::SERIF_FAMILY),
+                                        )
+                                        .color(palette.fg()),
+                                )
+                                .child(
+                                    el().px(6.0)
+                                        .py(2.0)
+                                        .radius(4.0)
+                                        .fill(palette.elevated_color())
+                                        .border(1.0, palette.border_color())
+                                        .child(
+                                            text(format!("v{}", docs::APP_VERSION))
+                                                .font(ui_text(s, 11.0, 500.0))
+                                                .color(palette.muted_color()),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            text(docs::APP_TAGLINE)
+                                .w_full()
+                                .wrap()
+                                .font(ui_text(s, 12.5, 400.0).lh((18.0 * s.ui_scale()).round()))
+                                .color(palette.muted_color()),
+                        ),
+                ),
+        );
+    }
+
+    article = article.child(
+        col()
+            .w_full()
+            .gap(4.0)
+            .child(
+                text(active_sec.title)
+                    .font(ui_text(s, 20.0, 600.0).family(rich_text::SERIF_FAMILY))
+                    .color(palette.fg()),
+            )
+            .child(
+                text(active_sec.subtitle)
+                    .w_full()
+                    .wrap()
+                    .font(ui_text(s, 13.0, 400.0).lh((19.0 * s.ui_scale()).round()))
+                    .color(palette.muted_color()),
+            ),
+    );
+
+    for block in active_sec.blocks {
+        match block {
+            DocBlock::Paragraph(p) => {
+                article = article.child(
+                    text(*p)
+                        .w_full()
+                        .wrap()
+                        .font(ui_text(s, 13.5, 400.0).lh(body_lh))
+                        .color(palette.fg())
+                        .selectable(true),
+                );
+            }
+            DocBlock::Feature { title, body } => {
+                article = article.child(
+                    col()
+                        .w_full()
+                        .padding(12.0)
+                        .gap(4.0)
+                        .radius(8.0)
+                        .fill(palette.header_color())
+                        .border(1.0, palette.border_color())
+                        .child(
+                            text(*title)
+                                .font(ui_text(s, 13.5, 600.0))
+                                .color(palette.fg()),
+                        )
+                        .child(
+                            text(*body)
+                                .w_full()
+                                .wrap()
+                                .font(ui_text(s, 13.0, 400.0).lh(body_lh))
+                                .color(palette.muted_color())
+                                .selectable(true),
+                        ),
+                );
+            }
+            DocBlock::Catalog(items) => {
+                let mut list = col()
+                    .w_full()
+                    .radius(8.0)
+                    .fill(palette.header_color())
+                    .border(1.0, palette.border_color());
+                for (i, (name, desc)) in items.iter().enumerate() {
+                    if i > 0 {
+                        list = list.child(h_rule(palette));
+                    }
+                    list = list.child(
+                        col()
+                            .w_full()
+                            .px(12.0)
+                            .py(10.0)
+                            .gap(2.0)
+                            .child(
+                                text(*name)
+                                    .font(ui_text(s, 13.0, 600.0))
+                                    .color(palette.fg()),
+                            )
+                            .child(
+                                text(*desc)
+                                    .w_full()
+                                    .wrap()
+                                    .font(
+                                        ui_text(s, 12.5, 400.0)
+                                            .lh((18.5 * s.ui_scale()).round()),
+                                    )
+                                    .color(palette.muted_color()),
+                            ),
+                    );
+                }
+                article = article.child(list);
+            }
+            DocBlock::Tip(tip) => {
+                article = article.child(
+                    row()
+                        .w_full()
+                        .padding(12.0)
+                        .gap(8.0)
+                        .radius(8.0)
+                        .fill(palette.word_study_bg())
+                        .border(1.0, palette.border_color())
+                        .child(
+                            text("Tip")
+                                .font(ui_text(s, 12.0, 700.0))
+                                .color(palette.accent_color()),
+                        )
+                        .child(
+                            text(*tip)
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .wrap()
+                                .font(ui_text(s, 12.5, 450.0).lh((18.5 * s.ui_scale()).round()))
+                                .color(palette.fg()),
+                        ),
+                );
+            }
+        }
+    }
+
+    let prev_idx = active_idx.checked_sub(1);
+    let next_idx = if active_idx + 1 < sections.len() {
+        Some(active_idx + 1)
+    } else {
+        None
+    };
+
+    let footer = row()
+        .w_full()
+        .pt(6.0)
+        .justify_between()
+        .center_y()
+        .child(
+            Button::new(
+                prev_idx
+                    .map(|i| format!("← {}", sections[i].title))
+                    .unwrap_or_else(|| "← Previous".into()),
+            )
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Small)
+            .disabled(prev_idx.is_none())
+            .on_press(move |s: &mut AppState| {
+                if let Some(i) = prev_idx {
+                    s.overlay = Overlay::AboutDialog { section: i };
+                }
+            })
+            .build(kit)
+            .key("about-prev"),
+        )
+        .child(
+            text(format!("{} / {}", active_idx + 1, sections.len()))
+                .font(ui_text(s, 12.0, 500.0))
+                .color(palette.muted_color()),
+        )
+        .child(
+            Button::new(
+                next_idx
+                    .map(|i| format!("{} →", sections[i].title))
+                    .unwrap_or_else(|| "Next →".into()),
+            )
+            .variant(ButtonVariant::Neutral)
+            .control_size(ControlSize::Small)
+            .disabled(next_idx.is_none())
+            .on_press(move |s: &mut AppState| {
+                if let Some(i) = next_idx {
+                    s.overlay = Overlay::AboutDialog { section: i };
+                }
+            })
+            .build(kit)
+            .key("about-next"),
+        );
+
+    article = article.child(h_rule(palette)).child(footer);
+
+    dialog_card("about-dialog", width, height, palette, kit)
+        .h(height)
+        .child(
+            row()
+                .w_full()
+                .px(16.0)
+                .py(11.0)
+                .justify_between()
+                .center_y()
+                .child(
+                    row()
+                        .gap(8.0)
+                        .center_y()
+                        .child(
+                            icon(&icons::BOOK, (16.0 * s.ui_scale()).round())
+                                .color(palette.accent_color()),
+                        )
+                        .child(
+                            text("About & Feature Guide")
+                                .font(ui_text(s, 15.0, 600.0))
+                                .color(palette.fg()),
+                        ),
+                )
+                .child(
+                    row()
+                        .gap(6.0)
+                        .center_y()
+                        .child(
+                            Button::new(format!("Shortcuts ({}+?)", docs::primary_key()))
+                                .variant(ButtonVariant::Ghost)
+                                .control_size(ControlSize::Small)
+                                .on_press(|s: &mut AppState| {
+                                    s.popover_size = None;
+                                    s.overlay = Overlay::ShortcutsDialog;
+                                })
+                                .build(kit)
+                                .key("about-open-shortcuts"),
+                        )
+                        .child(
+                            IconButton::new(&icons::CLOSE)
+                                .variant(IconButtonVariant::GhostMuted)
+                                .control_size(ControlSize::Mini)
+                                .help("Close")
+                                .on_press(|s: &mut AppState| s.close_overlay())
+                                .build(kit)
+                                .key("about-close"),
+                        ),
+                ),
+        )
+        .child(h_rule(palette))
+        .child(
+            row()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(sidebar)
+                .child(v_rule(palette))
+                .child(article),
+        )
+}
+
 /// Complete main menu matching the original app: Text Size, Paragraphs, Study panes,
 /// Marks, Export Markdown, Theme, and Keyboard Shortcuts.
 fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit: &Kit) -> El {
@@ -1111,7 +1494,16 @@ fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit
         )
         .child(
             menu_item("menu-shortcuts", "Keyboard Shortcuts").on_press(|s: &mut AppState| {
+                s.app_menu_library_open = false;
+                s.popover_size = None;
                 s.overlay = Overlay::ShortcutsDialog;
+            }),
+        )
+        .child(
+            menu_item("menu-about", "About & Guide").on_press(|s: &mut AppState| {
+                s.app_menu_library_open = false;
+                s.popover_size = None;
+                s.overlay = Overlay::AboutDialog { section: 0 };
             }),
         );
 
