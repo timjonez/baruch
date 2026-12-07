@@ -157,10 +157,20 @@ pub fn render_passage(
             move |s: &mut AppState, link_id: &str, tx: &mut Tx| {
                 handle_chapter_link(s, link_id, tx.link_rect());
             },
-            move |s: &mut AppState, link_id: &str, press: PointerPress, _tx: &mut Tx| {
-                handle_chapter_secondary(s, link_id, [press.x, press.y]);
+            move |s: &mut AppState, link_id: &str, press: PointerPress, tx: &mut Tx| {
+                handle_chapter_secondary(s, link_id, [press.x, press.y], tx);
             },
         )
+        .on_secondary_press(move |s: &mut AppState, press: PointerPress, tx: &mut Tx| {
+            s.popover_drag = [0.0, 0.0];
+            s.popover_size = None;
+            let spans = selected_spans_from_tx(s, tx);
+            let verse = spans
+                .first()
+                .map(|x| x.0)
+                .unwrap_or_else(|| s.active_ref().verse);
+            s.open_verse_menu(verse, [press.x, press.y], spans);
+        })
     } else {
         text("Loading chapter…")
             .font(ui_text(s, 14.0, 400.0))
@@ -229,6 +239,44 @@ pub fn column_resize_handle(key: &str, sign: f32, palette: &Palette) -> El {
         )
 }
 
+fn selected_spans_from_tx(s: &AppState, tx: &Tx) -> Vec<(u8, i32, i32)> {
+    let Some(sel) = tx.text_selection() else {
+        return Vec::new();
+    };
+    let Some(ch) = s.current_tab().chapter.as_ref() else {
+        return Vec::new();
+    };
+    let expected_key = format!("chapter-text-{}", s.current_tab().id);
+    let Some(st) = sel
+        .texts()
+        .iter()
+        .find(|t| t.key() == Some(expected_key.as_str()) && t.is_selected())
+    else {
+        return Vec::new();
+    };
+    let byte_range = st.range();
+    let text = &ch.layout.text;
+    let bs = byte_range.start.min(text.len());
+    let be = byte_range.end.min(text.len());
+    if be <= bs {
+        return Vec::new();
+    }
+    let char_start = text[..bs].chars().count() as i32;
+    let char_end = char_start + text[bs..be].chars().count() as i32;
+    let mut out = Vec::new();
+    for &(v, body_start) in &ch.layout.verse_body {
+        let Some(&(_, v_end)) = ch.layout.verse_end.iter().find(|(vv, _)| *vv == v) else {
+            continue;
+        };
+        let ov_s = char_start.max(body_start);
+        let ov_e = char_end.min(v_end);
+        if ov_e > ov_s {
+            out.push((v, ov_s - body_start, ov_e - body_start));
+        }
+    }
+    out
+}
+
 fn handle_chapter_link(s: &mut AppState, link_id: &str, rect: Option<[f32; 4]>) {
     s.popover_drag = [0.0, 0.0];
     if let Some(idx_str) = link_id.strip_prefix("word:") {
@@ -265,16 +313,18 @@ fn handle_chapter_link(s: &mut AppState, link_id: &str, rect: Option<[f32; 4]>) 
                 *cur = at;
             }
             let pos = rect.map(|r| [r[0], r[1] + r[3]]).unwrap_or([200.0, 140.0]);
-            s.open_verse_menu(v, pos);
+            s.open_verse_menu(v, pos, Vec::new());
         }
     }
 }
 
-fn handle_chapter_secondary(s: &mut AppState, link_id: &str, pos: [f32; 2]) {
+fn handle_chapter_secondary(s: &mut AppState, link_id: &str, pos: [f32; 2], tx: &Tx) {
     s.popover_drag = [0.0, 0.0];
+    s.popover_size = None;
+    let spans = selected_spans_from_tx(s, tx);
     if let Some(v_str) = link_id.strip_prefix("verse:") {
         if let Ok(v) = v_str.parse::<u8>() {
-            s.open_verse_menu(v, pos);
+            s.open_verse_menu(v, pos, spans);
             return;
         }
     }
@@ -285,10 +335,14 @@ fn handle_chapter_secondary(s: &mut AppState, link_id: &str, pos: [f32; 2]) {
                 crate::layout::verse_at_offset(&c.layout.verse_start, sp.start)
             });
             if let Some(v) = verse {
-                s.open_verse_menu(v, pos);
+                s.open_verse_menu(v, pos, spans);
                 return;
             }
         }
     }
-    s.open_verse_menu(s.active_ref().verse, pos);
+    let verse = spans
+        .first()
+        .map(|x| x.0)
+        .unwrap_or_else(|| s.active_ref().verse);
+    s.open_verse_menu(verse, pos, spans);
 }

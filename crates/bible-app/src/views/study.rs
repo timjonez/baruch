@@ -8,7 +8,7 @@ use crate::state::{AppState, Tab};
 use crate::theme::Palette;
 use crate::views::{h_rule, overlays, passage, ui_text};
 use crate::workspace::TabKind;
-use rune::{El, Tx, col, row, text};
+use rune::{El, Key, KeyEvent, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextArea};
 
 pub fn render_mhc(
@@ -229,6 +229,7 @@ pub fn render_note_editor(
         .placeholder("Write your study note for this verse…")
         .width(None)
         .rows(12)
+        .plain()
         .on_edit(move |s: &mut AppState| {
             if is_guest {
                 &mut s.current_tab_mut().guest.as_deref_mut().unwrap().note_editor
@@ -236,11 +237,32 @@ pub fn render_note_editor(
                 &mut s.current_tab_mut().note_editor
             }
         })
+        .on_key_preview(move |s: &mut AppState, ev: &KeyEvent, _: &mut Tx| {
+            if ev.key == Key::Enter && !ev.mods.ctrl && !ev.mods.cmd {
+                let ed = if is_guest {
+                    &mut s.current_tab_mut().guest.as_deref_mut().unwrap().note_editor
+                } else {
+                    &mut s.current_tab_mut().note_editor
+                };
+                ed.insert("\n");
+                s.save_active_note(is_guest);
+                return true;
+            }
+            false
+        })
         .on_change(move |s: &mut AppState, _: &mut Tx| {
             s.save_active_note(is_guest);
         })
         .build(kit)
         .key(format!("note-edit-{}", tab.id));
+
+    let editor_box = col()
+        .w_full()
+        .padding(8.0)
+        .radius(8.0)
+        .fill(palette.elevated_color())
+        .border(1.0, palette.border_color())
+        .child(editor);
 
     let inner = col()
         .w_full()
@@ -285,7 +307,7 @@ pub fn render_note_editor(
                         ),
                 ),
         )
-        .child(editor);
+        .child(editor_box);
 
     let mut note_row = row().w_full().justify_center().items_stretch();
     if !is_guest {

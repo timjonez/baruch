@@ -204,6 +204,12 @@ pub fn render_library(
         }
 
         col()
+            .key(format!(
+                "lib-article-{}-{}-{}",
+                tab.id,
+                lib.module,
+                lib.entry_index.unwrap_or(0)
+            ))
             .grow(1.0)
             .min_w(0.0)
             .min_h(0.0)
@@ -212,6 +218,12 @@ pub fn render_library(
             .child(lib_row)
     } else {
         col()
+            .key(format!(
+                "lib-article-{}-{}-{}",
+                tab.id,
+                lib.module,
+                lib.entry_index.unwrap_or(0)
+            ))
             .grow(1.0)
             .min_w(0.0)
             .h_full()
@@ -219,13 +231,12 @@ pub fn render_library(
             .padding(32.0)
             .gap(8.0)
             .child(
-                text("Library")
+                text(active_mod_title)
                     .font(ui_text(s, 22.0, 600.0).family(rich_text::SERIF_FAMILY))
                     .color(palette.fg()),
             )
             .child(
-                text("Pick a dictionary, lexicon, or topical work above and choose an entry on the left.")
-                    .w_full()
+                text("Choose an entry on the left.")
                     .wrap()
                     .font(ui_text(s, 13.5, 400.0))
                     .color(palette.muted_color()),

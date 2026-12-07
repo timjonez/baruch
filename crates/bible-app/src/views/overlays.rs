@@ -5,7 +5,8 @@ use crate::nav::{self, Ref, VerseRange};
 use crate::rich_text;
 use crate::shortcuts;
 use crate::state::{
-    AppState, Overlay, TskPopoverState, WordLookupState, WordSourceKind, WsPickTarget,
+    AppState, Overlay, TskPopoverState, WordLookupState, WordSourceKind, WordSourceTab,
+    WsPickTarget,
 };
 use crate::theme::Palette;
 use crate::user_db;
@@ -369,6 +370,7 @@ pub fn render_overlay(
             bookmarked,
             has_note,
             highlight,
+            highlight_spans,
             pos,
         } => {
             let vm_w = (300.0 * s.ui_scale()).max(300.0);
@@ -382,6 +384,7 @@ pub fn render_overlay(
                 *bookmarked,
                 *has_note,
                 highlight.as_deref(),
+                highlight_spans,
                 w,
                 h,
                 palette,
@@ -398,6 +401,20 @@ pub fn render_overlay(
             let card = render_cite_menu(s, *at, w, h, palette, kit);
             (
                 resizable_popup(card, w, h, 200.0, 140.0, win_size, true).absolute(x, y),
+                false,
+            )
+        }
+        Overlay::ResourceMenu {
+            label,
+            module,
+            headword,
+            pos,
+        } => {
+            let (w, h) = popup_size(s, 250.0, 155.0, 200.0, 130.0, win_size);
+            let (x, y) = anchored_pos(s, win_size, Some([pos[0], pos[1], 1.0, 1.0]), w, h);
+            let card = render_resource_menu(s, label, module, headword.clone(), w, h, palette, kit);
+            (
+                resizable_popup(card, w, h, 200.0, 130.0, win_size, true).absolute(x, y),
                 false,
             )
         }
@@ -509,7 +526,20 @@ pub fn render_overlay(
     if is_modal {
         layer = layer.center();
     }
-    layer.child(backdrop).child(content)
+    layer = layer.child(backdrop).child(content);
+    if matches!(s.overlay, Overlay::AppMenu | Overlay::StudyMenu) && s.app_menu_library_open {
+        let menu_w = (290.0 * s.ui_scale()).max(290.0);
+        let (w, _) = popup_size(s, menu_w, 460.0, 240.0, 200.0, win_size);
+        let menu_x = (win_size.0 - w - 10.0 + s.popover_drag[0])
+            .clamp(12.0, (win_size.0 - w - 12.0).max(12.0));
+        let menu_y = (46.0 + s.popover_drag[1]).clamp(46.0, (win_size.1 - 200.0 - 12.0).max(46.0));
+        let sub_w = (290.0 * s.ui_scale()).max(290.0);
+        let sub_h = (win_size.1 - 120.0).clamp(240.0, 440.0);
+        let sub_x = (menu_x - sub_w - 6.0).max(12.0);
+        let sub_y = (menu_y + 135.0).clamp(46.0, (win_size.1 - sub_h - 12.0).max(46.0));
+        layer = layer.child(render_library_submenu(s, sub_w, sub_h, palette).absolute(sub_x, sub_y));
+    }
+    layer
 }
 
 fn dialog_card(key: &str, width: f32, max_h: f32, palette: &Palette) -> El {
@@ -658,11 +688,6 @@ fn render_book_picker(
                         } else {
                             palette.fg()
                         }),
-                )
-                .child(
-                    text(b.abbrev.clone())
-                        .font(ui_text(s, 11.5, 400.0))
-                        .color(palette.muted_color()),
                 ),
         );
     }
@@ -1015,11 +1040,15 @@ fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit
             });
         }))
         .child(
-            menu_item("study-library", "Library (Dictionaries & Topics) ▸").on_press(
-                |s: &mut AppState| {
-                    s.overlay = Overlay::LibraryModulePicker { for_guest: true };
-                },
-            ),
+            menu_item("study-library", "Library (Dictionaries & Topics) ▸")
+                .fill(if s.app_menu_library_open {
+                    palette.border_color()
+                } else {
+                    palette.elevated_color()
+                })
+                .on_press(|s: &mut AppState| {
+                    s.app_menu_library_open = !s.app_menu_library_open;
+                }),
         )
         .child(h_rule(palette))
         .child(
@@ -1091,6 +1120,27 @@ fn render_word_lookup(
 
     for (idx, src) in wl.sources.iter().enumerate() {
         let active = idx == wl.active_source;
+        let (res_module, res_headword) = match &src.kind {
+            WordSourceKind::Strongs { defs, .. } => (
+                db::STRONGS_MODULE.to_string(),
+                defs.first().map(db::strongs_code),
+            ),
+            WordSourceKind::Lexicon { entries } => (
+                entries
+                    .first()
+                    .map(|e| e.module.clone())
+                    .unwrap_or_else(|| src.id.clone()),
+                entries.first().map(|e| e.headword.clone()),
+            ),
+            WordSourceKind::Dict { entries, active } => {
+                let entry = entries.get(*active).or_else(|| entries.first());
+                (
+                    entry.map(|e| e.module.clone()).unwrap_or_else(|| src.id.clone()),
+                    entry.map(|e| e.headword.clone()),
+                )
+            }
+        };
+        let res_label = src.label.clone();
         sidebar = sidebar.child(
             row()
                 .key(format!("wl-src-{idx}"))
@@ -1108,6 +1158,16 @@ fn render_word_lookup(
                         w.active_source = idx;
                     }
                 })
+                .on_secondary_press(move |s: &mut AppState, press: PointerPress, _: &mut Tx| {
+                    s.popover_drag = [0.0, 0.0];
+                    s.popover_size = None;
+                    s.overlay = Overlay::ResourceMenu {
+                        label: res_label.clone(),
+                        module: res_module.clone(),
+                        headword: res_headword.clone(),
+                        pos: [press.x, press.y],
+                    };
+                })
                 .child(
                     text(src.label.clone())
                         .font(ui_text(s, 12.5, if active { 600.0 } else { 400.0 }))
@@ -1121,8 +1181,15 @@ fn render_word_lookup(
         );
     }
 
+    let sub_idx = match wl.sources.get(wl.active_source).map(|src| &src.kind) {
+        Some(WordSourceKind::Dict { active, .. }) => *active,
+        _ => 0,
+    };
     let mut article = col()
-        .key("wl-article")
+        .key(format!(
+            "wl-article-{}-{}-{sub_idx}",
+            wl.word, wl.active_source
+        ))
         .grow(1.0)
         .min_w(0.0)
         .min_h(0.0)
@@ -1239,23 +1306,54 @@ fn render_word_lookup(
                     );
                 }
             }
-            WordSourceKind::Dict { entry } => {
-                article = article
-                    .child(
-                        text(entry.headword.clone())
-                            .font(ui_text(s, 15.0, 600.0))
-                            .color(palette.fg()),
-                    )
-                    .child(rich_text::render_cited_text(
-                        "wl-dict-body",
-                        &entry.text,
-                        &s.books,
-                        s.config.font_size,
-                        palette,
-                        false,
-                        handle_cite_click,
-                        handle_cite_secondary,
-                    ));
+            WordSourceKind::Dict { entries, active } => {
+                if entries.len() > 1 {
+                    let mut tabs_row = row().gap(4.0).wrap().center_y();
+                    for (i, entry) in entries.iter().enumerate() {
+                        let is_cur = i == *active;
+                        tabs_row = tabs_row.child(
+                            Button::new(entry.headword.clone())
+                                .variant(if is_cur {
+                                    ButtonVariant::Contrast
+                                } else {
+                                    ButtonVariant::Ghost
+                                })
+                                .control_size(ControlSize::Small)
+                                .on_press(move |s: &mut AppState| {
+                                    if let Overlay::WordLookup(w) = &mut s.overlay {
+                                        if let Some(WordSourceTab {
+                                            kind: WordSourceKind::Dict { active: a, .. },
+                                            ..
+                                        }) = w.sources.get_mut(w.active_source)
+                                        {
+                                            *a = i;
+                                        }
+                                    }
+                                })
+                                .build(kit)
+                                .key(format!("wl-dict-tab-{i}")),
+                        );
+                    }
+                    article = article.child(tabs_row);
+                }
+                if let Some(entry) = entries.get(*active).or_else(|| entries.first()) {
+                    article = article
+                        .child(
+                            text(entry.headword.clone())
+                                .font(ui_text(s, 15.0, 600.0))
+                                .color(palette.fg()),
+                        )
+                        .child(rich_text::render_cited_text(
+                            &format!("wl-dict-body-{}", *active),
+                            &entry.text,
+                            &s.books,
+                            s.config.font_size,
+                            palette,
+                            false,
+                            handle_cite_click,
+                            handle_cite_secondary,
+                        ));
+                }
             }
         }
     }
@@ -1434,6 +1532,7 @@ fn render_verse_menu(
     bookmarked: bool,
     has_note: bool,
     highlight: Option<&str>,
+    highlight_spans: &[(u8, i32, i32)],
     width: f32,
     height: f32,
     palette: &Palette,
@@ -1441,8 +1540,9 @@ fn render_verse_menu(
 ) -> El {
     let title = nav::format_ref(&s.books, at);
     let mut swatches = row().gap(8.0).center_y();
+    let sel_spans = highlight_spans.to_vec();
     for &color in user_db::HIGHLIGHT_COLORS {
-        let active = highlight == Some(color);
+        let active = highlight == Some(color) && sel_spans.is_empty();
         let swatch_color = match color {
             "gold" => palette.yellow_color(),
             "green" => palette.green_color(),
@@ -1451,6 +1551,7 @@ fn render_verse_menu(
             _ => palette.yellow_color(),
         };
         let c_str = color.to_string();
+        let spans_for_swatch = sel_spans.clone();
         swatches = swatches.child(
             el().key(format!("hl-swatch-{color}"))
                 .size(22.0, 22.0)
@@ -1466,18 +1567,27 @@ fn render_verse_menu(
                 )
                 .help(format!("Highlight {color}"))
                 .on_press(move |s: &mut AppState| {
-                    s.set_highlight(at, Some(&c_str));
+                    if spans_for_swatch.is_empty() {
+                        s.set_highlight(at, Some(&c_str));
+                    } else {
+                        s.set_highlight_spans(at.book, at.chapter, &spans_for_swatch, Some(&c_str));
+                    }
                     s.close_overlay();
                 }),
         );
     }
-    if highlight.is_some() {
+    if highlight.is_some() || !sel_spans.is_empty() {
+        let spans_for_clear = sel_spans.clone();
         swatches = swatches.child(
             Button::new("Clear")
                 .variant(ButtonVariant::Ghost)
                 .control_size(ControlSize::Small)
                 .on_press(move |s: &mut AppState| {
-                    s.set_highlight(at, None);
+                    if spans_for_clear.is_empty() {
+                        s.set_highlight(at, None);
+                    } else {
+                        s.set_highlight_spans(at.book, at.chapter, &spans_for_clear, None);
+                    }
                     s.close_overlay();
                 })
                 .build(kit),
@@ -1543,9 +1653,13 @@ fn render_verse_menu(
                 .px(8.0)
                 .py(4.0)
                 .child(
-                    text("Highlight")
-                        .font(ui_text(s, 11.5, 600.0))
-                        .color(palette.muted_color()),
+                    text(if highlight_spans.is_empty() {
+                        "Highlight"
+                    } else {
+                        "Highlight selection"
+                    })
+                    .font(ui_text(s, 11.5, 600.0))
+                    .color(palette.muted_color()),
                 )
                 .child(swatches),
         )
@@ -1619,6 +1733,58 @@ fn render_cite_menu(
                         .variant(ButtonVariant::Ghost)
                         .control_size(ControlSize::Small)
                         .on_press(move |s: &mut AppState| s.new_tab(TabKind::Passage { at }))
+                        .build(kit),
+                ),
+        )
+}
+
+fn render_resource_menu(
+    s: &AppState,
+    label: &str,
+    module: &str,
+    headword: Option<String>,
+    width: f32,
+    height: f32,
+    palette: &Palette,
+    kit: &Kit,
+) -> El {
+    let mod_beside = module.to_string();
+    let hw_beside = headword.clone();
+    let mod_tab = module.to_string();
+    let hw_tab = headword;
+    dialog_card("resource-menu", width, height, palette)
+        .h(height)
+        .child(draggable_header(s, label.to_owned(), palette, kit))
+        .child(h_rule(palette))
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .padding(10.0)
+                .gap(6.0)
+                .child(
+                    Button::new("Open beside")
+                        .variant(ButtonVariant::Contrast)
+                        .control_size(ControlSize::Small)
+                        .on_press(move |s: &mut AppState| {
+                            s.open_beside(TabKind::Library {
+                                module: mod_beside.clone(),
+                                headword: hw_beside.clone(),
+                            });
+                        })
+                        .build(kit),
+                )
+                .child(
+                    Button::new("Open in new tab")
+                        .variant(ButtonVariant::Neutral)
+                        .control_size(ControlSize::Small)
+                        .on_press(move |s: &mut AppState| {
+                            s.new_tab(TabKind::Library {
+                                module: mod_tab.clone(),
+                                headword: hw_tab.clone(),
+                            });
+                        })
                         .build(kit),
                 ),
         )
@@ -1747,6 +1913,72 @@ fn render_ws_range_picker(
     dialog_card("ws-range-picker", width, height, palette)
         .h(height)
         .child(body)
+}
+
+fn render_library_submenu(
+    s: &AppState,
+    width: f32,
+    height: f32,
+    palette: &Palette,
+) -> El {
+    let mut list = col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .gap(2.0)
+        .padding(8.0)
+        .scroll(ScrollSpec::default());
+
+    for (group_label, kind_key) in [
+        ("Lexicons", "lexicon"),
+        ("Dictionaries", "dictionary"),
+        ("Topics & Devotionals", "topic"),
+    ] {
+        let group_mods: Vec<_> = s
+            .dict_modules
+            .iter()
+            .filter(|m| m.kind == kind_key)
+            .collect();
+        if group_mods.is_empty() {
+            continue;
+        }
+        list = list.child(
+            text(group_label)
+                .px(8.0)
+                .pt(6.0)
+                .pb(2.0)
+                .font(ui_text(s, 11.5, 600.0))
+                .color(palette.muted_color()),
+        );
+        for m in group_mods {
+            let mod_id = m.id.clone();
+            list = list.child(
+                row()
+                    .key(format!("sub-lib-mod-{mod_id}"))
+                    .w_full()
+                    .px(8.0)
+                    .py(6.0)
+                    .radius(6.0)
+                    .hover_fill(palette.border_color())
+                    .on_press(move |s: &mut AppState| {
+                        s.open_beside(TabKind::Library {
+                            module: mod_id.clone(),
+                            headword: None,
+                        });
+                    })
+                    .child(
+                        text(m.title.clone())
+                            .font(ui_text(s, 12.5, 500.0))
+                            .color(palette.fg())
+                            .truncate(),
+                    ),
+            );
+        }
+    }
+
+    dialog_card("app-menu-library-submenu", width, height, palette)
+        .h(height)
+        .child(list)
 }
 
 fn render_library_module_picker(

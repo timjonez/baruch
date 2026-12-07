@@ -242,7 +242,8 @@ pub enum WordSourceKind {
         entries: Vec<DictEntry>,
     },
     Dict {
-        entry: DictEntry,
+        entries: Vec<DictEntry>,
+        active: usize,
     },
 }
 
@@ -297,10 +298,17 @@ pub enum Overlay {
         bookmarked: bool,
         has_note: bool,
         highlight: Option<String>,
+        highlight_spans: Vec<(u8, i32, i32)>,
         pos: [f32; 2],
     },
     CiteMenu {
         at: Ref,
+        pos: [f32; 2],
+    },
+    ResourceMenu {
+        label: String,
+        module: String,
+        headword: Option<String>,
         pos: [f32; 2],
     },
     WordStudyRangePicker {
@@ -325,6 +333,7 @@ pub struct AppState {
     pub split_ratio: f32,
     pub theme_override: Option<bool>,
     pub overlay: Overlay,
+    pub app_menu_library_open: bool,
     pub popover_drag: [f32; 2],
     pub popover_size: Option<[f32; 2]>,
     pub drag_start_col_w: f32,
@@ -398,6 +407,7 @@ impl AppState {
             split_ratio: 0.56,
             theme_override: None,
             overlay: Overlay::None,
+            app_menu_library_open: false,
             popover_drag: [0.0, 0.0],
             popover_size: None,
             drag_start_col_w: 0.0,
@@ -447,6 +457,7 @@ impl AppState {
 
     pub fn close_overlay(&mut self) {
         self.overlay = Overlay::None;
+        self.app_menu_library_open = false;
         self.popover_drag = [0.0, 0.0];
         self.popover_size = None;
     }
@@ -1359,25 +1370,57 @@ impl AppState {
                 kind: WordSourceKind::Lexicon { entries },
             });
         }
+        let mut dict_by_mod: Vec<(String, String, Vec<DictEntry>)> = Vec::new();
+        let mut push_dict = |entry: DictEntry| {
+            if let Some((_, _, list)) = dict_by_mod.iter_mut().find(|(m, _, _)| *m == entry.module) {
+                if !list.iter().any(|e| e.headword == entry.headword) {
+                    list.push(entry);
+                }
+            } else {
+                dict_by_mod.push((entry.module.clone(), entry.title.clone(), vec![entry]));
+            }
+        };
         for entry in dict.bible {
-            sources.push(WordSourceTab {
-                id: entry.module.clone(),
-                label: entry.title.clone(),
-                kind: WordSourceKind::Dict { entry },
-            });
+            push_dict(entry);
         }
         for entry in dict.topics {
-            sources.push(WordSourceTab {
-                id: entry.module.clone(),
-                label: entry.title.clone(),
-                kind: WordSourceKind::Dict { entry },
-            });
+            push_dict(entry);
         }
         if let Some(entry) = dict.english {
+            push_dict(entry);
+        }
+
+        let mut sub_words: Vec<String> = Vec::new();
+        for w in word_text
+            .split(|c: char| !c.is_alphanumeric() && c != '\'')
+            .map(str::trim)
+            .filter(|w| w.len() >= 2)
+        {
+            if !sub_words.iter().any(|s| s.eq_ignore_ascii_case(w)) {
+                sub_words.push(w.to_string());
+            }
+        }
+        if sub_words.len() > 1 {
+            for sub in &sub_words {
+                if let Ok(sub_dict) = db::lookup_clicked_word(&db, sub) {
+                    for entry in sub_dict.bible {
+                        push_dict(entry);
+                    }
+                    for entry in sub_dict.topics {
+                        push_dict(entry);
+                    }
+                    if let Some(entry) = sub_dict.english {
+                        push_dict(entry);
+                    }
+                }
+            }
+        }
+
+        for (module, title, entries) in dict_by_mod {
             sources.push(WordSourceTab {
-                id: entry.module.clone(),
-                label: entry.title.clone(),
-                kind: WordSourceKind::Dict { entry },
+                id: module,
+                label: title,
+                kind: WordSourceKind::Dict { entries, active: 0 },
             });
         }
 
@@ -1437,7 +1480,12 @@ impl AppState {
         }
     }
 
-    pub fn open_verse_menu(&mut self, verse: u8, pos: [f32; 2]) {
+    pub fn open_verse_menu(
+        &mut self,
+        verse: u8,
+        pos: [f32; 2],
+        highlight_spans: Vec<(u8, i32, i32)>,
+    ) {
         let at = Ref {
             verse,
             ..self.active_ref()
@@ -1466,6 +1514,7 @@ impl AppState {
             bookmarked,
             has_note,
             highlight,
+            highlight_spans,
             pos,
         };
     }
@@ -1494,6 +1543,24 @@ impl AppState {
         self.set_toast(match color {
             Some(c) => format!("Highlighted {label} ({c})"),
             None => format!("Cleared highlight on {label}"),
+        });
+    }
+
+    pub fn set_highlight_spans(
+        &mut self,
+        book: u8,
+        chapter: u8,
+        spans: &[(u8, i32, i32)],
+        color: Option<&str>,
+    ) {
+        let Some(udb) = &self.user_db else { return };
+        let _ = user_db::apply_highlights(udb, book, chapter, spans, color);
+        self.invalidate_chapter_caches();
+        self.ensure_active_loaded();
+        let label = nav::format_chapter(&self.books, book, chapter);
+        self.set_toast(match color {
+            Some(c) => format!("Highlighted selection in {label} ({c})"),
+            None => format!("Cleared highlight on selection in {label}"),
         });
     }
 
@@ -1895,24 +1962,30 @@ fn load_single_tab(
                 tab.library.module = m.clone();
                 tab.library.hits = query_library_hits(db, &m, &tab.library.filter.text);
             }
-            if let Some(hw) = headword {
+            let target_hit = if let Some(hw) = headword {
                 if tab.library.entry_headword.as_deref() != Some(hw.as_str()) {
-                    let hit = query_library_hits(db, &m, hw)
+                    query_library_hits(db, &m, hw)
                         .into_iter()
                         .find(|h| h.headword.eq_ignore_ascii_case(hw))
-                        .or_else(|| query_library_hits(db, &m, hw).into_iter().next());
-                    if let Some(h) = hit {
-                        let entry = if m == db::STRONGS_MODULE {
-                            db::get_strongs_entry(db, h.i).ok().flatten()
-                        } else {
-                            db::get_entry(db, &m, h.i).ok().flatten()
-                        };
-                        if let Some((ehw, body)) = entry {
-                            tab.library.entry_index = Some(h.i);
-                            tab.library.entry_headword = Some(ehw);
-                            tab.library.entry_body = Some(body);
-                        }
-                    }
+                        .or_else(|| query_library_hits(db, &m, hw).into_iter().next())
+                } else {
+                    None
+                }
+            } else if tab.library.entry_index.is_none() {
+                tab.library.hits.first().cloned()
+            } else {
+                None
+            };
+            if let Some(h) = target_hit {
+                let entry = if m == db::STRONGS_MODULE {
+                    db::get_strongs_entry(db, h.i).ok().flatten()
+                } else {
+                    db::get_entry(db, &m, h.i).ok().flatten()
+                };
+                if let Some((ehw, body)) = entry {
+                    tab.library.entry_index = Some(h.i);
+                    tab.library.entry_headword = Some(ehw);
+                    tab.library.entry_body = Some(body);
                 }
             }
         }
