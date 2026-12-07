@@ -1,6 +1,7 @@
 //! Cross-platform KJV Bible reader and study library built with Rune.
 
 mod config;
+mod docs;
 mod history;
 mod icons;
 mod layout;
@@ -193,6 +194,25 @@ fn scene_shortcuts(s: &mut AppState) {
     s.overlay = Overlay::ShortcutsDialog;
 }
 
+fn scene_about(s: &mut AppState) {
+    scene_light(s);
+    s.overlay = Overlay::AboutDialog { section: 0 };
+}
+
+fn scene_about_dark(s: &mut AppState) {
+    scene_dark(s);
+    let search_idx = docs::SECTIONS
+        .iter()
+        .position(|sec| sec.id == "search")
+        .unwrap_or(0);
+    s.overlay = Overlay::AboutDialog { section: search_idx };
+}
+
+fn scene_app_menu(s: &mut AppState) {
+    scene_light(s);
+    s.overlay = Overlay::AppMenu;
+}
+
 fn scene_new_tab(s: &mut AppState) {
     s.new_tab(TabKind::Blank);
 }
@@ -214,6 +234,9 @@ fn main() {
             ("word-study", scene_word_study),
             ("word-lookup", scene_word_lookup),
             ("shortcuts", scene_shortcuts),
+            ("about", scene_about),
+            ("about-dark", scene_about_dark),
+            ("app-menu", scene_app_menu),
             ("new-tab", scene_new_tab),
         ],
         ..AppSpec::new("Baruch", (1220.0, 820.0), AppState::init, views::view)
@@ -446,5 +469,63 @@ mod headless_tests {
         rt3.frame(0.0);
         assert_eq!(rt3.state.tabs.len(), 2);
         assert!(rt3.presented("blank-launcher").is_some());
+    }
+
+    #[test]
+    fn opens_about_docs_from_menu_and_navigates_sections() {
+        let mut rt = make_runtime();
+
+        // Open main menu and click "About & Guide"
+        let (x, y) = rt.find("app-menu-btn").expect("app-menu-btn");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+
+        let (x, y) = rt.find("menu-about").expect("menu-about");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+
+        let dlg = rt.presented("about-dialog").expect("about-dialog").0;
+        assert!(dlg[2] >= 480.0, "about-dialog width {}", dlg[2]);
+        assert!(dlg[3] >= 320.0, "about-dialog height {}", dlg[3]);
+        assert!(matches!(rt.state.overlay, Overlay::AboutDialog { section: 0 }));
+
+        // Navigate via sidebar to the Search section
+        let search_idx = docs::SECTIONS
+            .iter()
+            .position(|sec| sec.id == "search")
+            .expect("search doc section");
+        let (x, y) = rt.find("about-nav-search").expect("about-nav-search");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+
+        assert!(matches!(
+            rt.state.overlay,
+            Overlay::AboutDialog { section } if section == search_idx
+        ));
+
+        // Jump to Keyboard Shortcuts from the dialog header
+        let (x, y) = rt
+            .find("about-open-shortcuts")
+            .expect("about-open-shortcuts");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.presented("shortcuts-dialog").is_some());
+
+        // Reopen About & Guide and dismiss with Escape
+        rt.state.overlay = Overlay::AboutDialog { section: 0 };
+        let mut tx = rune::Tx::default();
+        assert!(on_key_capture(
+            &mut rt.state,
+            &KeyEvent {
+                key: Key::Escape,
+                mods: Mods::default(),
+            },
+            &mut tx
+        ));
+        assert!(matches!(rt.state.overlay, Overlay::None));
     }
 }

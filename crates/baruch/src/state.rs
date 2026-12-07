@@ -282,6 +282,9 @@ pub enum Overlay {
         input: TextEdit,
     },
     ShortcutsDialog,
+    AboutDialog {
+        section: usize,
+    },
     AppMenu,
     StudyMenu,
     WordLookup(WordLookupState),
