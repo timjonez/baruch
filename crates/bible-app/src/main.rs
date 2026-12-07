@@ -1,6 +1,7 @@
 //! Cross-platform KJV Bible reader and study library built with Rune.
 
 mod config;
+mod fonts;
 mod history;
 mod icons;
 mod layout;
@@ -199,6 +200,7 @@ fn scene_new_tab(s: &mut AppState) {
 
 fn main() {
     rune::prewarm_gpu();
+    fonts::register();
     let app = App::new(AppSpec::<AppState> {
         scenes: &[
             ("light", scene_light),

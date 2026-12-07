@@ -10,7 +10,7 @@ use crate::state::{
 };
 use crate::theme::Palette;
 use crate::user_db;
-use crate::views::{h_rule, ui_text, v_rule};
+use crate::views::{eyebrow, h_rule, ui_text, v_rule};
 use crate::workspace::TabKind;
 use bible_app_db as db;
 use rune::{Color, Cursor, El, Phase, PointerPress, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
@@ -180,9 +180,7 @@ pub fn render_blank_launcher(s: &AppState, palette: &Palette, _kit: &Kit) -> El 
                     .w_full()
                     .gap(4.0)
                     .child(
-                        text(group_label)
-                            .font(ui_text(s, 11.5, 600.0))
-                            .color(palette.muted_color()),
+                        eyebrow(s, group_label, palette).pb(2.0),
                     )
                     .child(rows_col),
             );
@@ -1971,12 +1969,7 @@ fn render_library_submenu(
             continue;
         }
         list = list.child(
-            text(group_label)
-                .px(8.0)
-                .pt(6.0)
-                .pb(2.0)
-                .font(ui_text(s, 11.5, 600.0))
-                .color(palette.muted_color()),
+            eyebrow(s, group_label, palette).px(8.0).pt(8.0).pb(4.0),
         );
         for m in group_mods {
             let mod_id = m.id.clone();
@@ -2039,12 +2032,7 @@ fn render_library_module_picker(
             continue;
         }
         list = list.child(
-            text(group_label)
-                .px(8.0)
-                .pt(6.0)
-                .pb(2.0)
-                .font(ui_text(s, 11.5, 600.0))
-                .color(palette.muted_color()),
+            eyebrow(s, group_label, palette).px(8.0).pt(8.0).pb(4.0),
         );
         for m in group_mods {
             let mod_id = m.id.clone();

@@ -17,11 +17,11 @@ The database includes:
 - Bible dictionaries: **Easton**, **Smith**, **Hitchcock’s Names**, **American Tract Society**
 - Topical works: **Nave**, **Torrey**, **Spurgeon**, **Daily Light**, **Josephus**, and the rest of that set
 
-Licenses for the dumps (Open Scriptures BDB is CC BY 4.0) are in [`data/README.md`](data/README.md).
+Licenses for the dumps (Open Scriptures BDB is CC BY 4.0) are in [`data/README.md`](data/README.md). The bundled Literata typeface is under the SIL Open Font License 1.1 ([`crates/bible-app/fonts/Literata-OFL.txt`](crates/bible-app/fonts/Literata-OFL.txt)).
 
 ## What it can do
 
-**Read a chapter.** Book and chapter menus jump anywhere; type in the book popup to filter. Consecutive verses flow as prose by default, or one verse per block from the menu. Drag either edge of the text to set the column width. Commentary, the Treasury, a library article, and a note use that same width. Text is set in a book serif; Henry, the Treasury, and library articles share its face and size, which Text Size in the menu (or Ctrl+−/Ctrl++) changes. Font size, column width, last position, and paragraph mode are remembered.
+**Read a chapter.** Book and chapter menus jump anywhere; type in the book popup to filter. Consecutive verses flow as prose by default, or one verse per block from the menu. Drag either edge of the text to set the column width. Commentary, the Treasury, a library article, and a note use that same width. Each chapter opens with a book-style heading, and text is set in Literata, a book serif bundled with the app so it looks the same on every machine; Henry, the Treasury, and library articles share its face and size, which Text Size in the menu (or Ctrl+−/Ctrl++) changes. Font size, column width, last position, and paragraph mode are remembered.
 
 **Open several passages at once.** Chapters and study views live in tabs. A new tab is a chooser, and the passage or study view you pick fills that same tab. A window has one side-by-side split: the chapter stays on the left, with one study view on the right. Opening another study view replaces the current side pane. Use **Move to tab** in the pane's header first if you want to keep it, including Search's query and results. Drag a tab out, or use Open in a window, for a second reader window.
 

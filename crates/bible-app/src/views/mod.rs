@@ -29,6 +29,13 @@ pub fn ui_text(s: &AppState, size: f32, weight: f32) -> TextStyle {
     TextStyle::new((size * s.ui_scale()).round(), weight)
 }
 
+/// Small tracked-caps label for section groups and chapter openers ("LEXICONS", "JOHN").
+pub fn eyebrow(s: &AppState, label: &str, palette: &Palette) -> El {
+    text(label.to_uppercase())
+        .font(ui_text(s, 11.0, 600.0).tracking(1.4 * s.ui_scale()))
+        .color(palette.muted_color())
+}
+
 /// Shared height for the bar atop every pane so side-by-side bottom rules line up.
 pub fn pane_bar_h(s: &AppState) -> f32 {
     (40.0 * s.ui_scale()).round()
