@@ -199,6 +199,20 @@ fn scene_about(s: &mut AppState) {
     s.overlay = Overlay::AboutDialog { section: 0 };
 }
 
+fn scene_about_dark(s: &mut AppState) {
+    scene_dark(s);
+    let search_idx = docs::SECTIONS
+        .iter()
+        .position(|sec| sec.id == "search")
+        .unwrap_or(0);
+    s.overlay = Overlay::AboutDialog { section: search_idx };
+}
+
+fn scene_app_menu(s: &mut AppState) {
+    scene_light(s);
+    s.overlay = Overlay::AppMenu;
+}
+
 fn scene_new_tab(s: &mut AppState) {
     s.new_tab(TabKind::Blank);
 }
@@ -215,6 +229,8 @@ fn main() {
             ("word-lookup", scene_word_lookup),
             ("shortcuts", scene_shortcuts),
             ("about", scene_about),
+            ("about-dark", scene_about_dark),
+            ("app-menu", scene_app_menu),
             ("new-tab", scene_new_tab),
         ],
         ..AppSpec::new("Bible", (1220.0, 820.0), AppState::init, views::view)

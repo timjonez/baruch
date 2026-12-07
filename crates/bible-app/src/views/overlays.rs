@@ -979,7 +979,7 @@ fn render_about_dialog(
     let active_idx = section_idx.min(sections.len().saturating_sub(1));
     let active_sec = &sections[active_idx];
 
-    let sidebar_w = (196.0 * s.ui_scale()).round().min(width * 0.36);
+    let sidebar_w = (228.0 * s.ui_scale()).round().min(width * 0.36);
     let mut sidebar = col()
         .key("about-sidebar")
         .w(sidebar_w)
