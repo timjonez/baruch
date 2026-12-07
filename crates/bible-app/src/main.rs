@@ -131,6 +131,7 @@ fn on_key_capture(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn scene_light(s: &mut AppState) {
+    s.persist = false;
     s.theme_override = Some(false);
     s.navigate_to(
         Ref {
@@ -143,6 +144,7 @@ fn scene_light(s: &mut AppState) {
 }
 
 fn scene_dark(s: &mut AppState) {
+    s.persist = false;
     s.theme_override = Some(true);
     s.navigate_to(
         Ref {
@@ -155,17 +157,20 @@ fn scene_dark(s: &mut AppState) {
 }
 
 fn scene_split_mhc(s: &mut AppState) {
+    s.persist = false;
     scene_light(s);
     let at = s.active_ref();
     s.open_beside(TabKind::Mhc { at, follow: true });
 }
 
 fn scene_search(s: &mut AppState) {
+    s.persist = false;
     scene_light(s);
     s.open_search_with_query("light", true);
 }
 
 fn scene_word_study(s: &mut AppState) {
+    s.persist = false;
     scene_light(s);
     let at = s.active_ref();
     s.open_beside(TabKind::WordStudy {
@@ -184,16 +189,19 @@ fn scene_word_study(s: &mut AppState) {
 }
 
 fn scene_word_lookup(s: &mut AppState) {
+    s.persist = false;
     scene_light(s);
     s.open_word_lookup(14, Some([440.0, 195.0, 52.0, 22.0]));
 }
 
 fn scene_shortcuts(s: &mut AppState) {
+    s.persist = false;
     scene_dark(s);
     s.overlay = Overlay::ShortcutsDialog;
 }
 
 fn scene_new_tab(s: &mut AppState) {
+    s.persist = false;
     s.new_tab(TabKind::Blank);
 }
 
@@ -239,6 +247,25 @@ fn main() {
 mod headless_tests {
     use super::*;
     use rune::{Env, Mods, Runtime};
+
+    #[test]
+    fn scenes_never_persist_config() {
+        let spec_scenes: &[(&str, fn(&mut AppState))] = &[
+            ("light", scene_light),
+            ("dark", scene_dark),
+            ("split-mhc", scene_split_mhc),
+            ("search", scene_search),
+            ("word-study", scene_word_study),
+            ("word-lookup", scene_word_lookup),
+            ("shortcuts", scene_shortcuts),
+            ("new-tab", scene_new_tab),
+        ];
+        for (name, scene) in spec_scenes {
+            let mut s = AppState::init();
+            scene(&mut s);
+            assert!(!s.persist, "scene {name} would write state.toml");
+        }
+    }
 
     fn make_runtime() -> Runtime<AppState> {
         let mut state = AppState::init();
