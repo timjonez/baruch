@@ -285,7 +285,7 @@ fn state_path() -> Option<PathBuf> {
 /// position, settings, bookmarks, notes, or highlights.
 #[cfg(test)]
 pub fn test_dir() -> PathBuf {
-    std::env::temp_dir().join(format!("bible-app-test-{}", std::process::id()))
+    std::env::temp_dir().join(format!("baruch-test-{}", std::process::id()))
 }
 
 pub fn database_missing_title() -> &'static str {

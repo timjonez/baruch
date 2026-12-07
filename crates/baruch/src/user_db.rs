@@ -804,7 +804,9 @@ mod tests {
 
     #[test]
     fn tests_never_touch_the_real_user_db() {
-        if std::env::var_os("BIBLE_APP_USER_DB").is_some() {
+        if std::env::var_os("BARUCH_USER_DB").is_some()
+            || std::env::var_os("BIBLE_APP_USER_DB").is_some()
+        {
             return; // explicit override wins; nothing to check
         }
         let path = user_db_path().unwrap();
