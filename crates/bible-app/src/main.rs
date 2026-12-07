@@ -478,6 +478,41 @@ mod headless_tests {
     }
 
     #[test]
+    fn right_click_on_a_selection_highlights_only_the_selected_words() {
+        let mut rt = make_runtime();
+        let tab_id = rt.state.current_tab().id;
+        let (book, chapter, paragraphs) = {
+            let ch = rt.state.current_tab().chapter.as_ref().expect("chapter loaded");
+            (ch.book, ch.chapter, ch.paragraphs)
+        };
+        let key = format!("passage-text-{tab_id}-{book}-{chapter}-{paragraphs}");
+        let r = rt.presented(&key).expect("passage text").0;
+
+        // Drag across part of the first line, then right-click inside it.
+        let y = r[1] + 12.0;
+        rt.pointer_down(r[0] + 40.0, y);
+        rt.pointer_move(r[0] + 120.0, y);
+        rt.pointer_move(r[0] + 200.0, y);
+        rt.pointer_up(r[0] + 200.0, y);
+        rt.frame(1.0 / 60.0);
+        rt.secondary_down(r[0] + 120.0, y);
+        rt.secondary_up(r[0] + 120.0, y);
+        rt.frame(1.0 / 60.0);
+
+        let Overlay::VerseMenu { highlight_spans, .. } = &rt.state.overlay else {
+            panic!("verse menu not open: {:?}", std::mem::discriminant(&rt.state.overlay));
+        };
+        assert!(!highlight_spans.is_empty(), "selection was not picked up");
+        let ch = rt.state.current_tab().chapter.as_ref().unwrap();
+        for &(verse, start, end) in highlight_spans {
+            let body = ch.layout.verse_body.iter().find(|(v, _)| *v == verse).unwrap().1;
+            let v_end = ch.layout.verse_end.iter().find(|(v, _)| *v == verse).unwrap().1;
+            assert!(start < end, "empty span {start}..{end}");
+            assert!(end - start < v_end - body, "span {start}..{end} covers all of verse {verse}");
+        }
+    }
+
+    #[test]
     fn side_passage_bar_lines_up_with_the_main_pane() {
         let mut rt = make_runtime();
         rt.state.open_beside(TabKind::Passage { at: Ref { book: 4, chapter: 31, verse: 1 } });

@@ -109,12 +109,8 @@ pub fn render_passage(
     };
 
     let body = if let Some(ch) = &tab.chapter {
-        let key = format!(
-            "passage-text-{}-{}-{}-{}",
-            tab.id, ch.book, ch.chapter, ch.paragraphs
-        );
         rich_text::render_chapter_text(
-            &key,
+            &passage_text_key(tab),
             &ch.layout,
             s.config.font_size,
             palette,
@@ -306,6 +302,21 @@ pub fn column_resize_handle(key: &str, sign: f32, palette: &Palette) -> El {
         )
 }
 
+/// Key of a tab's chapter text element. The renderer and the selection lookup both
+/// use it, so a right-click finds the words the reader selected. Book, chapter and
+/// layout are in it so a new chapter gets a fresh element.
+fn passage_text_key(tab: &Tab) -> String {
+    match &tab.chapter {
+        Some(ch) => format!(
+            "passage-text-{}-{}-{}-{}",
+            tab.id, ch.book, ch.chapter, ch.paragraphs
+        ),
+        None => format!("passage-text-{}", tab.id),
+    }
+}
+
+/// The selected words in the current tab's chapter, as (verse, start, end) char
+/// offsets into each verse body; empty when nothing in this passage is selected.
 fn selected_spans_from_tx(s: &AppState, tx: &Tx) -> Vec<(u8, i32, i32)> {
     let Some(sel) = tx.text_selection() else {
         return Vec::new();
@@ -313,7 +324,7 @@ fn selected_spans_from_tx(s: &AppState, tx: &Tx) -> Vec<(u8, i32, i32)> {
     let Some(ch) = s.current_tab().chapter.as_ref() else {
         return Vec::new();
     };
-    let expected_key = format!("chapter-text-{}", s.current_tab().id);
+    let expected_key = passage_text_key(s.current_tab());
     let Some(st) = sel
         .texts()
         .iter()
