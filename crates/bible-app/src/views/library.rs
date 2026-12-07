@@ -6,7 +6,7 @@ use crate::icons;
 use crate::rich_text;
 use crate::state::{AppState, Tab};
 use crate::theme::Palette;
-use crate::views::{h_rule, overlays, pane_bar_h, passage, ui_text, v_rule};
+use crate::views::{guest_actions, h_rule, overlays, pane_bar_h, passage, ui_text, v_rule};
 use bible_app_db as db;
 use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
@@ -65,7 +65,9 @@ pub fn render_library(
                             s.step_library_entry(true, is_guest);
                         })
                         .build(kit),
-                ),
+                )
+                // In the side pane this bar also carries the pane actions.
+                .children(is_guest.then(|| guest_actions(tab, true, kit))),
         );
 
     let filter_input = TextInput::new(&lib.filter)

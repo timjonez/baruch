@@ -7,7 +7,7 @@ use crate::nav::Ref;
 use crate::rich_text;
 use crate::state::{AppState, Overlay, Tab};
 use crate::theme::Palette;
-use crate::views::{dropdown_button, eyebrow, h_rule, pane_bar_h, ui_text};
+use crate::views::{dropdown_button, eyebrow, guest_actions, h_rule, pane_bar_h, ui_text};
 use crate::workspace::TabKind;
 use rune::{Cursor, El, Phase, PointerPress, ScrollSpec, TextEdit, Tx, col, el, row, text};
 use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
@@ -92,8 +92,16 @@ pub fn render_passage(
                         .key("next-chapter"),
                 ),
         )
-        // Equal-growth spacer matching the history group keeps book/chapter centered
-        .child(el().w(0.0).grow(1.0));
+        // Equal-growth group matching the history group keeps book/chapter centered;
+        // in the side pane it carries the pane actions.
+        .child({
+            let end = row().w(0.0).grow(1.0).center_y().justify_end();
+            if is_guest {
+                end.child(guest_actions(tab, true, kit))
+            } else {
+                end
+            }
+        });
 
     let open_word_idx = match &s.overlay {
         Overlay::WordLookup(wl) => Some(wl.word_idx),

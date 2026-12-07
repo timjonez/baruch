@@ -478,6 +478,43 @@ mod headless_tests {
     }
 
     #[test]
+    fn side_passage_bar_lines_up_with_the_main_pane() {
+        let mut rt = make_runtime();
+        rt.state.open_beside(TabKind::Passage { at: Ref { book: 4, chapter: 31, verse: 1 } });
+        let mut rt = Runtime::new(rt.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+
+        // No separate title row: the side pane's pickers share the main pane's row.
+        assert!(rt.presented("guest-header").is_none());
+        let main = rt.presented("book-picker-btn").expect("main book picker").0;
+        let side = rt.presented("book-picker-btn-guest").expect("side book picker").0;
+        assert_eq!(main[1], side[1], "main y {} vs side y {}", main[1], side[1]);
+
+        // Its pane actions live in that bar and still work.
+        let close = rt.presented("guest-close").expect("close in bar").0;
+        assert!((close[1] - main[1]).abs() < main[3], "close button off the bar row");
+        let (x, y) = rt.find("guest-move-tab").expect("Move to tab in bar");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.tabs.len(), 2);
+        assert!(matches!(
+            rt.state.current_tab().kind,
+            TabKind::Passage { at } if at.book == 4 && at.chapter == 31
+        ));
+
+        // A Library side pane also carries its actions in its own bar.
+        let mut state = rt.state;
+        let module = state.dict_modules.first().map(|m| m.id.clone()).unwrap_or_default();
+        state.open_beside(TabKind::Library { module, headword: None });
+        let mut rt = Runtime::new(state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.presented("guest-header").is_none());
+        assert!(rt.presented("guest-close").is_some());
+        assert!(rt.presented("guest-move-tab").is_some());
+    }
+
+    #[test]
     fn opens_word_lookup_and_tsk_popovers() {
         let mut rt = make_runtime();
         if rt.state.db.is_none() {
