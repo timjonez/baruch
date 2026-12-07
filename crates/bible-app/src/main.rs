@@ -384,27 +384,32 @@ mod headless_tests {
 
     #[test]
     fn notes_list_clamps_long_notes_to_a_preview() {
-        let mut rt = make_runtime();
-        rt.state.new_tab(TabKind::Notes);
+        // Row heights for a short and a very long note, at the configured UI scale.
+        let row_heights = |note_text: String| -> (f32, f32) {
+            let mut rt = make_runtime();
+            rt.state.new_tab(TabKind::Notes);
+            let note = |text: String| user_db::Note {
+                book: 43,
+                chapter: 3,
+                verse: 16,
+                text,
+                updated_at: 0,
+            };
+            rt.state.notes_cache = vec![note("Short.".into()), note(note_text)];
+            let scale = rt.state.ui_scale();
+            let mut rt = Runtime::new(rt.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+            rt.frame(0.0);
+            assert!(rt.presented("notes-view").is_some(), "notes view not shown");
+            let short = rt.presented("note-list-row-0").expect("short row").0[3];
+            let long = rt.presented("note-list-row-1").expect("long row").0[3];
+            (long - short, scale)
+        };
         let long = "A thought about this verse that keeps going. ".repeat(40);
-        rt.state.notes_cache = vec![user_db::Note {
-            book: 43,
-            chapter: 3,
-            verse: 16,
-            text: format!("\n\n{long}\n\nMore after a break."),
-            updated_at: 0,
-        }];
-        let mut rt = Runtime::new(
-            rt.state,
-            views::view,
-            (1220.0, 820.0),
-            Env::new(false, 1.0),
-        );
-        rt.frame(0.0);
-        assert!(rt.presented("notes-view").is_some(), "notes view not shown");
-        let row = rt.presented("note-list-row-0").expect("note row").0;
-        // Header + two 20px preview lines, not the dozen-plus the full note wraps to.
-        assert!(row[3] <= 130.0, "note row height {}", row[3]);
+        let (extra, scale) = row_heights(format!("\n\n{long}\n\nMore after a break."));
+        // At most one more 20px line than a one-line note, not the dozen-plus the
+        // full note wraps to.
+        let line = (20.0 * scale).round();
+        assert!(extra <= line + 1.0, "long note adds {extra}px over a one-line note");
     }
 
     #[test]
