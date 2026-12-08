@@ -611,6 +611,44 @@ mod headless_tests {
     }
 
     #[test]
+    fn chapter_steps_stay_put_in_continuous_reading() {
+        let mut rt = make_runtime();
+        rt.state.persist = false;
+        rt.update(|s, _| s.toggle_continuous());
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        let id = rt.state.current_tab().id;
+        let alt = |key| KeyEvent {
+            key,
+            mods: rune::Mods { alt: true, ..Default::default() },
+        };
+        // The step's chapter opens at the top of the pane even once the reel loads the
+        // chapter before it above.
+        let check = |rt: &mut Runtime<AppState>, want: u8| {
+            for _ in 0..6 {
+                rt.frame(1.0 / 60.0);
+            }
+            assert_eq!(rt.state.active_ref().chapter, want);
+            let tab = rt.state.current_tab();
+            assert!(tab.reel.iter().any(|c| c.chapter == want - 1), "chapter above not queued");
+            let view = rt
+                .presented(&format!("passage-scroll-{id}-{}", tab.reel_gen))
+                .expect("reel scroll")
+                .0;
+            let section = rt.presented(&format!("reel-{id}-43-{want}")).expect("section").0;
+            assert!((section[1] - view[1]).abs() < 60.0, "John {want} at {} under {}", section[1], view[1]);
+        };
+        for (key, want) in [(Key::Right, 4), (Key::Right, 5), (Key::Left, 4)] {
+            let ev = alt(key);
+            rt.update(move |s, tx| assert!(on_key_capture(s, &ev, tx)));
+            check(&mut rt, want);
+        }
+        rt.click("next-chapter");
+        check(&mut rt, 5);
+    }
+
+    #[test]
     fn exact_phrase_commentary_hits_show_and_highlight_the_phrase() {
         let mut rt = make_runtime();
         rt.state.open_in_current_or_new_tab(TabKind::Search);
