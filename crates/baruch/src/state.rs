@@ -354,6 +354,10 @@ pub struct AppState {
     pub persist: bool,
     pub overlay: Overlay,
     pub app_menu_library_open: bool,
+    /// The passage last clicked is the side pane's, not the tab's own (a verse
+    /// opened beside Search, or the right half of a passage split). Word, TSK,
+    /// note, and verse popovers read that pane's chapter.
+    pub reading_guest: bool,
     pub popover_drag: [f32; 2],
     pub popover_size: Option<[f32; 2]>,
     pub drag_start_col_w: f32,
@@ -431,6 +435,7 @@ impl AppState {
             persist: true,
             overlay: Overlay::None,
             app_menu_library_open: false,
+            reading_guest: false,
             popover_drag: [0.0, 0.0],
             popover_size: None,
             drag_start_col_w: 0.0,
@@ -560,6 +565,21 @@ impl AppState {
             chapter: self.config.chapter.max(1),
             verse: self.config.verse.max(1),
         })
+    }
+
+    /// The pane whose passage the user is interacting with: the side pane when
+    /// [`AppState::reading_guest`] is set and it shows a chapter, else the tab.
+    pub fn reading_pane(&self) -> &Tab {
+        let tab = self.current_tab();
+        match tab.guest.as_deref() {
+            Some(g) if self.reading_guest && g.chapter.is_some() => g,
+            _ => tab,
+        }
+    }
+
+    /// Reference of [`AppState::reading_pane`].
+    pub fn reading_ref(&self) -> Ref {
+        self.reading_pane().kind.at().unwrap_or_else(|| self.active_ref())
     }
 
     /// Book/chapter picker choice. A blank tab stages it for the launcher's Open
@@ -1455,7 +1475,7 @@ impl AppState {
     pub fn open_word_lookup(&mut self, word_idx: usize, rect: Option<[f32; 4]>) {
         let Some(db) = self.db.clone() else { return };
         let (word_text, codes) = {
-            let Some(ch) = &self.current_tab().chapter else {
+            let Some(ch) = &self.reading_pane().chapter else {
                 return;
             };
             let Some(w) = ch.layout.words.get(word_idx) else {
@@ -1587,7 +1607,7 @@ impl AppState {
     pub fn open_tsk_popover(&mut self, tsk_idx: usize, rect: Option<[f32; 4]>) {
         let Some(db) = self.db.clone() else { return };
         let (verse, letter, heading, dests) = {
-            let Some(ch) = &self.current_tab().chapter else {
+            let Some(ch) = &self.reading_pane().chapter else {
                 return;
             };
             let Some(t) = ch.layout.tsk.get(tsk_idx) else {
@@ -1634,10 +1654,10 @@ impl AppState {
     ) {
         let at = Ref {
             verse,
-            ..self.active_ref()
+            ..self.reading_ref()
         };
         let (has_mhc, has_tsk) = self
-            .current_tab()
+            .reading_pane()
             .chapter
             .as_ref()
             .map(|c| (c.mhc_verses.contains(&verse), c.tsk_verses.contains(&verse)))

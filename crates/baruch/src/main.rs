@@ -681,6 +681,35 @@ mod headless_tests {
     }
 
     #[test]
+    fn word_and_verse_popovers_work_in_a_passage_beside_search() {
+        let mut rt = make_runtime();
+        rt.state.open_in_current_or_new_tab(TabKind::Search);
+        let at = Ref { book: 40, chapter: 18, verse: 17 };
+        rt.state.open_beside(TabKind::Passage { at });
+        assert!(rt.state.current_tab().chapter.is_none(), "Search tab has no chapter");
+
+        // A click in the side passage reads that pane's chapter.
+        rt.state.reading_guest = true;
+        let guest_ch = rt.state.current_tab().guest.as_ref().unwrap().chapter.as_ref().unwrap();
+        let first_word = layout::word_surface(&guest_ch.layout.text, guest_ch.layout.words[0].span);
+        rt.state.open_word_lookup(0, None);
+        match &rt.state.overlay {
+            state::Overlay::WordLookup(wl) => assert_eq!(wl.word, first_word),
+            _ => panic!("no word lookup opened"),
+        }
+        let mut rt = Runtime::new(rt.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.presented("word-lookup-popover").is_some());
+
+        rt.state.close_overlay();
+        rt.state.open_verse_menu(17, [200.0, 200.0], Vec::new());
+        match &rt.state.overlay {
+            state::Overlay::VerseMenu { at: menu_at, .. } => assert_eq!(*menu_at, at),
+            _ => panic!("no verse menu opened"),
+        }
+    }
+
+    #[test]
     fn search_and_word_study_populate_and_layout() {
         let mut rt = make_runtime();
         if rt.state.db.is_none() {

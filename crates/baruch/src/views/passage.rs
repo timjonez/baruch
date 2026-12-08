@@ -103,8 +103,9 @@ pub fn render_passage(
             }
         });
 
+    // Only the pane whose word was clicked marks it.
     let open_word_idx = match &s.overlay {
-        Overlay::WordLookup(wl) => Some(wl.word_idx),
+        Overlay::WordLookup(wl) if s.reading_guest == is_guest => Some(wl.word_idx),
         _ => None,
     };
 
@@ -120,20 +121,23 @@ pub fn render_passage(
             open_word_idx,
             &tab.highlight_ranges,
             move |s: &mut AppState, link_id: &str, tx: &mut Tx| {
+                s.reading_guest = is_guest;
                 handle_chapter_link(s, link_id, tx.link_rect());
             },
             move |s: &mut AppState, link_id: &str, press: PointerPress, tx: &mut Tx| {
+                s.reading_guest = is_guest;
                 handle_chapter_secondary(s, link_id, [press.x, press.y], tx);
             },
         )
         .on_secondary_press(move |s: &mut AppState, press: PointerPress, tx: &mut Tx| {
+            s.reading_guest = is_guest;
             s.popover_drag = [0.0, 0.0];
             s.popover_size = None;
             let spans = selected_spans_from_tx(s, tx);
             let verse = spans
                 .first()
                 .map(|x| x.0)
-                .unwrap_or_else(|| s.active_ref().verse);
+                .unwrap_or_else(|| s.reading_ref().verse);
             s.open_verse_menu(verse, [press.x, press.y], spans);
         })
     } else {
@@ -314,10 +318,11 @@ fn selected_spans_from_tx(s: &AppState, tx: &Tx) -> Vec<(u8, i32, i32)> {
     let Some(sel) = tx.text_selection() else {
         return Vec::new();
     };
-    let Some(ch) = s.current_tab().chapter.as_ref() else {
+    let pane = s.reading_pane();
+    let Some(ch) = pane.chapter.as_ref() else {
         return Vec::new();
     };
-    let expected_key = passage_text_key(s.current_tab().id, ch);
+    let expected_key = passage_text_key(pane.id, ch);
     let Some(st) = sel
         .texts()
         .iter()
@@ -361,14 +366,14 @@ fn handle_chapter_link(s: &mut AppState, link_id: &str, rect: Option<[f32; 4]>) 
     } else if let Some(idx_str) = link_id.strip_prefix("note:") {
         if let Ok(idx) = idx_str.parse::<usize>() {
             let note = s
-                .current_tab()
+                .reading_pane()
                 .chapter
                 .as_ref()
                 .and_then(|c| c.layout.notes.get(idx))
                 .map(|n| n.text.clone());
             if let Some(text) = note {
                 s.overlay = Overlay::TranslatorNote {
-                    verse: s.active_ref().verse,
+                    verse: s.reading_ref().verse,
                     text,
                     rect,
                 };
@@ -378,9 +383,15 @@ fn handle_chapter_link(s: &mut AppState, link_id: &str, rect: Option<[f32; 4]>) 
         if let Ok(v) = v_str.parse::<u8>() {
             let at = Ref {
                 verse: v,
-                ..s.active_ref()
+                ..s.reading_ref()
             };
-            if let TabKind::Passage { at: cur } = &mut s.current_tab_mut().kind {
+            let reading_guest = s.reading_guest;
+            let tab = s.current_tab_mut();
+            let pane = match tab.guest.as_deref_mut() {
+                Some(g) if reading_guest => g,
+                _ => tab,
+            };
+            if let TabKind::Passage { at: cur } = &mut pane.kind {
                 *cur = at;
             }
             let pos = rect.map(|r| [r[0], r[1] + r[3]]).unwrap_or([200.0, 140.0]);
@@ -401,7 +412,7 @@ fn handle_chapter_secondary(s: &mut AppState, link_id: &str, pos: [f32; 2], tx: 
     }
     if let Some(idx_str) = link_id.strip_prefix("word:") {
         if let Ok(idx) = idx_str.parse::<usize>() {
-            let verse = s.current_tab().chapter.as_ref().and_then(|c| {
+            let verse = s.reading_pane().chapter.as_ref().and_then(|c| {
                 let sp = c.layout.words.get(idx)?.span;
                 crate::layout::verse_at_offset(&c.layout.verse_start, sp.start)
             });
@@ -414,7 +425,7 @@ fn handle_chapter_secondary(s: &mut AppState, link_id: &str, pos: [f32; 2], tx: 
     let verse = spans
         .first()
         .map(|x| x.0)
-        .unwrap_or_else(|| s.active_ref().verse);
+        .unwrap_or_else(|| s.reading_ref().verse);
     s.open_verse_menu(verse, pos, spans);
 }
 
