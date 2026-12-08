@@ -1,4 +1,4 @@
-//! Bookmarks, Notes, and Markdown export views.
+//! Bookmarks and Notes views.
 
 use crate::icons;
 use crate::nav;
@@ -7,11 +7,14 @@ use crate::state::AppState;
 use crate::theme::Palette;
 use crate::user_db;
 use crate::views::{h_rule, ui_text};
-use rune::{El, Tx, col, row, text};
+use rune::{El, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 pub fn render_bookmarks(s: &AppState, palette: &Palette, kit: &Kit) -> El {
     let col_w = s.effective_column_width();
+    let target = s.active_ref();
+    let target_label = nav::format_ref(&s.books, target);
+    let already_bookmarked = s.bookmarks_cache.iter().any(|bm| bm.at() == target);
     let mut inner = col()
         .w_full()
         .max_w(col_w)
@@ -33,16 +36,16 @@ pub fn render_bookmarks(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                         .color(palette.fg()),
                 )
                 .child(
-                    Button::new("Export Markdown")
-                        .variant(ButtonVariant::Neutral)
-                        .control_size(ControlSize::Small)
-                        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
-                            if let Some(md) = s.export_marks_markdown() {
-                                tx.copy(md);
-                                s.set_toast("Copied Markdown to clipboard");
-                            }
-                        })
-                        .build(kit),
+                    Button::new(if already_bookmarked {
+                        format!("Bookmarked {target_label}")
+                    } else {
+                        format!("Bookmark {target_label}")
+                    })
+                    .variant(ButtonVariant::Contrast)
+                    .control_size(ControlSize::Small)
+                    .disabled(already_bookmarked)
+                    .on_press(move |s: &mut AppState| s.toggle_bookmark(target))
+                    .build(kit),
                 ),
         )
         .child(h_rule(palette));
@@ -127,6 +130,9 @@ fn note_preview(text: &str) -> String {
 
 pub fn render_notes(s: &AppState, palette: &Palette, kit: &Kit) -> El {
     let col_w = s.effective_column_width();
+    let target = s.active_ref();
+    let target_label = nav::format_ref(&s.books, target);
+    let has_note = s.notes_cache.iter().any(|note| note.at() == target);
     let mut inner = col()
         .w_full()
         .max_w(col_w)
@@ -148,16 +154,15 @@ pub fn render_notes(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                         .color(palette.fg()),
                 )
                 .child(
-                    Button::new("Export Markdown")
-                        .variant(ButtonVariant::Neutral)
-                        .control_size(ControlSize::Small)
-                        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
-                            if let Some(md) = s.export_marks_markdown() {
-                                tx.copy(md);
-                                s.set_toast("Copied Markdown to clipboard");
-                            }
-                        })
-                        .build(kit),
+                    Button::new(if has_note {
+                        format!("Edit note on {target_label}")
+                    } else {
+                        format!("Add note on {target_label}")
+                    })
+                    .variant(ButtonVariant::Contrast)
+                    .control_size(ControlSize::Small)
+                    .on_press(move |s: &mut AppState| s.open_note_for(target))
+                    .build(kit),
                 ),
         )
         .child(h_rule(palette));
