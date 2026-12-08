@@ -36,6 +36,14 @@ gzip -9 -c data/baruch.sqlite > data/baruch.sqlite.gz
 
 The importer stores one `entries` row per Strong’s code (`H430`, `G26`) under modules `BDB` and `Thayer` (`kind=lexicon`). HTML is stripped to plain text. BDB comes from Open Scriptures `BrownDriverBriggs.xml` joined through `LexicalIndex.xml`. Thayer comes from the CC0 JSONL; leftover lemmas are matched to Strong’s via the MorphGNT Greek dictionary.
 
+The original Strong's import read `-1` in `KJV.bt8` as untagged, but it is H1 (*ab*, father), so all 1,215 H1 links were missing. To restore them in a database built that way, then rebuild the Word Study index below:
+
+```bash
+python3 data/import-strongs-h1.py --bt8 /path/to/KJV.bt8 --db data/baruch.sqlite
+```
+
+The script checks every verse against `KJV.bt8` and refuses to run twice.
+
 To rebuild the Word Study index (after changing the tokenizer, `kjv-forms.tsv`, or `kjv-stopwords.txt`, bump `WORD_INDEX_VERSION` in `crates/baruch-db/src/words.rs`):
 
 ```bash
