@@ -1,6 +1,6 @@
 # Data
 
-`baruch.sqlite.gz` is the shipped King James library. The reader unpacks it on
+`baruch.sqlite.gz` is the bundled King James study library. Baruch unpacks it on
 first launch to `~/.local/share/baruch/baruch.sqlite`. You can also gunzip
 it next to this file or point `BARUCH_DB` at an unpacked copy.
 

@@ -30,7 +30,7 @@ pub fn render_mhc(
         is_guest,
         "mhc",
         "Henry",
-        "No Matthew Henry commentary entries for this chapter.",
+        "No Matthew Henry commentary for this chapter.",
         palette,
         kit,
     )
@@ -55,7 +55,7 @@ pub fn render_tsk(
         is_guest,
         "tsk",
         "Treasury",
-        "No Treasury of Scripture Knowledge entries for this chapter.",
+        "No Treasury cross-references for this chapter.",
         palette,
         kit,
     )
@@ -296,7 +296,7 @@ pub fn render_note_editor(
     let toast_title = title.clone();
     let col_w = s.effective_column_width();
     let editor = TextArea::new(&tab.note_editor)
-        .placeholder("Write your study note for this verse…")
+        .placeholder("Write a study note for this verse…")
         .width(None)
         .rows(12)
         .plain()

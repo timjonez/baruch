@@ -39,7 +39,7 @@ pub fn render_bookmarks(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                         .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
                             if let Some(md) = s.export_marks_markdown() {
                                 tx.copy(md);
-                                s.set_toast("Copied Markdown export to clipboard");
+                                s.set_toast("Copied Markdown to clipboard");
                             }
                         })
                         .build(kit),
@@ -49,7 +49,7 @@ pub fn render_bookmarks(s: &AppState, palette: &Palette, kit: &Kit) -> El {
 
     if s.bookmarks_cache.is_empty() {
         inner = inner.child(
-            text("No bookmarks yet. Press Ctrl+D or right-click any verse to bookmark it.")
+            text("No bookmarks yet. Press Ctrl+D or right-click a verse to add one.")
                 .w_full()
                 .wrap()
                 .font(ui_text(s, 13.5, 400.0))
@@ -154,7 +154,7 @@ pub fn render_notes(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                         .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
                             if let Some(md) = s.export_marks_markdown() {
                                 tx.copy(md);
-                                s.set_toast("Copied Markdown export to clipboard");
+                                s.set_toast("Copied Markdown to clipboard");
                             }
                         })
                         .build(kit),
@@ -164,7 +164,7 @@ pub fn render_notes(s: &AppState, palette: &Palette, kit: &Kit) -> El {
 
     if s.notes_cache.is_empty() {
         inner = inner.child(
-            text("No notes yet. Press Ctrl+Shift+N or right-click any verse to add a note.")
+            text("No notes yet. Press Ctrl+Shift+N or right-click a verse to add one.")
                 .w_full()
                 .wrap()
                 .font(ui_text(s, 13.5, 400.0))

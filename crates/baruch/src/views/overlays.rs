@@ -642,7 +642,7 @@ fn render_goto_dialog(
     let parsed = nav::parse_ref(input.text.trim(), &s.books, s.active_ref());
     let hint = match parsed {
         Some(r) => format!("Jump to {}", nav::format_ref(&s.books, r)),
-        None => "Type a reference like John 3:16, Ps 23, or 1 Cor 13:4".into(),
+        None => "Try John 3:16, Ps 23, or 1 Cor 13:4".into(),
     };
 
     let field = TextInput::new(input)
@@ -1129,7 +1129,7 @@ fn render_about_dialog(
                                 .color(palette.accent_color()),
                         )
                         .child(
-                            text("About & Feature Guide")
+                            text("About & Guide")
                                 .font(ui_text(s, 15.0, 600.0))
                                 .color(palette.fg()),
                         ),
@@ -1267,7 +1267,7 @@ fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit
                 "Continuous Scrolling",
                 continuous.then_some(kit.glyph.check_small),
             )
-            .help("Keep reading into the next chapter as you scroll")
+            .help("Scroll continuously from chapter to chapter")
             .on_press(|s: &mut AppState| s.toggle_continuous()),
         )
         .child(h_rule(palette))
@@ -1319,7 +1319,7 @@ fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit
                 |s: &mut AppState, tx: &mut Tx| {
                     if let Some(md) = s.export_marks_markdown() {
                         tx.copy(md);
-                        s.set_toast("Copied Markdown export to clipboard");
+                        s.set_toast("Copied Markdown to clipboard");
                     } else {
                         s.set_toast("No marks to export");
                     }

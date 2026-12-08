@@ -6,7 +6,7 @@
 pub const APP_NAME: &str = "Baruch";
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const APP_TAGLINE: &str =
-    "A fast, offline reader for the King James Bible with commentary, lexicons, dictionaries, and word study.";
+    "An offline King James Bible study app with commentary, lexicons, cross-references, word study, and notes.";
 
 #[cfg(target_os = "macos")]
 const PRIMARY: &str = "⌘";
@@ -38,27 +38,27 @@ pub const SECTIONS: &[DocSection] = &[
     DocSection {
         id: "overview",
         title: "Overview & Library",
-        subtitle: "Everything lives locally on your machine — fast, quiet, and completely offline.",
+        subtitle: "Everything runs locally—fast, quiet, and completely offline.",
         blocks: &[
             DocBlock::Paragraph(
-                "Baruch pairs the 1769 King James Version with a complete public-domain reference library. Every lookup, cross-reference, commentary entry, and search runs locally against an embedded SQLite database.",
+                "Baruch pairs the 1769 King James Version with a complete public-domain reference library. Every lookup, cross-reference, commentary entry, word study, and search runs locally against a bundled SQLite database.",
             ),
             DocBlock::Catalog(&[
                 (
                     "King James Version (1769)",
-                    "Complete text with italics for supplied words, Strong’s Hebrew/Greek tagging, and translator margin notes.",
+                    "Full text with italics for supplied words, Strong’s Hebrew and Greek tagging, and translator margin notes.",
                 ),
                 (
                     "Matthew Henry’s Commentary",
-                    "Whole-Bible commentary linked directly to KJV verses and chapters.",
+                    "Whole-Bible commentary linked to every chapter and verse.",
                 ),
                 (
                     "Treasury of Scripture Knowledge",
-                    "Phrase-level cross-references anchored directly inside verses.",
+                    "Phrase-level cross-references anchored directly in the text.",
                 ),
                 (
                     "Strong’s, BDB & Thayer Lexicons",
-                    "Strong’s Hebrew and Greek definitions paired with Brown-Driver-Briggs (1906) and Thayer’s (1889) lexicons.",
+                    "Strong’s Hebrew and Greek definitions paired with Brown-Driver-Briggs (1906) and Thayer (1889).",
                 ),
                 (
                     "Dictionaries & Topical Works",
@@ -66,38 +66,38 @@ pub const SECTIONS: &[DocSection] = &[
                 ),
             ]),
             DocBlock::Tip(
-                "Use the sidebar on the left—or the Next button below—to walk through each feature.",
+                "Use the sidebar on the left—or Next below—to walk through each tool.",
             ),
         ],
     },
     DocSection {
         id: "reading",
         title: "Reading & Layout",
-        subtitle: "Navigate quickly and tailor the page to a comfortable reading column.",
+        subtitle: "Move through Scripture quickly and tailor the page to your study.",
         blocks: &[
             DocBlock::Feature {
                 title: "Book & chapter pickers",
-                body: "Click the book or chapter name in the toolbar to jump anywhere. In the book popup, start typing to filter by name or abbreviation, then press Enter.",
+                body: "Click the book or chapter in the toolbar to jump anywhere. Type in the book popup to filter by name or abbreviation, then press Enter.",
             },
             DocBlock::Feature {
                 title: "Go to a reference",
-                body: "Press Ctrl+L (⌘L on macOS) to type a reference like John 3:16, Ps 23, or 1 Cor 13:4. Press Enter to jump here, or Shift+Enter to open it beside your current chapter.",
+                body: "Press Ctrl+L (⌘L on macOS) and type a reference like John 3:16, Ps 23, or 1 Cor 13:4. Press Enter to jump here, or Shift+Enter to open it beside the current passage.",
             },
             DocBlock::Feature {
                 title: "Chapters & history",
-                body: "Use the toolbar arrows or Alt+← / Alt+→ to step between chapters. Use Alt+Shift+← / Alt+Shift+→ (or mouse back/forward buttons) to walk your reading history.",
+                body: "Step between chapters with the toolbar arrows or Alt+← / Alt+→. Walk your history with Alt+Shift+← / Alt+Shift+→ or mouse back/forward buttons.",
             },
             DocBlock::Feature {
                 title: "Continuous scrolling",
-                body: "Turn on Continuous Scrolling in the main menu to read a whole book as one scroll. Earlier chapters load above and later ones below, from the book's first chapter to its last. The book and chapter menus, tab title, and following study panes change as you scroll from one chapter to the next.",
+                body: "Turn on Continuous Scrolling in the main menu to read a whole book without page breaks. The toolbar, tab title, and synced study panes update as you scroll.",
             },
             DocBlock::Feature {
                 title: "Paragraphs, text size & column width",
-                body: "Switch between flowing paragraphs and verse-by-verse layout from the main menu. Adjust Text Size in the menu or with Ctrl+− / Ctrl++. Drag either edge of the reading column to set your preferred line width (or choose Reset Column Width in the menu).",
+                body: "Switch between flowing paragraphs and verse-by-verse layout from the main menu. Scale text with Ctrl+− / Ctrl++, and drag either edge of the text column to set your line width.",
             },
             DocBlock::Feature {
                 title: "Supplied words & translator notes",
-                body: "Words supplied by the KJV translators appear in italics. A small dagger (†) marks a translator margin note—click it to read the note in place.",
+                body: "Words supplied by the KJV translators appear in italics. A dagger (†) marks a translator margin note—click it to read the note in place.",
             },
         ],
     },
@@ -107,145 +107,145 @@ pub const SECTIONS: &[DocSection] = &[
         subtitle: "Keep multiple passages open and study side by side.",
         blocks: &[
             DocBlock::Feature {
-                title: "Tabs & New Tab chooser",
-                body: "Click + or press Ctrl+T (⌘T) to open a new tab. A blank tab shows quick cards for the Bible, Search, Matthew Henry, Word Study, Bookmarks & Notes, and every Library work. Close a tab with × or Ctrl+W.",
+                title: "Tabs & New Tab launcher",
+                body: "Click + or press Ctrl+T (⌘T) to open a new tab. Pick a passage, study tool, or reference work from the launcher. Close a tab with × or Ctrl+W.",
             },
             DocBlock::Feature {
                 title: "Side-by-side study pane",
-                body: "Opening Search, Matthew Henry, Treasury, Word Study, a Library article, or a Verse Note opens it on the right of your chapter. Drag the center divider to resize the split.",
+                body: "Search, Matthew Henry, Treasury, Word Study, Library articles, and Verse Notes open beside your passage. Drag the center divider to resize.",
             },
             DocBlock::Feature {
                 title: "Keep a pane with Move to tab",
-                body: "Opening a new study tool replaces the current side pane. Click Move to tab in the side pane’s header first to promote it into its own full tab—preserving Search queries, results, and scroll position.",
+                body: "Opening another study tool replaces the current side pane. Click Move to tab in the pane header first to keep it—preserving Search queries, results, and scroll position.",
             },
             DocBlock::Feature {
                 title: "Follow along automatically",
-                body: "In a split Matthew Henry, Treasury, or Word Study pane, toggle Follow in the header to keep the study view synced as you turn chapters.",
+                body: "In a split Matthew Henry, Treasury, or Word Study pane, toggle Follow to keep it synced as you move through chapters.",
             },
         ],
     },
     DocSection {
         id: "word-lookup",
         title: "Word Lookup & Lexicons",
-        subtitle: "Inspect Hebrew and Greek roots, definitions, and dictionaries without leaving the verse.",
+        subtitle: "Check Hebrew and Greek roots, definitions, and dictionaries without leaving the verse.",
         blocks: &[
             DocBlock::Feature {
                 title: "Click any word",
-                body: "KJV words underline on hover. Click one to open a floating, draggable, resizable Word Lookup popover anchored near the word. Strong’s appears when the word carries a Strong’s number.",
+                body: "Click any KJV word to open a movable, resizable Word Lookup popover. Strong’s appears automatically when the word carries a Strong’s number.",
             },
             DocBlock::Feature {
                 title: "Switch between sources",
-                body: "The left sidebar lists Strong’s definitions, BDB (Hebrew) or Thayer (Greek) lexicons, and matching English/Bible dictionary articles. Right-click any source in the sidebar to open it beside your chapter or in a new tab.",
+                body: "The sidebar lists Strong’s, BDB (Hebrew) or Thayer (Greek), and matching dictionary articles. Right-click any source to open it beside your passage or in a new tab.",
             },
             DocBlock::Feature {
-                title: "See all occurrences & related codes",
-                body: "Click See all in a Strong’s card to search every KJV verse tagged with that Strong’s number. Click any See also code chip to open that related Strong’s entry beside your chapter.",
+                title: "All occurrences & related codes",
+                body: "Click See all in a Strong’s card to search every verse tagged with that number. Click a See also chip to open the related Strong’s entry beside your passage.",
             },
             DocBlock::Feature {
-                title: "Clickable Scripture references",
-                body: "Verse references inside lexicons and dictionaries are live links—including Thayer’s roman-numeral chapters (e.g., Mt. ii. 4). Click to jump, or right-click to open beside or in a new tab.",
+                title: "Live Scripture citations",
+                body: "Verse references in lexicons and dictionaries are clickable links—including Thayer’s roman-numeral chapters (e.g., Mt. ii. 4). Click to jump, or right-click to open beside or in a new tab.",
             },
         ],
     },
     DocSection {
         id: "commentary-tsk",
         title: "Cross-References & Commentary",
-        subtitle: "Follow Treasury links phrase by phrase and read Matthew Henry alongside the text.",
+        subtitle: "Trace Treasury links phrase by phrase and read Matthew Henry beside the text.",
         blocks: &[
             DocBlock::Feature {
                 title: "Treasury of Scripture Knowledge (TSK)",
-                body: "Superscript letters inside a verse mark phrase-level cross-references. Click a letter to open the Treasury popover: linked references sit on the left, and the selected verse previews on the right with Go to verse and Open beside buttons.",
+                body: "Superscript letters mark phrase-level cross-references. Click one to browse linked verses on the left and preview the selected verse on the right, with Go to verse and Open beside buttons.",
             },
             DocBlock::Feature {
                 title: "Full-chapter Treasury & Matthew Henry",
-                body: "Right-click any verse to open Matthew Henry’s Commentary or the Treasury of Scripture Knowledge beside the chapter, or open them anytime from the main menu.",
+                body: "Right-click any verse to open Matthew Henry’s Commentary or the Treasury beside the chapter, or launch either from the main menu.",
             },
             DocBlock::Feature {
-                title: "Standalone or synced reading",
-                body: "With Follow turned on, the side pane tracks your chapter. Move it to a tab (or turn Follow off) to browse Matthew Henry or the Treasury independently.",
+                title: "Synced or independent browsing",
+                body: "With Follow on, the side pane tracks your chapter. Turn Follow off—or click Move to tab—to browse Matthew Henry or the Treasury on its own.",
             },
         ],
     },
     DocSection {
         id: "search",
         title: "Search",
-        subtitle: "Search the KJV, commentary, dictionaries, topics, notes, or the whole library.",
+        subtitle: "Search Scripture, commentary, dictionaries, topics, notes, or the whole library.",
         blocks: &[
             DocBlock::Feature {
-                title: "Fast filtering by scope & book",
-                body: "Open Search from the toolbar icon or Ctrl+F (⌘F). Choose a scope (KJV, Commentary, Dictionaries, Topics, Notes, or All). KJV searches show book chips with hit counts—click a book to narrow, or All to show every match.",
+                title: "Scope & book filtering",
+                body: "Open Search with Ctrl+F (⌘F) or the toolbar icon. Pick a scope (KJV, Commentary, Dictionaries, Topics, Notes, or All). KJV results include book chips with hit counts to narrow results fast.",
             },
             DocBlock::Feature {
-                title: "Match modes & case sensitivity",
-                body: "Contains is the default (so ear matches ear, earth, hear, and heart). Switch to All words, Any word, or Exact word, and toggle Match case when you want case-sensitive matching.",
+                title: "Match modes & case",
+                body: "Contains is the default (so ear finds ear, earth, hear, and heart). Switch to All words, Any word, or Exact word, and toggle Match case when needed.",
             },
             DocBlock::Feature {
-                title: "Power queries",
-                body: "Type a Strong’s code like H430 or G26 to list every tagged verse. Type John 3:16 for a quick Go to jump. Prefix with a book like John/light to limit to one book. Use NEAR/N (e.g., Holy NEAR/3 One) for proximity search.",
+                title: "Targeted queries",
+                body: "Enter a Strong’s code (H430, G26) for every tagged verse, a reference (John 3:16) to jump straight there, book/query (John/light) to limit to one book, or NEAR/N (Holy NEAR/3 One) for proximity.",
             },
             DocBlock::Tip(
-                "In Search, press Esc to close a split Search pane and return cleanly to your passage.",
+                "Press Esc to close a split Search pane and return to your passage.",
             ),
         ],
     },
     DocSection {
         id: "word-study",
         title: "Word Study",
-        subtitle: "Analyze word frequencies, keyness, and Strong’s renderings across any passage.",
+        subtitle: "Analyze word frequency, distinctiveness, and Strong’s renderings across any passage.",
         blocks: &[
             DocBlock::Feature {
-                title: "Chapter or custom verse range",
-                body: "Open Word Study from the main menu, a new tab, or by right-clicking a verse. Track the active chapter automatically with Follow, or pick any From and To book, chapter, and verse range (such as John 13–17).",
+                title: "Chapter or custom range",
+                body: "Open Word Study from the main menu, a new tab, or a verse’s right-click menu. Sync with the active chapter using Follow, or pick any From and To range (such as John 13–17).",
             },
             DocBlock::Feature {
                 title: "Group & sort",
-                body: "Count by Word, Word family (e.g., love, loveth, loved), or Strong’s number. Sort by raw count, rate per 1,000 words, or how distinctive the word is compared to the rest of the book or whole Bible. Toggle common words, supplied italic words, and Psalm titles.",
+                body: "Count by Word, Word family (love, loveth, loved), or Strong’s number. Sort by count, rate per 1,000 words, or distinctiveness against the book or whole Bible. Toggle common words, supplied italics, and Psalm titles.",
             },
             DocBlock::Feature {
                 title: "Interactive breakdown",
-                body: "Click any row to highlight that word in the chapter beside it, view a chapter-by-chapter bar chart (click a bar to jump there), inspect underlying Strong’s numbers or English renderings, and jump to Find in Search.",
+                body: "Click a row to highlight that word in the passage, view its chapter-by-chapter bar chart (click any bar to jump there), inspect Strong’s codes or English renderings, and open Find in Search.",
             },
         ],
     },
     DocSection {
         id: "marks",
         title: "Bookmarks, Notes & Highlights",
-        subtitle: "Keep personal study marks locally and export them anytime.",
+        subtitle: "Keep personal study marks locally and export them to Markdown anytime.",
         blocks: &[
             DocBlock::Feature {
                 title: "Right-click any verse",
-                body: "Right-clicking a verse opens its actions menu: Copy verse with citation, Bookmark verse, Add/Edit note, Highlight, and quick links to Commentary, Treasury, and Word Study.",
+                body: "Right-click a verse to copy with citation, bookmark, add or edit a note, highlight, or open Commentary, Treasury, and Word Study.",
             },
             DocBlock::Feature {
-                title: "Highlights (verse or selection)",
-                body: "Choose from four highlight colors (gold, green, blue, rose). Highlight an entire verse, or select specific words first and right-click to highlight just your selection.",
+                title: "Verse or selection highlights",
+                body: "Pick from four highlight colors (gold, green, blue, rose). Highlight a whole verse, or select specific words first and right-click to highlight just your selection.",
             },
             DocBlock::Feature {
-                title: "Visual indicators & shortcuts",
-                body: "Bookmarked verse numbers are underlined; verses with notes receive a subtle background wash. Use Ctrl+D (⌘D) to toggle a bookmark, Ctrl+Shift+N to add or edit a note, and Ctrl+C with no selection to copy the current verse with its citation.",
+                title: "Visual markers & shortcuts",
+                body: "Bookmarked verse numbers are underlined; verses with notes get a subtle background wash. Press Ctrl+D (⌘D) to bookmark, Ctrl+Shift+N for a note, and Ctrl+C to copy the current verse with its citation.",
             },
             DocBlock::Feature {
-                title: "Review & export as Markdown",
-                body: "Open Bookmarks or Notes from the main menu to browse everything you’ve saved. Choose Export Marks as Markdown in the menu to copy all your bookmarks, notes, and highlights to the clipboard.",
+                title: "Browse & export as Markdown",
+                body: "Open Bookmarks or Notes from the main menu to review everything you’ve saved, or choose Export Marks as Markdown to copy them all to the clipboard.",
             },
         ],
     },
     DocSection {
         id: "library-themes",
         title: "Library, Themes & Data",
-        subtitle: "Browse reference works directly, customize appearance, and know where your data lives.",
+        subtitle: "Browse reference works directly, adjust appearance, and see where your data lives.",
         blocks: &[
             DocBlock::Feature {
-                title: "Reference Library browser",
-                body: "Open Library (Dictionaries & Topics) in the main menu to pick any lexicon, dictionary, or topical work directly, filter headwords, and read articles side by side with Scripture.",
+                title: "Reference Library",
+                body: "Open Library in the main menu to browse any lexicon, dictionary, or topical work, filter headwords, and read articles beside Scripture.",
             },
             DocBlock::Feature {
                 title: "Automatic & manual themes",
-                body: "Baruch follows your operating system’s light or dark appearance automatically, and supports Omarchy color palettes (or a custom colors.toml via BARUCH_THEME). You can also switch Light/Dark manually from the main menu.",
+                body: "Baruch follows your OS light or dark theme automatically and supports Omarchy palettes (or a custom colors.toml via BARUCH_THEME). Switch Light/Dark manually anytime from the main menu.",
             },
             DocBlock::Feature {
                 title: "Local storage",
-                body: "Your bookmarks, notes, and highlights are stored separately from the shipped Bible database in your platform’s local user data directory, and reading preferences (last position, text size, column width, paragraphs) are saved automatically.",
+                body: "Bookmarks, notes, and highlights are stored separately from the shipped Bible database in your local user data directory. Preferences (position, text size, column width, layout) save automatically.",
             },
         ],
     },

@@ -38,7 +38,7 @@ pub const SECTIONS: &[Section] = &[
             },
             Shortcut {
                 keys: &["Shift", "Enter"],
-                what: "Open the reference beside (in Go to)",
+                what: "Open reference beside (in Go to)",
             },
             Shortcut {
                 keys: &["Alt", "←"],
@@ -79,7 +79,7 @@ pub const SECTIONS: &[Section] = &[
             },
             Shortcut {
                 keys: &["Enter"],
-                what: "Open the hit beside the list",
+                what: "Open hit beside results",
             },
             Shortcut {
                 keys: &["Esc"],
@@ -100,15 +100,15 @@ pub const SECTIONS: &[Section] = &[
             },
             Shortcut {
                 keys: &[PRIMARY, "C"],
-                what: "Copy the selection or verse with its citation",
+                what: "Copy selection or verse with citation",
             },
             Shortcut {
                 keys: &[PRIMARY, "D"],
-                what: "Bookmark the verse",
+                what: "Bookmark verse",
             },
             Shortcut {
                 keys: &[PRIMARY, "Shift", "N"],
-                what: "Add or edit a note",
+                what: "Add or edit note",
             },
         ],
     },
@@ -121,11 +121,11 @@ pub const SECTIONS: &[Section] = &[
             },
             Shortcut {
                 keys: &["Click a letter"],
-                what: "Treasury cross-references for that phrase",
+                what: "Treasury cross-references for phrase",
             },
             Shortcut {
                 keys: &["Right-click a verse"],
-                what: "Copy, bookmark, highlight, note, commentary",
+                what: "Copy, bookmark, highlight, note, study",
             },
         ],
     },

@@ -245,7 +245,7 @@ pub fn render_library(
                     .color(palette.fg()),
             )
             .child(
-                text("Choose an entry on the left.")
+                text("Select an entry from the list.")
                     .wrap()
                     .font(ui_text(s, 13.5, 400.0))
                     .color(palette.muted_color()),
