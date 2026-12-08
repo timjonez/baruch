@@ -707,29 +707,41 @@ impl AppState {
         }
     }
 
-    /// Continuous reading: append the chapter after the reel's last one, unless the
-    /// reel already ends at Revelation 22.
-    pub fn extend_reel(&mut self, is_guest: bool) {
-        let Some(db) = self.db.clone() else { return };
+    /// Continuous reading: add the chapter after the reel's last one (`forward`) or
+    /// before its first, unless the reel already reaches Revelation 22 or Genesis 1.
+    /// Returns whether a chapter was added.
+    pub fn extend_reel(&mut self, is_guest: bool, forward: bool) -> bool {
+        let Some(db) = self.db.clone() else { return false };
         let user_db = self.user_db.clone();
         let books = self.books.clone();
         let opts = LayoutOpts {
             interlinear: self.config.interlinear,
             paragraphs: self.config.paragraphs,
         };
-        let Some(tab) = self.pane_mut(is_guest) else { return };
-        let Some(last) = tab.reel.last() else { return };
-        let last = Ref {
-            book: last.book,
-            chapter: last.chapter,
+        let Some(tab) = self.pane_mut(is_guest) else { return false };
+        let end = if forward { tab.reel.last() } else { tab.reel.first() };
+        let Some(end) = end else { return false };
+        let end = Ref {
+            book: end.book,
+            chapter: end.chapter,
             verse: 1,
         };
-        let Ok(next) = nav::next_chapter(&db, &books, last) else { return };
-        if (next.book, next.chapter) == (last.book, last.chapter) {
-            return;
+        let step = if forward {
+            nav::next_chapter(&db, &books, end)
+        } else {
+            nav::prev_chapter(&db, &books, end)
+        };
+        let Ok(to) = step else { return false };
+        if (to.book, to.chapter) == (end.book, end.chapter) {
+            return false;
         }
-        let ch = load_chapter(&db, user_db.as_deref(), &books, opts, next.book, next.chapter);
-        tab.reel.push(ch);
+        let ch = load_chapter(&db, user_db.as_deref(), &books, opts, to.book, to.chapter);
+        if forward {
+            tab.reel.push(ch);
+        } else {
+            tab.reel.insert(0, ch);
+        }
+        true
     }
 
     /// A reel chapter's section moved to `rect` (window points). When it now spans the
@@ -778,7 +790,7 @@ impl AppState {
             self.close_overlay();
         }
         if at_end {
-            self.extend_reel(is_guest);
+            self.extend_reel(is_guest, true);
         }
         if !is_guest {
             self.sync_followers(new_at);

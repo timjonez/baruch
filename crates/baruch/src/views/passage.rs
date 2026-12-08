@@ -117,6 +117,8 @@ pub fn render_passage(
         .pt(28.0)
         .pb(56.0);
     if continuous {
+        // Chapters joining either end land at once, so nothing slides under the reader.
+        column = column.instant_changes();
         let last = tab.reel.len() - 1;
         for (i, ch) in tab.reel.iter().enumerate() {
             let active = (ch.book, ch.chapter) == (at.book, at.chapter);
@@ -133,12 +135,21 @@ pub fn render_passage(
             if i > 0 {
                 section = section.pt((32.0 * s.ui_scale()).round());
             }
-            // Load the next chapter once the last one is on screen, before the reader
-            // reaches its end.
-            if i == last {
-                section = section.on_visible(move |s: &mut AppState, on: bool, _: &mut Tx| {
-                    if on {
-                        s.extend_reel(is_guest);
+            // Load the neighbouring chapter once an end of the reel is on screen, before
+            // the reader reaches it. One added above keeps the text in view where it was.
+            if i == 0 || i == last {
+                let key = format!("reel-{}-{book}-{chapter}", tab.id);
+                let (first, last) = (i == 0, i == last);
+                section = section.on_visible(move |s: &mut AppState, on: bool, tx: &mut Tx| {
+                    if !on {
+                        return;
+                    }
+                    tx.instant();
+                    if first && s.extend_reel(is_guest, false) {
+                        tx.keep_on_screen(key.clone());
+                    }
+                    if last {
+                        s.extend_reel(is_guest, true);
                     }
                 });
             }
