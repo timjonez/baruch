@@ -48,6 +48,10 @@ fn on_key_capture(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
     // Escape dismisses any open overlay first, or closes a split Search pane
     if ev.key == Key::Escape {
+        // A resource menu closes alone, leaving the popover under it open.
+        if s.resource_menu.take().is_some() {
+            return true;
+        }
         if !matches!(s.overlay, Overlay::None) {
             s.close_overlay();
             return true;
@@ -707,6 +711,49 @@ mod headless_tests {
             state::Overlay::VerseMenu { at: menu_at, .. } => assert_eq!(*menu_at, at),
             _ => panic!("no verse menu opened"),
         }
+    }
+
+    #[test]
+    fn resource_menu_stacks_on_the_word_lookup() {
+        let mut rt = make_runtime();
+        rt.state.open_word_lookup(0, None);
+        let mut rt = Runtime::new(rt.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.presented("word-lookup-popover").is_some());
+
+        // Right-click a source: the menu opens and the lookup stays.
+        let (x, y) = rt.find("wl-src-0").expect("word lookup source");
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(2.0 / 60.0);
+        assert!(rt.state.resource_menu.is_some(), "resource menu should open");
+        assert!(matches!(rt.state.overlay, Overlay::WordLookup(_)));
+        assert!(rt.presented("resource-menu").is_some());
+        assert!(rt.presented("word-lookup-popover").is_some());
+
+        // Escape closes only the menu.
+        let esc = KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        };
+        assert!(on_key_capture(&mut rt.state, &esc, &mut rune::Tx::default()));
+        assert!(rt.state.resource_menu.is_none());
+        assert!(matches!(rt.state.overlay, Overlay::WordLookup(_)));
+        let mut rt = Runtime::new(rt.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.presented("resource-menu").is_none());
+        assert!(rt.presented("word-lookup-popover").is_some());
+
+        // So does clicking outside it.
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(4.0 / 60.0);
+        assert!(rt.state.resource_menu.is_some());
+        rt.pointer_down(5.0, 5.0);
+        rt.pointer_up(5.0, 5.0);
+        rt.frame(5.0 / 60.0);
+        assert!(rt.state.resource_menu.is_none());
+        assert!(matches!(rt.state.overlay, Overlay::WordLookup(_)));
     }
 
     #[test]

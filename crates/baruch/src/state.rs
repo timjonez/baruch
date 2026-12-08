@@ -260,6 +260,15 @@ pub enum WordSourceKind {
     },
 }
 
+/// A resource's "Open beside / Open in new tab" menu, at the right-click point.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResourceMenu {
+    pub label: String,
+    pub module: String,
+    pub headword: Option<String>,
+    pub pos: [f32; 2],
+}
+
 #[derive(Clone)]
 pub struct WordLookupState {
     pub word: String,
@@ -321,12 +330,6 @@ pub enum Overlay {
         at: Ref,
         pos: [f32; 2],
     },
-    ResourceMenu {
-        label: String,
-        module: String,
-        headword: Option<String>,
-        pos: [f32; 2],
-    },
     WordStudyRangePicker {
         target: WsPickTarget,
         for_guest: bool,
@@ -358,6 +361,9 @@ pub struct AppState {
     /// opened beside Search, or the right half of a passage split). Word, TSK,
     /// note, and verse popovers read that pane's chapter.
     pub reading_guest: bool,
+    /// Right-click menu for a resource in a popover's source list. It stacks on
+    /// top of the popover, which stays open beneath it.
+    pub resource_menu: Option<ResourceMenu>,
     pub popover_drag: [f32; 2],
     pub popover_size: Option<[f32; 2]>,
     pub drag_start_col_w: f32,
@@ -436,6 +442,7 @@ impl AppState {
             overlay: Overlay::None,
             app_menu_library_open: false,
             reading_guest: false,
+            resource_menu: None,
             popover_drag: [0.0, 0.0],
             popover_size: None,
             drag_start_col_w: 0.0,
@@ -625,6 +632,7 @@ impl AppState {
 
     pub fn close_overlay(&mut self) {
         self.overlay = Overlay::None;
+        self.resource_menu = None;
         self.app_menu_library_open = false;
         self.popover_drag = [0.0, 0.0];
         self.popover_size = None;

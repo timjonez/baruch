@@ -6,7 +6,7 @@ use crate::nav::{self, Ref, VerseRange};
 use crate::rich_text;
 use crate::shortcuts;
 use crate::state::{
-    AppState, Overlay, TskPopoverState, WordLookupState, WordSourceKind, WordSourceTab,
+    AppState, Overlay, ResourceMenu, TskPopoverState, WordLookupState, WordSourceKind, WordSourceTab,
     WsPickTarget,
 };
 use crate::theme::Palette;
@@ -229,20 +229,6 @@ pub fn render_overlay(
                 false,
             )
         }
-        Overlay::ResourceMenu {
-            label,
-            module,
-            headword,
-            pos,
-        } => {
-            let (w, h) = popup_size(s, 250.0, 155.0, 200.0, 130.0, win_size);
-            let (x, y) = anchored_pos(s, win_size, Some([pos[0], pos[1], 1.0, 1.0]), w, h);
-            let card = render_resource_menu(s, label, module, headword.clone(), w, h, palette, kit);
-            (
-                resizable_popup(card, w, h, 200.0, 130.0, win_size, true).absolute(x, y),
-                false,
-            )
-        }
         Overlay::AppMenu | Overlay::StudyMenu => {
             let menu_w = (290.0 * s.ui_scale()).max(290.0);
             let (w, h) = popup_size(s, menu_w, 536.0, 240.0, 200.0, win_size);
@@ -374,7 +360,39 @@ pub fn render_overlay(
         let sub_y = (menu_y + 135.0).clamp(46.0, (win_size.1 - sub_h - 12.0).max(46.0));
         layer = layer.child(render_library_submenu(s, sub_w, sub_h, palette, kit).absolute(sub_x, sub_y));
     }
+    if let Some(menu) = &s.resource_menu {
+        layer = layer.child(render_resource_menu_layer(s, menu, palette, kit, win_size));
+    }
     layer
+}
+
+/// A resource menu over the popover that opened it. Clicking outside closes only
+/// the menu; the popover stays open.
+fn render_resource_menu_layer(
+    s: &AppState,
+    menu: &ResourceMenu,
+    palette: &Palette,
+    kit: &Kit,
+    win_size: (f32, f32),
+) -> El {
+    let w = (220.0 * s.ui_scale()).max(220.0);
+    let h = (128.0 * s.ui_scale()).max(128.0);
+    let x = menu.pos[0].clamp(12.0, (win_size.0 - w - 12.0).max(12.0));
+    let y = menu.pos[1].clamp(12.0, (win_size.1 - h - 12.0).max(12.0));
+    let backdrop = el()
+        .key("resource-menu-backdrop")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .on_press(|s: &mut AppState| s.resource_menu = None)
+        .on_secondary_press(|s: &mut AppState, _: PointerPress, _: &mut Tx| s.resource_menu = None);
+    col()
+        .key("resource-menu-layer")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .child(backdrop)
+        .child(render_resource_menu(s, menu, w, h, palette, kit).absolute(x, y))
 }
 
 fn dialog_card(key: &str, width: f32, max_h: f32, palette: &Palette, kit: &Kit) -> El {
@@ -1447,14 +1465,13 @@ fn render_word_lookup(
                     }
                 })
                 .on_secondary_press(move |s: &mut AppState, press: PointerPress, _: &mut Tx| {
-                    s.popover_drag = [0.0, 0.0];
-                    s.popover_size = None;
-                    s.overlay = Overlay::ResourceMenu {
+                    // Stacks on the word lookup, which keeps its place and size.
+                    s.resource_menu = Some(ResourceMenu {
                         label: res_label.clone(),
                         module: res_module.clone(),
                         headword: res_headword.clone(),
                         pos: [press.x, press.y],
-                    };
+                    });
                 })
                 .child(
                     text(src.label.clone())
@@ -2033,21 +2050,28 @@ fn render_cite_menu(
 
 fn render_resource_menu(
     s: &AppState,
-    label: &str,
-    module: &str,
-    headword: Option<String>,
+    menu: &ResourceMenu,
     width: f32,
     height: f32,
     palette: &Palette,
     kit: &Kit,
 ) -> El {
-    let mod_beside = module.to_string();
-    let hw_beside = headword.clone();
-    let mod_tab = module.to_string();
-    let hw_tab = headword;
+    let mod_beside = menu.module.clone();
+    let hw_beside = menu.headword.clone();
+    let mod_tab = menu.module.clone();
+    let hw_tab = menu.headword.clone();
+    // A plain title: dragging here would move the popover underneath.
     dialog_card("resource-menu", width, height, palette, kit)
         .h(height)
-        .child(draggable_header(s, label.to_owned(), palette, kit))
+        .child(
+            text(menu.label.clone())
+                .w_full()
+                .px(14.0)
+                .py(9.0)
+                .font(ui_text(s, 13.0, 600.0))
+                .color(palette.fg())
+                .truncate(),
+        )
         .child(h_rule(palette))
         .child(
             col()
@@ -2061,6 +2085,7 @@ fn render_resource_menu(
                         .variant(ButtonVariant::Contrast)
                         .control_size(ControlSize::Small)
                         .on_press(move |s: &mut AppState| {
+                            s.close_overlay();
                             s.open_beside(TabKind::Library {
                                 module: mod_beside.clone(),
                                 headword: hw_beside.clone(),
@@ -2073,6 +2098,7 @@ fn render_resource_menu(
                         .variant(ButtonVariant::Neutral)
                         .control_size(ControlSize::Small)
                         .on_press(move |s: &mut AppState| {
+                            s.close_overlay();
                             s.new_tab(TabKind::Library {
                                 module: mod_tab.clone(),
                                 headword: hw_tab.clone(),
