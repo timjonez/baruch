@@ -47,6 +47,10 @@ Side-by-side study panes have headings; Henry and the Treasury label their
 follow control and hide duplicate navigation while following.
 The Library bar includes a dictionary picker and an introductory empty page.
 
+## Install on Windows
+
+Download `baruch-windows-x86_64-setup.exe` from the latest [GitHub Release](https://github.com/timjonez/bible-app/releases/latest) and run it. It installs for the current user (no admin prompt), adds a Start Menu shortcut and an uninstaller, and bundles the library database. The installer is not code-signed yet, so SmartScreen may ask you to choose **More info → Run anyway**.
+
 ## Install on Pop!_OS, Ubuntu, or Debian
 
 Download `baruch_<version>_amd64.deb` from the [latest release](https://github.com/timjonez/bible-app/releases/latest), then:
@@ -97,7 +101,7 @@ Mouse back/forward buttons also walk history. In Search, arrow keys preview a hi
 
 - **Binary & checksum verification:** Updates download the platform binary archive (`baruch-<os>-<arch>.gz`), verify its SHA-256 against `SHA256SUMS.txt`, atomically replace the executable, and restart the app.
 - **Optional library database updates:** If a release includes a newer `baruch.sqlite.gz`, it is downloaded, verified, and staged to swap in cleanly on restart. Releases where the library has not changed only download the binary.
-- **Publishing a release:** Bump `version` in `Cargo.toml`, commit, and push a version tag (e.g. `git tag v0.2.0 && git push origin v0.2.0`). The GitHub Actions workflow in `.github/workflows/release.yml` builds Linux, macOS, and Windows binaries, attaches `baruch.sqlite.gz` when changed, generates `SHA256SUMS.txt`, and publishes the GitHub Release.
+- **Publishing a release:** Bump `version` in `Cargo.toml`, commit, and push a version tag (e.g. `git tag v0.2.0 && git push origin v0.2.0`). The GitHub Actions workflow in `.github/workflows/release.yml` builds Linux, macOS, and Windows binaries plus a Windows installer (`packaging/windows/baruch.iss`, built with Inno Setup), attaches `baruch.sqlite.gz` when changed, generates `SHA256SUMS.txt`, and publishes the GitHub Release.
 - Set `BARUCH_NO_AUTO_UPDATE=1` to disable background update checks on launch.
 
 ## Files
