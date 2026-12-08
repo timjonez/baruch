@@ -222,12 +222,14 @@ pub fn render_search(
     }
 
     if let Some(code) = &st.strongs_code {
+        let shown = st.strongs_hits.len();
+        let summary = if shown < st.strongs_total {
+            format!("Strong’s {code} — {shown} of {} verses", st.strongs_total)
+        } else {
+            format!("Strong’s {code} — {} verses", st.strongs_total)
+        };
         results = results.child(
-            text(format!(
-                "Strong’s {code} — {} verses (showing {})",
-                st.strongs_total,
-                st.strongs_hits.len()
-            ))
+            text(summary)
             .font(ui_text(s, 12.0, 600.0))
             .color(palette.muted_color()),
         );
@@ -297,6 +299,9 @@ pub fn render_search(
                         ),
                     ),
             );
+        }
+        if shown < st.strongs_total {
+            results = results.child(show_more(st.strongs_total - shown, is_guest, kit));
         }
     } else if st.hits.is_empty() {
         let msg = if st.query.text.trim().is_empty() {
@@ -418,15 +423,8 @@ pub fn render_search(
         }
 
         if (st.hits.len() as i64) < st.total {
-            results = results.child(
-                row().w_full().py(10.0).justify_center().child(
-                    Button::new(format!("Show more ({} remaining)", st.total - st.hits.len() as i64))
-                        .variant(ButtonVariant::Neutral)
-                        .control_size(ControlSize::Small)
-                        .on_press(move |s: &mut AppState| s.load_more_search(is_guest))
-                        .build(kit),
-                ),
-            );
+            let remaining = (st.total - st.hits.len() as i64) as usize;
+            results = results.child(show_more(remaining, is_guest, kit));
         }
     }
 
@@ -446,6 +444,16 @@ pub fn render_search(
                 .scroll(ScrollSpec::default())
                 .child(center_column(results, max_w)),
         )
+}
+
+fn show_more(remaining: usize, is_guest: bool, kit: &Kit) -> El {
+    row().w_full().py(10.0).justify_center().child(
+        Button::new(format!("Show more ({remaining} remaining)"))
+            .variant(ButtonVariant::Neutral)
+            .control_size(ControlSize::Small)
+            .on_press(move |s: &mut AppState| s.load_more_search(is_guest))
+            .build(kit),
+    )
 }
 
 fn occurrence_tokens(occ: &db::Occurrence) -> Vec<String> {

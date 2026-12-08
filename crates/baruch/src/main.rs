@@ -1213,6 +1213,27 @@ mod headless_tests {
         let guest = rt.state.current_tab().guest.as_ref().expect("strongs guest");
         assert!(guest.search.strongs_total > 0, "expected H430 occurrences");
 
+        // Strong's results break down by book and page past the first 200.
+        rt.state.open_search_with_query("G3962", true);
+        let st = &rt.state.current_tab().guest.as_ref().unwrap().search;
+        assert!(st.by_book.len() > 1, "expected per-book chips for G3962");
+        assert_eq!(st.total, st.strongs_total as i64);
+        assert!(st.strongs_total > state::STRONGS_PAGE, "G3962 exceeds one page");
+        assert_eq!(st.strongs_hits.len(), state::STRONGS_PAGE);
+        rt.state.load_more_search(true);
+        let st = &rt.state.current_tab().guest.as_ref().unwrap().search;
+        assert_eq!(st.strongs_hits.len(), st.strongs_total, "Show more loads the rest");
+        let keys: Vec<_> = st.strongs_hits.iter().map(|o| (o.book, o.chapter, o.verse)).collect();
+        assert!(keys.windows(2).all(|w| w[0] < w[1]), "pages are ordered without repeats");
+        let john = st.by_book.iter().find(|b| b.book == 43).expect("John chip").count;
+        let all = st.total;
+        rt.state.current_tab_mut().guest.as_deref_mut().unwrap().search.book_chip = Some(43);
+        rt.state.run_search(true);
+        let st = &rt.state.current_tab().guest.as_ref().unwrap().search;
+        assert_eq!(st.strongs_total as i64, john);
+        assert_eq!(st.total, all, "the All chip still counts every book");
+        assert!(st.strongs_hits.iter().all(|o| o.book == 43));
+
         let at = rt.state.active_ref();
         rt.state.open_beside(TabKind::WordStudy {
             range: VerseRange::chapter(at.book, at.chapter),
