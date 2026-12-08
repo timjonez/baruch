@@ -1174,6 +1174,13 @@ fn render_about_dialog(
 
 /// Complete main menu matching the original app: Text Size, Paragraphs, Study panes,
 /// Marks, Export Markdown, Theme, and Keyboard Shortcuts.
+/// App menu study items open their own tab, leaving the current tab (and any
+/// split in it) as it is. Closes the menu and its Library submenu.
+fn open_menu_tab(s: &mut AppState, kind: TabKind) {
+    s.close_overlay();
+    s.new_tab(kind);
+}
+
 fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit: &Kit) -> El {
     let at = s.active_ref();
     let font_size = s.config.font_size;
@@ -1255,18 +1262,23 @@ fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit
         )
         .child(h_rule(palette))
         .child(
-            menu_item("study-mhc", "Matthew Henry’s Commentary")
-                .on_press(move |s: &mut AppState| s.open_beside(TabKind::Mhc { at, follow: true })),
+            menu_item("study-mhc", "Matthew Henry’s Commentary").on_press(move |s: &mut AppState| {
+                open_menu_tab(s, TabKind::Mhc { at, follow: false });
+            }),
         )
         .child(
-            menu_item("study-tsk", "Treasury of Scripture Knowledge")
-                .on_press(move |s: &mut AppState| s.open_beside(TabKind::Tsk { at, follow: true })),
+            menu_item("study-tsk", "Treasury of Scripture Knowledge").on_press(
+                move |s: &mut AppState| open_menu_tab(s, TabKind::Tsk { at, follow: false }),
+            ),
         )
         .child(menu_item("study-word-study", "Word Study").on_press(move |s: &mut AppState| {
-            s.open_beside(TabKind::WordStudy {
-                range: VerseRange::chapter(at.book, at.chapter),
-                follow: true,
-            });
+            open_menu_tab(
+                s,
+                TabKind::WordStudy {
+                    range: VerseRange::chapter(at.book, at.chapter),
+                    follow: false,
+                },
+            );
         }))
         .child(
             menu_item_with(
@@ -1286,11 +1298,11 @@ fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit
         .child(h_rule(palette))
         .child(
             menu_item("study-bookmarks", "Bookmarks")
-                .on_press(|s: &mut AppState| s.new_tab(TabKind::Bookmarks)),
+                .on_press(|s: &mut AppState| open_menu_tab(s, TabKind::Bookmarks)),
         )
         .child(
             menu_item("study-notes", "Notes")
-                .on_press(|s: &mut AppState| s.new_tab(TabKind::Notes)),
+                .on_press(|s: &mut AppState| open_menu_tab(s, TabKind::Notes)),
         )
         .child(
             menu_item("menu-export-md", "Export Marks as Markdown").on_press_tx(
@@ -2271,10 +2283,13 @@ fn render_library_submenu(
                     .radius(6.0)
                     .hover_fill(palette.border_color())
                     .on_press(move |s: &mut AppState| {
-                        s.open_beside(TabKind::Library {
-                            module: mod_id.clone(),
-                            headword: None,
-                        });
+                        open_menu_tab(
+                            s,
+                            TabKind::Library {
+                                module: mod_id.clone(),
+                                headword: None,
+                            },
+                        );
                     })
                     .child(
                         text(m.title.clone())

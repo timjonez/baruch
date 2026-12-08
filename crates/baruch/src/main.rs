@@ -567,17 +567,52 @@ mod headless_tests {
     }
 
     #[test]
+    fn app_menu_study_items_open_new_tabs_without_splitting() {
+        let mut rt = make_runtime();
+        let module = rt.state.dict_modules.first().map(|m| m.id.clone()).expect("a library module");
+        for (item, library) in [
+            ("study-mhc", false),
+            ("study-tsk", false),
+            ("study-word-study", false),
+            ("study-bookmarks", false),
+            ("study-notes", false),
+            ("study-library", true),
+        ] {
+            // Start from a reading tab each time.
+            rt.state.switch_tab(0);
+            rt.frame(1.0 / 60.0);
+            let tabs = rt.state.tabs.len();
+            rt.click("app-menu-btn");
+            rt.frame(1.0 / 60.0);
+            rt.click(item);
+            rt.frame(1.0 / 60.0);
+            if library {
+                rt.click(&format!("sub-lib-mod-{module}"));
+                rt.frame(1.0 / 60.0);
+            }
+            assert_eq!(rt.state.tabs.len(), tabs + 1, "{item} opens a new tab");
+            assert_eq!(rt.state.active_tab, rt.state.tabs.len() - 1, "{item} focuses it");
+            assert!(rt.state.tabs[0].guest.is_none(), "{item} leaves the first tab unsplit");
+            assert!(rt.state.current_tab().guest.is_none(), "{item} tab is unsplit");
+            assert!(matches!(rt.state.overlay, Overlay::None), "{item} closes the menu");
+            assert!(!rt.state.app_menu_library_open);
+        }
+        let kinds: Vec<_> = rt.state.tabs[1..].iter().map(|t| t.kind.clone()).collect();
+        assert!(matches!(kinds[0], TabKind::Mhc { .. }));
+        assert!(matches!(kinds[1], TabKind::Tsk { .. }));
+        assert!(matches!(kinds[2], TabKind::WordStudy { .. }));
+        assert!(matches!(kinds[3], TabKind::Bookmarks));
+        assert!(matches!(kinds[4], TabKind::Notes));
+        assert!(matches!(&kinds[5], TabKind::Library { module: m, .. } if *m == module));
+    }
+
+    #[test]
     fn opens_split_mhc_and_moves_to_tab() {
         let mut rt = make_runtime();
-        let (x, y) = rt.find("app-menu-btn").expect("App menu button");
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(1.0 / 60.0);
-
-        let (x, y) = rt.find("study-mhc").expect("Matthew Henry menu item");
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(1.0 / 60.0);
+        let at = rt.state.active_ref();
+        rt.state.open_beside(TabKind::Mhc { at, follow: true });
+        let mut rt = Runtime::new(rt.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
 
         let left = rt.presented("split-left").expect("split-left").0;
         let right = rt.presented("split-right").expect("split-right").0;
