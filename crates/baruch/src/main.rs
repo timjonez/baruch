@@ -414,12 +414,14 @@ mod headless_tests {
         assert!((john3[1] - view[1]).abs() < 60.0, "John 3 at {} under {}", john3[1], view[1]);
         assert_eq!(rt.state.active_ref().chapter, 3);
 
-        // Chapters run on with no heading between them: John 4's text starts just
-        // below the gap that opens its section.
+        // Chapters are marked only by a small faint number: John 4's text starts
+        // just below it.
         let john4 = section(&rt, 4).expect("John 4 section");
+        let marker = rt.presented("chapter-marker-43-4").expect("John 4 marker").0;
+        assert!(marker[3] < 32.0, "marker height {}", marker[3]);
         let text = rt.presented(&format!("passage-text-{id}-43-4-{}", rt.state.config.paragraphs));
         let text = text.expect("John 4 text").0;
-        assert!(text[1] - john4[1] < 48.0, "gap above John 4 text {}", text[1] - john4[1]);
+        assert!(text[1] - john4[1] < 64.0, "gap above John 4 text {}", text[1] - john4[1]);
 
         // Scroll John 4 up to the top of the pane: it becomes the passage.
         let offset = view[1] + 28.0 - section(&rt, 2).expect("John 2 section")[1];

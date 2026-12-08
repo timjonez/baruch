@@ -3,7 +3,7 @@
 //! superscripts, translator note daggers, and verse actions.
 
 use crate::icons;
-use crate::nav::Ref;
+use crate::nav::{self, Ref};
 use crate::rich_text;
 use crate::state::{AppState, ChapterCache, Overlay, Tab};
 use crate::theme::Palette;
@@ -131,9 +131,8 @@ pub fn render_passage(
                         tx.live_only();
                     }
                 });
-            // Chapters carry no heading; a blank line's worth of space sets them apart.
             if i > 0 {
-                section = section.pt((32.0 * s.ui_scale()).round());
+                section = section.pt((20.0 * s.ui_scale()).round());
             }
             // Load the neighbouring chapter once an end of the reel is on screen, before
             // the reader reaches it. One added above keeps the text in view where it was.
@@ -163,7 +162,12 @@ pub fn render_passage(
                 Some((is_guest, book, chapter)),
                 palette,
             );
-            column = column.child(section.child(body));
+            let show_book = i == 0 || book != tab.reel[i - 1].book;
+            column = column.child(
+                section
+                    .child(chapter_marker(s, book, chapter, show_book, palette))
+                    .child(body),
+            );
         }
     } else if let Some(ch) = &tab.chapter {
         column = column
@@ -369,6 +373,26 @@ fn chapter_heading(s: &AppState, book_name: &str, chapter: u8, in_split: bool, p
                 .h(2.0)
                 .radius(1.0)
                 .fill(palette.accent_color()),
+        )
+}
+
+/// Continuous reading's chapter marker: the chapter number in small, faint type,
+/// with the book name only where a book begins, so chapters run on like one text.
+fn chapter_marker(s: &AppState, book: u8, chapter: u8, show_book: bool, palette: &Palette) -> El {
+    let label = if show_book {
+        nav::format_chapter(&s.books, book, chapter)
+    } else {
+        chapter.to_string()
+    };
+    row()
+        .key(format!("chapter-marker-{book}-{chapter}"))
+        .w_full()
+        .justify_center()
+        .pb((8.0 * s.ui_scale()).round())
+        .child(
+            text(label)
+                .font(ui_text(s, 11.0, 500.0))
+                .color(palette.faint_color()),
         )
 }
 
