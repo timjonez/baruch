@@ -363,7 +363,12 @@ fn render_workspace(s: &AppState, win_w: f32, palette: &Palette, kit: &Kit) -> E
 /// Side-pane views that draw their own top bar; they carry the pane actions in it
 /// so their bar lines up with the left pane's instead of sitting under a title row.
 fn has_own_bar(kind: &TabKind) -> bool {
-    matches!(kind, TabKind::Passage { .. } | TabKind::Library { .. })
+    match kind {
+        TabKind::Passage { .. } | TabKind::Library { .. } => true,
+        // Henry and the Treasury get a navigation bar once they stop following.
+        TabKind::Mhc { follow, .. } | TabKind::Tsk { follow, .. } => !follow,
+        _ => false,
+    }
 }
 
 /// Side-pane actions: Follow (for verse-tracking views), Move to tab, and Close.

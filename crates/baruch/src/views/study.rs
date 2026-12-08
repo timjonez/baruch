@@ -6,10 +6,10 @@ use crate::nav::{self, Ref};
 use crate::rich_text;
 use crate::state::{AppState, Tab};
 use crate::theme::Palette;
-use crate::views::{h_rule, overlays, passage, ui_text};
+use crate::views::{guest_actions, h_rule, overlays, pane_bar_h, passage, ui_text};
 use crate::workspace::TabKind;
 use rune::{El, Key, KeyEvent, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextArea};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, TextArea};
 
 pub fn render_mhc(
     s: &AppState,
@@ -29,6 +29,7 @@ pub fn render_mhc(
         follow,
         is_guest,
         "mhc",
+        "Henry",
         "No Matthew Henry commentary entries for this chapter.",
         palette,
         kit,
@@ -53,6 +54,7 @@ pub fn render_tsk(
         follow,
         is_guest,
         "tsk",
+        "Treasury",
         "No Treasury of Scripture Knowledge entries for this chapter.",
         palette,
         kit,
@@ -69,6 +71,7 @@ fn render_commentary_sections(
     follow: bool,
     is_guest: bool,
     prefix: &str,
+    label: &str,
     empty_msg: &str,
     palette: &Palette,
     kit: &Kit,
@@ -81,45 +84,20 @@ fn render_commentary_sections(
         .py(20.0)
         .gap(14.0);
 
-    // In a split pane the guest header already shows the title
-    let mut header = row().w_full().justify_between().center_y().pb(4.0);
-    if is_guest {
-        header = header.justify_end();
-    } else {
-        header = header.child(
-            text(title.to_owned())
-                .font(
-                    ui_text(s, 17.0, 600.0)
-                        .family(rich_text::SERIF_FAMILY),
-                )
-                .color(palette.fg()),
-        );
-    }
-
-    if !follow {
-        header = header.child(
-            row()
-                .gap(4.0)
-                .child(
-                    Button::new("Prev")
-                        .variant(ButtonVariant::Ghost)
-                        .control_size(ControlSize::Small)
-                        .icon(&icons::CHEVRON_LEFT)
-                        .on_press(move |s: &mut AppState| step_study_chapter(s, is_guest, false))
-                        .build(kit),
-                )
-                .child(
-                    Button::new("Next")
-                        .variant(ButtonVariant::Ghost)
-                        .control_size(ControlSize::Small)
-                        .icon(&icons::CHEVRON_RIGHT)
-                        .on_press(move |s: &mut AppState| step_study_chapter(s, is_guest, true))
-                        .build(kit),
+    // In a split pane the guest header or nav bar already shows the title
+    if !is_guest {
+        inner = inner
+            .child(
+                row().w_full().center_y().pb(4.0).child(
+                    text(title.to_owned())
+                        .font(
+                            ui_text(s, 17.0, 600.0)
+                                .family(rich_text::SERIF_FAMILY),
+                        )
+                        .color(palette.fg()),
                 ),
-        );
-    }
-    if !(is_guest && follow) {
-        inner = inner.child(header).child(h_rule(palette));
+            )
+            .child(h_rule(palette));
     }
 
     if sections.is_empty() {
@@ -173,13 +151,100 @@ fn render_commentary_sections(
         content_row = content_row.child(inner);
     }
 
-    col()
+    let scroll_area = col()
         .key(format!("{prefix}-scroll-{}", tab.id))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .scroll(rune::ScrollSpec::default())
-        .child(content_row)
+        .child(content_row);
+
+    if follow {
+        return scroll_area;
+    }
+    col()
+        .key(format!("{prefix}-pane-{}", tab.id))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(study_nav_bar(s, tab, label, at, is_guest, palette, kit))
+        .child(h_rule(palette))
+        .child(scroll_area)
+}
+
+/// Navigation bar for a commentary pane that walks on its own (not following the
+/// passage): centered `< [Book] [Chapter] >`, like the passage bar. A side pane
+/// shows its label on the left and carries the pane actions on the right.
+fn study_nav_bar(
+    s: &AppState,
+    tab: &Tab,
+    label: &str,
+    at: Ref,
+    is_guest: bool,
+    palette: &Palette,
+    kit: &Kit,
+) -> El {
+    let book_name = s
+        .books
+        .iter()
+        .find(|b| b.id == at.book)
+        .map(|b| b.name.clone())
+        .unwrap_or_else(|| "Genesis".into());
+
+    let mut start = row().w(0.0).grow(1.0).center_y();
+    let mut end = row().w(0.0).grow(1.0).center_y().justify_end();
+    if is_guest {
+        start = start.child(
+            text(label.to_owned())
+                .min_w(0.0)
+                .font(ui_text(s, 13.0, 600.0))
+                .color(palette.muted_color())
+                .truncate(),
+        );
+        end = end.child(guest_actions(tab, true, kit));
+    }
+
+    row()
+        .key(if is_guest { "study-toolbar-guest" } else { "study-toolbar" })
+        .w_full()
+        .h(pane_bar_h(s))
+        .px(12.0)
+        .center_y()
+        .justify_between()
+        .fill(palette.bg())
+        .child(start)
+        .child(
+            row()
+                .gap(6.0)
+                .center_y()
+                .child(
+                    IconButton::new(&icons::CHEVRON_LEFT)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Small)
+                        .help("Previous chapter")
+                        .on_press(move |s: &mut AppState| step_study_chapter(s, is_guest, false))
+                        .build(kit)
+                        .key(if is_guest { "study-prev-guest" } else { "study-prev" }),
+                )
+                .child(passage::book_chapter_pickers(
+                    s,
+                    &book_name,
+                    at,
+                    is_guest,
+                    ControlSize::Regular,
+                    kit,
+                ))
+                .child(
+                    IconButton::new(&icons::CHEVRON_RIGHT)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Small)
+                        .help("Next chapter")
+                        .on_press(move |s: &mut AppState| step_study_chapter(s, is_guest, true))
+                        .build(kit)
+                        .key(if is_guest { "study-next-guest" } else { "study-next" }),
+                ),
+        )
+        .child(end)
 }
 
 fn step_study_chapter(s: &mut AppState, is_guest: bool, forward: bool) {
