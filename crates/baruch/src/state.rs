@@ -6,7 +6,7 @@ use crate::history::History;
 use crate::layout::{self, ChapterLayout, LayoutOpts};
 use crate::nav::{self, Ref, VerseRange};
 use crate::updater::{self, CheckOutcome, ReleaseInfo, UpdateStatus};
-use crate::user_db::{self, Bookmark, Note, VerseMarks};
+use crate::user_db::{self, Bookmark, ExportKinds, Note, VerseMarks};
 use crate::workspace::TabKind;
 use baruch_db::{
     self as db, Baseline, Book, BookCount, ChapterCount, ClickedDict, DictEntry, DictHit,
@@ -18,6 +18,16 @@ use rusqlite::Connection;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
+
+/// Shows the save dialog and writes `markdown` to the chosen file. Returns the
+/// toast to show, or `None` when the user cancelled.
+fn save_export(dialog: rfd::FileDialog, markdown: &str) -> Option<String> {
+    let path = dialog.save_file()?;
+    Some(match std::fs::write(&path, markdown) {
+        Ok(()) => format!("Exported to {}", path.display()),
+        Err(err) => format!("Export failed: {err}"),
+    })
+}
 
 pub const MHC_MODULE: &str = "MHC";
 pub const TSK_MODULE: &str = "TSK";
@@ -384,6 +394,9 @@ pub enum Overlay {
         input: TextEdit,
     },
     ShortcutsDialog,
+    ExportDialog {
+        kinds: ExportKinds,
+    },
     AboutDialog {
         section: usize,
     },
@@ -2052,10 +2065,46 @@ impl AppState {
         Some(layout::copy_verses(&self.books, &[verse]))
     }
 
-    pub fn export_marks_markdown(&mut self) -> Option<String> {
-        let db = self.db.as_ref()?;
-        let udb = self.user_db.as_ref()?;
-        user_db::export_markdown(udb, db, &self.books).ok()
+    pub fn open_export_dialog(&mut self) {
+        self.app_menu_library_open = false;
+        self.popover_size = None;
+        self.overlay = Overlay::ExportDialog {
+            kinds: ExportKinds::ALL,
+        };
+    }
+
+    /// Renders the selected marks as Markdown, then asks where to save them.
+    pub fn export_marks_to_file(&mut self, kinds: ExportKinds) {
+        self.close_overlay();
+        let markdown = match (self.db.as_ref(), self.user_db.as_ref()) {
+            (Some(db), Some(udb)) => user_db::export_markdown(udb, db, &self.books, kinds),
+            _ => return self.set_toast("Export failed: marks are unavailable"),
+        };
+        let markdown = match markdown {
+            Ok(md) => md,
+            Err(err) => return self.set_toast(format!("Export failed: {err}")),
+        };
+        let dialog = rfd::FileDialog::new()
+            .set_title("Export")
+            .set_file_name("baruch-export.md")
+            .add_filter("Markdown", &["md"]);
+        // macOS file panels must run on the main thread; elsewhere a worker
+        // thread keeps the window responsive while the dialog is open.
+        if cfg!(target_os = "macos") {
+            let outcome = save_export(dialog, &markdown);
+            if let Some(msg) = outcome {
+                self.set_toast(msg);
+            }
+            return;
+        }
+        let Some(handle) = self.app_handle.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            if let Some(msg) = save_export(dialog, &markdown) {
+                handle.update(move |s, _| s.set_toast(msg));
+            }
+        });
     }
 
     pub fn change_font_size(&mut self, larger: bool) {

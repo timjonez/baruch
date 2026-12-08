@@ -84,6 +84,40 @@ pub struct ExportEntry {
     pub note: Option<String>,
 }
 
+/// Which kinds of marks an export includes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExportKinds {
+    pub bookmarks: bool,
+    pub notes: bool,
+    pub highlights: bool,
+}
+
+impl ExportKinds {
+    pub const ALL: ExportKinds = ExportKinds {
+        bookmarks: true,
+        notes: true,
+        highlights: true,
+    };
+
+    pub fn any(self) -> bool {
+        self.bookmarks || self.notes || self.highlights
+    }
+}
+
+impl ExportEntry {
+    /// Drops the marks `kinds` excludes; `None` when nothing selected remains.
+    fn restrict(mut self, kinds: ExportKinds) -> Option<ExportEntry> {
+        self.bookmark &= kinds.bookmarks;
+        if !kinds.notes {
+            self.note = None;
+        }
+        if !kinds.highlights {
+            self.highlight = None;
+        }
+        (self.bookmark || self.note.is_some() || self.highlight.is_some()).then_some(self)
+    }
+}
+
 pub fn user_db_path_in(data_dir: &Path) -> PathBuf {
     data_dir.join(APP_DIR).join(USER_DB_NAME)
 }
@@ -707,8 +741,12 @@ pub fn export_markdown(
     user: &Connection,
     library: &Connection,
     books: &[Book],
+    kinds: ExportKinds,
 ) -> rusqlite::Result<String> {
-    let entries = export_entries(user)?;
+    let entries: Vec<ExportEntry> = export_entries(user)?
+        .into_iter()
+        .filter_map(|e| e.restrict(kinds))
+        .collect();
     Ok(render_export(&entries, library, books))
 }
 
@@ -997,7 +1035,7 @@ mod tests {
         set_highlight(&user, at(1, 1, 1), Some("gold")).unwrap();
         upsert_note(&user, at(1, 1, 1), "My note text here.").unwrap();
         upsert_note(&user, at(2, 1, 1), "An Exodus note.").unwrap();
-        let md = export_markdown(&user, &library, &books).unwrap();
+        let md = export_markdown(&user, &library, &books, ExportKinds::ALL).unwrap();
         assert!(md.starts_with("# Baruch notes\n"));
         assert!(md.contains("## Genesis 1:1"));
         assert!(md.contains("**Highlight:** gold"));
@@ -1012,6 +1050,40 @@ mod tests {
         let genesis = md.find("## Genesis 1:1").unwrap();
         let exodus = md.find("## Exodus 1:1").unwrap();
         assert!(genesis < exodus);
+    }
+
+    #[test]
+    fn export_markdown_only_includes_selected_kinds() {
+        let library = seed_library();
+        let user = open_memory().unwrap();
+        let books = baruch_db::books(&library).unwrap();
+        toggle_bookmark(&user, at(1, 1, 1)).unwrap();
+        set_highlight(&user, at(1, 1, 2), Some("gold")).unwrap();
+        upsert_note(&user, at(1, 1, 1), "Genesis note.").unwrap();
+        upsert_note(&user, at(2, 1, 1), "Exodus note.").unwrap();
+        let kinds = ExportKinds {
+            bookmarks: false,
+            notes: true,
+            highlights: false,
+        };
+        let md = export_markdown(&user, &library, &books, kinds).unwrap();
+        assert!(md.contains("## Genesis 1:1"));
+        assert!(md.contains("Genesis note."));
+        assert!(md.contains("## Exodus 1:1"));
+        assert!(!md.contains("**Bookmark**"));
+        assert!(!md.contains("## Genesis 1:2"));
+        assert!(!md.contains("**Highlight:**"));
+
+        let kinds = ExportKinds {
+            bookmarks: true,
+            notes: false,
+            highlights: false,
+        };
+        let md = export_markdown(&user, &library, &books, kinds).unwrap();
+        assert!(md.contains("## Genesis 1:1"));
+        assert!(md.contains("**Bookmark**"));
+        assert!(!md.contains("Genesis note."));
+        assert!(!md.contains("## Exodus 1:1"));
     }
 
     #[test]
