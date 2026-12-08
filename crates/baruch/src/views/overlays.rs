@@ -11,12 +11,14 @@ use crate::state::{
 };
 use crate::theme::Palette;
 use crate::updater::{self, UpdateStatus};
-use crate::user_db;
+use crate::user_db::{self, ExportKinds};
 use crate::views::{eyebrow, h_rule, ui_text, v_rule};
 use crate::workspace::TabKind;
 use baruch_db as db;
 use rune::{Color, Cursor, El, Phase, PointerPress, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, TextInput};
+use rune_kit::{
+    Button, ButtonVariant, Checkbox, ControlSize, IconButton, IconButtonVariant, Kit, TextInput,
+};
 
 /// Compute clamped `(x, y)` for a floating callout anchored to `rect` + user drag offset.
 fn anchored_pos(
@@ -282,6 +284,14 @@ pub fn render_overlay(
             let card = render_shortcuts_dialog(s, w, h, palette, kit);
             (
                 resizable_popup(card, w, h, 360.0, 260.0, win_size, false),
+                true,
+            )
+        }
+        Overlay::ExportDialog { kinds } => {
+            let (w, h) = popup_size(s, 380.0, 260.0, 300.0, 240.0, win_size);
+            let card = render_export_dialog(s, *kinds, w, h, palette, kit);
+            (
+                resizable_popup(card, w, h, 300.0, 240.0, win_size, false),
                 true,
             )
         }
@@ -720,6 +730,93 @@ fn render_goto_dialog(
                                 s.navigate_to(r, true);
                             }
                         })
+                        .build(kit),
+                ),
+        )
+}
+
+fn render_export_dialog(
+    s: &AppState,
+    kinds: ExportKinds,
+    width: f32,
+    height: f32,
+    palette: &Palette,
+    kit: &Kit,
+) -> El {
+    fn kinds_mut(s: &mut AppState) -> Option<&mut ExportKinds> {
+        match &mut s.overlay {
+            Overlay::ExportDialog { kinds } => Some(kinds),
+            _ => None,
+        }
+    }
+    let option = |label: &str, checked: bool, toggle: fn(&mut ExportKinds)| {
+        Checkbox::new(checked)
+            .label(label)
+            .on_toggle(move |s: &mut AppState| {
+                if let Some(k) = kinds_mut(s) {
+                    toggle(k);
+                }
+            })
+            .build(kit)
+    };
+
+    dialog_card("export-dialog", width, height, palette, kit)
+        .padding(16.0)
+        .gap(12.0)
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .center_y()
+                .child(
+                    text("Export")
+                        .font(ui_text(s, 15.0, 600.0))
+                        .color(palette.fg()),
+                )
+                .child(
+                    IconButton::new(&icons::CLOSE)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Mini)
+                        .help("Close")
+                        .on_press(|s: &mut AppState| s.close_overlay())
+                        .build(kit),
+                ),
+        )
+        .child(
+            text("Choose what to include. You’ll pick where to save the Markdown file next.")
+                .w_full()
+                .wrap()
+                .font(ui_text(s, 12.5, 400.0))
+                .color(palette.muted_color()),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(8.0)
+                .child(option("Bookmarks", kinds.bookmarks, |k| k.bookmarks = !k.bookmarks))
+                .child(option("Notes", kinds.notes, |k| k.notes = !k.notes))
+                .child(option("Highlights", kinds.highlights, |k| {
+                    k.highlights = !k.highlights;
+                })),
+        )
+        .child(
+            row()
+                .w_full()
+                .justify_end()
+                .gap(8.0)
+                .child(
+                    Button::new("Cancel")
+                        .variant(ButtonVariant::Neutral)
+                        .control_size(ControlSize::Small)
+                        .on_press(|s: &mut AppState| s.close_overlay())
+                        .build(kit),
+                )
+                .child(
+                    Button::new("Save…")
+                        .variant(ButtonVariant::Contrast)
+                        .control_size(ControlSize::Small)
+                        .disabled(!kinds.any())
+                        .on_press(move |s: &mut AppState| s.export_marks_to_file(kinds))
                         .build(kit),
                 ),
         )
@@ -1173,7 +1270,7 @@ fn render_about_dialog(
 }
 
 /// Complete main menu matching the original app: Text Size, Paragraphs, Study panes,
-/// Marks, Export Markdown, Theme, and Keyboard Shortcuts.
+/// Marks, Export, Theme, and Keyboard Shortcuts.
 /// App menu study items open their own tab, leaving the current tab (and any
 /// split in it) as it is. Closes the menu and its Library submenu.
 fn open_menu_tab(s: &mut AppState, kind: TabKind) {
@@ -1315,17 +1412,8 @@ fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit
                 .on_press(|s: &mut AppState| open_menu_tab(s, TabKind::Notes)),
         )
         .child(
-            menu_item("menu-export-md", "Export Marks as Markdown").on_press_tx(
-                |s: &mut AppState, tx: &mut Tx| {
-                    if let Some(md) = s.export_marks_markdown() {
-                        tx.copy(md);
-                        s.set_toast("Copied Markdown to clipboard");
-                    } else {
-                        s.set_toast("No marks to export");
-                    }
-                    s.close_overlay();
-                },
-            ),
+            menu_item("menu-export", "Export…")
+                .on_press(|s: &mut AppState| s.open_export_dialog()),
         )
         .child(h_rule(palette))
         .child(

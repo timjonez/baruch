@@ -9,6 +9,7 @@ publish.workspace = true
 baruch-db = { path = "../baruch-db" }
 dirs.workspace = true
 flate2.workspace = true
+rfd.workspace = true
 rune.workspace = true
 rune-kit.workspace = true
 rusqlite.workspace = true

@@ -23,6 +23,7 @@ toml = "0.8"
 dirs = "6"
 flate2 = "1"
 ureq = "3"
+rfd = "0.18"
 
 [patch.crates-io]
 winit = { git = "https://github.com/anomalyco/rune", rev = "605b22339dbfc804c2c0569fc3fe39554f224402" }
