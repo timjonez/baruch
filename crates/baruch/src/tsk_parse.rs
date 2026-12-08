@@ -1,4 +1,4 @@
-use crate::nav::{self, Ref};
+use crate::nav::Ref;
 use baruch_db::Book;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,11 +231,6 @@ fn segment_starts_with_ref(block: &str, start: usize, refs: &[FoundRef]) -> bool
 }
 
 fn extract_refs(text: &str, books: &[Book]) -> Vec<FoundRef> {
-    let dummy = Ref {
-        book: 1,
-        chapter: 1,
-        verse: 1,
-    };
     let mut out = Vec::new();
     let mut i = 0;
     while i < text.len() {
@@ -252,7 +247,7 @@ fn extract_refs(text: &str, books: &[Book]) -> Vec<FoundRef> {
             }
         }
         if at_token_start(text, i) {
-            if let Some((found, consumed)) = parse_cluster_at(&text[i..], books, dummy) {
+            if let Some((found, consumed)) = parse_cluster_at(&text[i..], books) {
                 let blocked = found
                     .first()
                     .is_some_and(|f| numbered_book_tail(text, i + f.start, &f.dests, books));
@@ -325,7 +320,7 @@ fn numbered_book_tail(text: &str, i: usize, dests: &[Ref], books: &[Book]) -> bo
         .any(|b| b.name.eq_ignore_ascii_case(&candidate))
 }
 
-fn parse_dest_at(s: &str, books: &[Book], dummy: Ref) -> Option<(Vec<Ref>, usize)> {
+fn parse_dest_at(s: &str, books: &[Book]) -> Option<(Vec<Ref>, usize)> {
     let (book, name_len) = match_book_prefix(s, books)?;
     let after_name = &s[name_len..];
     let ws: usize = after_name
@@ -338,12 +333,12 @@ fn parse_dest_at(s: &str, books: &[Book], dummy: Ref) -> Option<(Vec<Ref>, usize
     }
     let nums = &after_name[ws..];
     let (chapter, verse, end_verse, nums_len) = parse_chap_verse(nums)?;
-    let dests = dests_for(book, chapter, verse, end_verse, books, dummy)?;
+    let dests = dests_for(book, chapter, verse, end_verse);
     Some((dests, name_len + ws + nums_len))
 }
 
-fn parse_cluster_at(s: &str, books: &[Book], dummy: Ref) -> Option<(Vec<FoundRef>, usize)> {
-    let (dests, consumed) = parse_dest_at(s, books, dummy)?;
+fn parse_cluster_at(s: &str, books: &[Book]) -> Option<(Vec<FoundRef>, usize)> {
+    let (dests, consumed) = parse_dest_at(s, books)?;
     let first = *dests.first()?;
     let Some(book) = books.iter().find(|b| b.id == first.book) else {
         return Some((
@@ -367,11 +362,11 @@ fn parse_cluster_at(s: &str, books: &[Book], dummy: Ref) -> Option<(Vec<FoundRef
         if at >= s.len() {
             break;
         }
-        if parse_dest_at(&s[at..], books, dummy).is_some() {
+        if parse_dest_at(&s[at..], books).is_some() {
             break;
         }
         let Some((more, nlen, chapter)) =
-            parse_same_book_ref(&s[at..], book, last_chapter, books, dummy)
+            parse_same_book_ref(&s[at..], book, last_chapter)
         else {
             break;
         };
@@ -390,16 +385,14 @@ fn parse_same_book_ref(
     s: &str,
     book: &Book,
     last_chapter: u8,
-    books: &[Book],
-    dummy: Ref,
 ) -> Option<(Vec<Ref>, usize, u8)> {
     if looks_like_new_chapter(s) {
         let (chapter, verse, end_verse, nums_len) = parse_chap_verse(s)?;
-        let dests = dests_for(book, chapter, verse, end_verse, books, dummy)?;
+        let dests = dests_for(book, chapter, verse, end_verse);
         return Some((dests, nums_len, chapter));
     }
     let (verse, end_verse, nums_len) = parse_verse_and_range(s)?;
-    let dests = dests_for(book, last_chapter, verse, end_verse, books, dummy)?;
+    let dests = dests_for(book, last_chapter, verse, end_verse);
     Some((dests, nums_len, last_chapter))
 }
 
@@ -408,14 +401,12 @@ fn dests_for(
     chapter: u8,
     verse: u8,
     end_verse: Option<u8>,
-    books: &[Book],
-    dummy: Ref,
-) -> Option<Vec<Ref>> {
-    let token = format!("{} {chapter}:{verse}", book.name);
-    let at = nav::parse_ref(&token, books, dummy)?;
-    if at.book != book.id {
-        return None;
-    }
+) -> Vec<Ref> {
+    let at = Ref {
+        book: book.id,
+        chapter: chapter.max(1),
+        verse: verse.max(1),
+    };
     let mut dests = vec![at];
     if let Some(ev) = end_verse {
         if ev > at.verse {
@@ -425,7 +416,7 @@ fn dests_for(
             }
         }
     }
-    Some(dests)
+    dests
 }
 
 fn looks_like_new_chapter(s: &str) -> bool {
@@ -658,6 +649,11 @@ fn match_book_prefix<'a>(s: &'a str, books: &'a [Book]) -> Option<(&'a Book, usi
         consider_token(s, b.abbrev.as_str(), b, &mut best);
     }
     for (alias, name) in BOOK_ALIASES {
+        // Cheap prefix test first: resolving the alias's book scans every book.
+        let n = alias.len();
+        if s.len() < n || !s.is_char_boundary(n) || !s[..n].eq_ignore_ascii_case(alias) {
+            continue;
+        }
         let Some(book) = books.iter().find(|b| b.name.eq_ignore_ascii_case(name)) else {
             continue;
         };
@@ -820,6 +816,7 @@ fn parse_roman(s: &str) -> Option<(u8, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nav;
 
     fn books() -> Vec<Book> {
         [
@@ -910,6 +907,28 @@ God creates heaven and earth.
             .dests
             .iter()
             .any(|d| d.book == 43 && d.verse == 1));
+    }
+
+    #[test]
+    fn aliases_and_same_book_verses_resolve() {
+        let found: Vec<Ref> = citations("See Matt. 5:44, 45; Prov 3:5 and Psalm 119:97.", &books())
+            .into_iter()
+            .map(|c| c.at)
+            .collect();
+        assert_eq!(found, [r(40, 5, 44), r(40, 5, 45), r(20, 3, 5), r(19, 119, 97)]);
+    }
+
+    #[test]
+    fn ranges_expand_and_stop_forty_verses_on() {
+        let text = "* love. Psalms 119:97–99 Job 1:1–60";
+        let phrases = parse_tsk_phrases(text, &books());
+        assert_eq!(phrases.len(), 1);
+        let dests = &phrases[0].dests;
+        for want in [r(19, 119, 97), r(19, 119, 98), r(19, 119, 99)] {
+            assert!(dests.contains(&want), "missing {want:?} in {dests:?}");
+        }
+        let job: Vec<u8> = dests.iter().filter(|d| d.book == 18).map(|d| d.verse).collect();
+        assert_eq!(job, (1..=41).collect::<Vec<u8>>());
     }
 
     #[test]

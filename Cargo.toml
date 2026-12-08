@@ -38,5 +38,9 @@ accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "605b22339db
 [profile.dev]
 debug = "line-tables-only"
 
+# Dependencies (Rune's layout and text shaping, wgpu, bundled SQLite) are
+# 10x slower unoptimized, enough to make clicks lag in a debug build. Our own
+# crates stay at opt-level 0 so incremental rebuilds stay quick.
 [profile.dev.package."*"]
 debug = false
+opt-level = 3

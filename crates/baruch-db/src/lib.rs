@@ -689,19 +689,22 @@ pub fn lookup_clicked_word(conn: &Connection, word: &str) -> Result<ClickedDict,
     })
 }
 
+/// First entry in import order whose headword matches, ignoring case. `+e.i`
+/// keeps the planner on `entries_headword`: sorting by the primary key instead
+/// walks every entry in the module when the word is missing.
+const ENTRY_BY_HEADWORD_SQL: &str = "SELECT e.module, m.title, e.headword, e.text
+     FROM entries e
+     JOIN modules m ON m.id = e.module
+     WHERE e.module = ?1 AND e.headword = ?2 COLLATE NOCASE
+     ORDER BY +e.i
+     LIMIT 1";
+
 fn lookup_in_module(
     conn: &Connection,
     module: &str,
     word: &str,
 ) -> Result<Option<DictEntry>, DbError> {
-    let mut stmt = conn.prepare(
-        "SELECT e.module, m.title, e.headword, e.text
-         FROM entries e
-         JOIN modules m ON m.id = e.module
-         WHERE e.module = ?1 AND e.headword = ?2 COLLATE NOCASE
-         ORDER BY e.i
-         LIMIT 1",
-    )?;
+    let mut stmt = conn.prepare_cached(ENTRY_BY_HEADWORD_SQL)?;
     for key in dict_lookup_keys(word) {
         let hit = stmt
             .query_row(rusqlite::params![module, &key], row_dict_entry)
@@ -933,6 +936,35 @@ mod tests {
             "#,
         )
         .unwrap();
+    }
+
+    #[test]
+    fn dictionary_lookup_uses_headword_index_and_keeps_first_entry() {
+        let conn = open_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO modules (id, kind, title, license) VALUES ('Webster', 'dictionary', 'Webster 1828', 'PD');
+             INSERT INTO entries (module, i, headword, text) VALUES
+                ('Webster', 3, 'LOVE', 'second sense'),
+                ('Webster', 1, 'Love', 'first sense'),
+                ('Webster', 2, 'Lord', 'master');",
+        )
+        .unwrap();
+        let hit = lookup_in_module(&conn, "Webster", "love").unwrap().unwrap();
+        assert_eq!(hit.text, "first sense");
+        assert!(lookup_in_module(&conn, "Webster", "xyzzy").unwrap().is_none());
+
+        // A miss must seek the headword index, not walk the whole module.
+        let plan: Vec<String> = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {ENTRY_BY_HEADWORD_SQL}"))
+            .unwrap()
+            .query_map(rusqlite::params!["Webster", "love"], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|step| step.contains("entries_headword")),
+            "{plan:?}"
+        );
     }
 
     #[test]
