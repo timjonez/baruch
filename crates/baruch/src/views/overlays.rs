@@ -376,7 +376,7 @@ fn render_resource_menu_layer(
     win_size: (f32, f32),
 ) -> El {
     let w = (220.0 * s.ui_scale()).max(220.0);
-    let h = (128.0 * s.ui_scale()).max(128.0);
+    let h = (112.0 * s.ui_scale()).max(112.0);
     let x = menu.pos[0].clamp(12.0, (win_size.0 - w - 12.0).max(12.0));
     let y = menu.pos[1].clamp(12.0, (win_size.1 - h - 12.0).max(12.0));
     let backdrop = el()
@@ -1834,6 +1834,24 @@ fn render_translator_note(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// A left-aligned, full-width menu item that fills on hover. Add `on_press`.
+fn menu_row(s: &AppState, palette: &Palette, key: &str, label: &str) -> El {
+    row()
+        .key(key.to_owned())
+        .w_full()
+        .px(8.0)
+        .py(6.0)
+        .radius(6.0)
+        .center_y()
+        .hover_fill(palette.border_color())
+        .child(
+            text(label.to_owned())
+                .font(ui_text(s, 13.0, 450.0))
+                .color(palette.fg())
+                .truncate(),
+        )
+}
+
 fn render_verse_menu(
     s: &AppState,
     at: Ref,
@@ -1904,22 +1922,7 @@ fn render_verse_menu(
         );
     }
 
-    let menu_row = |key: &str, label: &str| {
-        row()
-            .key(key.to_owned())
-            .w_full()
-            .px(8.0)
-            .py(6.0)
-            .radius(6.0)
-            .center_y()
-            .hover_fill(palette.border_color())
-            .child(
-                text(label.to_owned())
-                    .font(ui_text(s, 13.0, 450.0))
-                    .color(palette.fg())
-                    .truncate(),
-            )
-    };
+    let menu_row = |key: &str, label: &str| menu_row(s, palette, key, label);
 
     let mut body = col()
         .padding(10.0)
@@ -2078,34 +2081,26 @@ fn render_resource_menu(
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .padding(10.0)
-                .gap(6.0)
-                .child(
-                    Button::new("Open beside")
-                        .variant(ButtonVariant::Contrast)
-                        .control_size(ControlSize::Small)
-                        .on_press(move |s: &mut AppState| {
-                            s.close_overlay();
-                            s.open_beside(TabKind::Library {
-                                module: mod_beside.clone(),
-                                headword: hw_beside.clone(),
-                            });
-                        })
-                        .build(kit),
-                )
-                .child(
-                    Button::new("Open in new tab")
-                        .variant(ButtonVariant::Neutral)
-                        .control_size(ControlSize::Small)
-                        .on_press(move |s: &mut AppState| {
-                            s.close_overlay();
-                            s.new_tab(TabKind::Library {
-                                module: mod_tab.clone(),
-                                headword: hw_tab.clone(),
-                            });
-                        })
-                        .build(kit),
-                ),
+                .padding(6.0)
+                .gap(2.0)
+                .child(menu_row(s, palette, "rm-beside", "Open beside").on_press(
+                    move |s: &mut AppState| {
+                        s.close_overlay();
+                        s.open_beside(TabKind::Library {
+                            module: mod_beside.clone(),
+                            headword: hw_beside.clone(),
+                        });
+                    },
+                ))
+                .child(menu_row(s, palette, "rm-new-tab", "Open in new tab").on_press(
+                    move |s: &mut AppState| {
+                        s.close_overlay();
+                        s.new_tab(TabKind::Library {
+                            module: mod_tab.clone(),
+                            headword: hw_tab.clone(),
+                        });
+                    },
+                )),
         )
 }
 

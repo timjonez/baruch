@@ -754,6 +754,26 @@ mod headless_tests {
         rt.frame(5.0 / 60.0);
         assert!(rt.state.resource_menu.is_none());
         assert!(matches!(rt.state.overlay, Overlay::WordLookup(_)));
+
+        // Its items are left-aligned rows; "Open beside" opens the resource and
+        // closes both popups.
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(6.0 / 60.0);
+        let (menu, _) = rt.presented("resource-menu").expect("resource menu");
+        let (item, _) = rt.presented("rm-beside").expect("Open beside row");
+        assert!(item[0] - menu[0] < 12.0, "row starts at the menu's left edge");
+        assert!(item[2] > menu[2] * 0.8, "row spans the menu");
+        let (bx, by) = rt.find("rm-beside").unwrap();
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        rt.frame(7.0 / 60.0);
+        assert!(rt.state.resource_menu.is_none());
+        assert!(matches!(rt.state.overlay, Overlay::None));
+        assert!(matches!(
+            rt.state.current_tab().guest.as_deref().map(|g| &g.kind),
+            Some(TabKind::Library { .. })
+        ));
     }
 
     #[test]
