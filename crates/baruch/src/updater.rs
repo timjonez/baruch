@@ -1,8 +1,8 @@
 //! Self-updater backed by GitHub Releases.
 //!
-//! Checks the latest GitHub Release for `timjonez/bible-app`, verifies SHA-256
-//! checksums, atomically swaps the running binary, optionally stages an updated
-//! SQLite library database, and restarts the application.
+//! Checks the latest GitHub Release, verifies SHA-256 checksums, atomically
+//! swaps the running binary, optionally stages an updated SQLite library
+//! database, and restarts the application.
 
 use flate2::read::GzDecoder;
 use serde::Deserialize;
@@ -18,7 +18,7 @@ pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Set at build time (`BARUCH_PACKAGED=deb`) for distro packages: the system package
 /// manager owns the binary, so updates open the release page instead of self-replacing.
 pub const PACKAGED: bool = option_env!("BARUCH_PACKAGED").is_some();
-pub const DEFAULT_REPO: &str = "timjonez/bible-app";
+pub const DEFAULT_REPO: &str = "timjonez/baruch";
 const CHECKSUMS_ASSET: &str = "SHA256SUMS.txt";
 const DB_ARCHIVE_ASSET: &str = "baruch.sqlite.gz";
 
@@ -703,7 +703,7 @@ mod tests {
 
         let make_rel = || GitHubRelease {
             tag_name: "v0.2.0".into(),
-            html_url: "https://github.com/timjonez/bible-app/releases/tag/v0.2.0".into(),
+            html_url: "https://github.com/timjonez/baruch/releases/tag/v0.2.0".into(),
             draft: false,
             prerelease: false,
             assets: vec![

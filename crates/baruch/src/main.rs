@@ -1311,7 +1311,7 @@ mod headless_tests {
         rt.state.update_status = updater::UpdateStatus::Available(updater::ReleaseInfo {
             version: "0.2.0".into(),
             tag_name: "v0.2.0".into(),
-            html_url: "https://github.com/timjonez/bible-app/releases/tag/v0.2.0".into(),
+            html_url: "https://github.com/timjonez/baruch/releases/tag/v0.2.0".into(),
             binary_asset_name: "baruch-linux-x86_64.gz".into(),
             binary_download_url: "https://example.com/baruch-linux-x86_64.gz".into(),
             binary_sha256: None,

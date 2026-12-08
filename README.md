@@ -36,11 +36,11 @@ Source licenses (Open Scriptures BDB is CC BY 4.0) are in [`data/README.md`](dat
 
 ## Install on Windows
 
-Download `baruch-windows-x86_64-setup.exe` from the [latest release](https://github.com/timjonez/bible-app/releases/latest) and run it. It installs per user (no admin prompt), adds a Start Menu shortcut and uninstaller, and bundles the library database. Because the installer is not code-signed yet, SmartScreen may prompt you to choose **More info → Run anyway**.
+Download `baruch-windows-x86_64-setup.exe` from the [latest release](https://github.com/timjonez/baruch/releases/latest) and run it. It installs per user (no admin prompt), adds a Start Menu shortcut and uninstaller, and bundles the library database. Because the installer is not code-signed yet, SmartScreen may prompt you to choose **More info → Run anyway**.
 
 ## Install on Pop!_OS, Ubuntu, or Debian
 
-Download `baruch_<version>_amd64.deb` from the [latest release](https://github.com/timjonez/bible-app/releases/latest), then install it:
+Download `baruch_<version>_amd64.deb` from the [latest release](https://github.com/timjonez/baruch/releases/latest), then install it:
 
 ```bash
 sudo apt install ./baruch_*_amd64.deb
