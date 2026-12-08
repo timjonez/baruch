@@ -1004,6 +1004,24 @@ mod headless_tests {
             assert!(start < end, "empty span {start}..{end}");
             assert!(end - start < v_end - body, "span {start}..{end} covers all of verse {verse}");
         }
+
+        // Nothing is highlighted yet, so there's nothing to Clear.
+        let Overlay::VerseMenu { highlight_spans, selection_highlighted, .. } = &rt.state.overlay
+        else {
+            unreachable!()
+        };
+        assert!(!selection_highlighted, "fresh selection reported as highlighted");
+        let spans = highlight_spans.clone();
+
+        // Once those words are highlighted, the same selection can be cleared.
+        rt.state.set_highlight_spans(book, chapter, &spans, Some("gold"));
+        let verse = spans[0].0;
+        rt.state.open_verse_menu(verse, [0.0, 0.0], spans.clone());
+        let Overlay::VerseMenu { selection_highlighted, .. } = &rt.state.overlay else {
+            panic!("verse menu not reopened");
+        };
+        assert!(selection_highlighted, "highlighted selection not reported");
+        rt.state.set_highlight_spans(book, chapter, &spans, None);
     }
 
     #[test]

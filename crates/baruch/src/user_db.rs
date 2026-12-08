@@ -280,6 +280,30 @@ fn delete_overlapping(conn: &Connection, at: Ref, start: i32, end: i32) -> rusql
     Ok(())
 }
 
+/// Whether any of `spans` overlaps a stored highlight, using the same rule
+/// `apply_highlights` uses to replace or clear them.
+pub fn spans_overlap_highlight(
+    conn: &Connection,
+    book: u8,
+    chapter: u8,
+    spans: &[(u8, i32, i32)],
+) -> rusqlite::Result<bool> {
+    let mut stmt = conn.prepare(
+        "SELECT 1 FROM highlights
+         WHERE book = ?1 AND chapter = ?2 AND verse = ?3
+           AND start < ?4
+           AND CASE WHEN end < 0 THEN 2147483647 ELSE end END > ?5
+         LIMIT 1",
+    )?;
+    for &(verse, start, end) in spans {
+        let params = rusqlite::params![book, chapter, verse, effective_end(end), start];
+        if stmt.exists(params)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub fn parse_color(s: &str) -> Option<&'static str> {
     let s = s.trim();
     HIGHLIGHT_COLORS
@@ -976,6 +1000,27 @@ mod tests {
         assert_eq!(marks[&1].highlight(), Some("green"));
         apply_highlights(&conn, 1, 1, &[(1, 4, 12)], Some("none")).unwrap();
         assert!(chapter_marks(&conn, 1, 1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn spans_overlap_highlight_only_when_touching_a_stored_range() {
+        let conn = open_memory().unwrap();
+        assert!(!spans_overlap_highlight(&conn, 1, 1, &[(1, 0, 20)]).unwrap());
+        apply_highlights(&conn, 1, 1, &[(1, 10, 14)], Some("gold")).unwrap();
+        // Before, after, and touching-but-not-overlapping ranges don't count.
+        assert!(!spans_overlap_highlight(&conn, 1, 1, &[(1, 2, 6)]).unwrap());
+        assert!(!spans_overlap_highlight(&conn, 1, 1, &[(1, 14, 20)]).unwrap());
+        assert!(!spans_overlap_highlight(&conn, 1, 1, &[(1, 4, 10)]).unwrap());
+        // Other verses, chapters, and books don't count.
+        assert!(!spans_overlap_highlight(&conn, 1, 1, &[(2, 10, 14)]).unwrap());
+        assert!(!spans_overlap_highlight(&conn, 1, 2, &[(1, 10, 14)]).unwrap());
+        assert!(!spans_overlap_highlight(&conn, 2, 1, &[(1, 10, 14)]).unwrap());
+        // Any overlap counts, including via a later span or a whole-verse range.
+        assert!(spans_overlap_highlight(&conn, 1, 1, &[(1, 12, 13)]).unwrap());
+        assert!(spans_overlap_highlight(&conn, 1, 1, &[(2, 0, 5), (1, 13, 20)]).unwrap());
+        assert!(spans_overlap_highlight(&conn, 1, 1, &[(1, 0, WHOLE_VERSE)]).unwrap());
+        set_highlight(&conn, at(1, 1, 3), Some("blue")).unwrap();
+        assert!(spans_overlap_highlight(&conn, 1, 1, &[(3, 40, 45)]).unwrap());
     }
 
     #[test]

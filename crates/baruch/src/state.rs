@@ -421,6 +421,8 @@ pub enum Overlay {
         has_note: bool,
         highlight: Option<String>,
         highlight_spans: Vec<(u8, i32, i32)>,
+        /// Whether the selection overlaps an existing highlight (i.e. Clear would do something).
+        selection_highlighted: bool,
         pos: [f32; 2],
     },
     CiteMenu {
@@ -1998,7 +2000,7 @@ impl AppState {
             .as_ref()
             .map(|c| (c.mhc_verses.contains(&verse), c.tsk_verses.contains(&verse)))
             .unwrap_or((false, false));
-        let (bookmarked, has_note, highlight) = self
+        let (bookmarked, has_note, highlight, selection_highlighted) = self
             .user_db
             .as_ref()
             .map(|udb| {
@@ -2006,9 +2008,11 @@ impl AppState {
                     user_db::is_bookmarked(udb, at).unwrap_or(false),
                     user_db::get_note(udb, at).ok().flatten().is_some(),
                     user_db::get_highlight(udb, at).ok().flatten(),
+                    user_db::spans_overlap_highlight(udb, at.book, at.chapter, &highlight_spans)
+                        .unwrap_or(false),
                 )
             })
-            .unwrap_or((false, false, None));
+            .unwrap_or((false, false, None, false));
         self.overlay = Overlay::VerseMenu {
             at,
             has_mhc,
@@ -2017,6 +2021,7 @@ impl AppState {
             has_note,
             highlight,
             highlight_spans,
+            selection_highlighted,
             pos,
         };
     }
