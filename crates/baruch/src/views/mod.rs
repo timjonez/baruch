@@ -23,6 +23,15 @@ pub fn h_rule(palette: &Palette) -> El {
     el().w_full().h(1.0).fill(palette.border_color())
 }
 
+/// Caps `content` at `max_w` and centers it in the available width; `None` leaves it
+/// edge-to-edge. Tool views use this so a full tab keeps the reading column's measure.
+pub fn center_column(content: El, max_w: Option<f32>) -> El {
+    match max_w {
+        Some(w) => row().w_full().justify_center().child(content.max_w(w)),
+        None => content,
+    }
+}
+
 pub fn v_rule(palette: &Palette) -> El {
     el().w(1.0).h_full().fill(palette.border_color())
 }

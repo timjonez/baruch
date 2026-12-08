@@ -6,7 +6,7 @@ use crate::nav::{self, Ref};
 use crate::rich_text;
 use crate::state::{AppState, SEARCH_DEBOUNCE, Tab};
 use crate::theme::Palette;
-use crate::views::{h_rule, toggle_button, ui_text};
+use crate::views::{center_column, h_rule, toggle_button, ui_text};
 use crate::workspace::TabKind;
 use baruch_db::{self as db, LibraryKind, MatchMode, SearchScope};
 use rune::{El, ScrollSpec, Tx, col, row, text};
@@ -179,14 +179,8 @@ pub fn render_search(
         );
     }
 
-    let mut results = col()
-        .key(format!("search-results-{}", tab.id))
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .padding(12.0)
-        .gap(4.0)
-        .scroll(ScrollSpec::default());
+    let max_w = (!is_guest).then(|| s.effective_column_width());
+    let mut results = col().w_full().padding(12.0).gap(4.0);
 
     if let Some(go_ref) = st.goto_ref {
         let label = nav::format_ref(&s.books, go_ref);
@@ -441,9 +435,17 @@ pub fn render_search(
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(header)
+        .child(center_column(header, max_w))
         .child(h_rule(palette))
-        .child(results)
+        .child(
+            col()
+                .key(format!("search-results-{}", tab.id))
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(center_column(results, max_w)),
+        )
 }
 
 fn occurrence_tokens(occ: &db::Occurrence) -> Vec<String> {
