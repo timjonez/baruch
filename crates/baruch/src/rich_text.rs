@@ -9,7 +9,7 @@ use crate::tsk_parse;
 use crate::user_db::VerseMarks;
 use baruch_db::Book;
 use rune::tok::{Family, TextStyle};
-use rune::{Direction, El, Link, LinkPaint, PointerPress, Span, Tx, text};
+use rune::{Color, Direction, El, Link, LinkPaint, PointerPress, Span, TextHighlight, Tx, text};
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -93,6 +93,7 @@ pub fn render_chapter_text<S: 'static>(
     let mut spans: Vec<Span> = Vec::new();
     let mut baseline_offsets: Vec<(Range<usize>, f32)> = Vec::new();
     let mut links: Vec<Link> = Vec::new();
+    let mut anchor: Option<TextHighlight> = None;
 
     // 1. Italics for supplied KJV words
     for sp in &chapter.italics {
@@ -138,6 +139,9 @@ pub fn render_chapter_text<S: 'static>(
             s = s.bg(palette.note_wash_bg(), 2.0);
         }
         spans.push(s);
+        if verse == current_verse {
+            anchor = Some(TextHighlight::new(r.clone(), Color::TRANSPARENT).key(verse_anchor_key(key, verse)));
+        }
         baseline_offsets.push((r.clone(), sup_offset));
         links.push(
             Link::new(r, format!("verse:{verse}"))
@@ -272,11 +276,20 @@ pub fn render_chapter_text<S: 'static>(
         .span_baseline_offsets(baseline_offsets)
         .on_link(on_link)
         .on_link_secondary(on_link_secondary);
+    if let Some(anchor) = anchor {
+        el = el.text_highlight(anchor);
+    }
 
     for link in links {
         el = el.link(link);
     }
     el
+}
+
+/// Key of the invisible mark on the current verse's number in the chapter text keyed
+/// `text_key`, for scrolling the verse into view.
+pub fn verse_anchor_key(text_key: &str, verse: u8) -> String {
+    format!("{text_key}-verse-{verse}")
 }
 
 /// Build a styled Rune text element with clickable Scripture citation links
