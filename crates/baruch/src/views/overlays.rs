@@ -761,7 +761,6 @@ fn render_export_dialog(
     };
 
     dialog_card("export-dialog", width, height, palette, kit)
-        .h(height)
         .padding(16.0)
         .gap(12.0)
         .child(
@@ -800,7 +799,6 @@ fn render_export_dialog(
                     k.highlights = !k.highlights;
                 })),
         )
-        .child(el().grow(1.0))
         .child(
             row()
                 .w_full()
