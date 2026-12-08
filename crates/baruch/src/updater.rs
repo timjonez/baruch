@@ -15,6 +15,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Set at build time (`BARUCH_PACKAGED=deb`) for distro packages: the system package
+/// manager owns the binary, so updates open the release page instead of self-replacing.
+pub const PACKAGED: bool = option_env!("BARUCH_PACKAGED").is_some();
 pub const DEFAULT_REPO: &str = "timjonez/bible-app";
 const CHECKSUMS_ASSET: &str = "SHA256SUMS.txt";
 const DB_ARCHIVE_ASSET: &str = "baruch.sqlite.gz";
@@ -451,6 +454,9 @@ pub fn install_update(
     release: &ReleaseInfo,
     mut on_stage: impl FnMut(&str),
 ) -> Result<(), String> {
+    if PACKAGED {
+        return Err("This copy is managed by your package manager.".into());
+    }
     let raw_exe = std::env::current_exe()
         .map_err(|e| format!("Could not determine current executable path: {e}"))?;
     let current_exe = fs::canonicalize(&raw_exe).unwrap_or(raw_exe);
@@ -538,6 +544,22 @@ pub fn install_update(
     }
 
     Ok(())
+}
+
+/// Open the release's GitHub page in the desktop's default browser.
+pub fn open_release_page(release: &ReleaseInfo) -> Result<(), String> {
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(target_os = "windows") {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(opener)
+        .arg(&release.html_url)
+        .spawn()
+        .map(drop)
+        .map_err(|e| format!("Could not open {}: {e}", release.html_url))
 }
 
 /// Spawn the newly installed executable and exit the current process.

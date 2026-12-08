@@ -47,7 +47,24 @@ Side-by-side study panes have headings; Henry and the Treasury label their
 follow control and hide duplicate navigation while following.
 The Library bar includes a dictionary picker and an introductory empty page.
 
-## Run
+## Install on Pop!_OS, Ubuntu, or Debian
+
+Download `baruch_<version>_amd64.deb` from the [latest release](https://github.com/timjonez/bible-app/releases/latest), then:
+
+```bash
+sudo apt install ./baruch_*_amd64.deb
+```
+
+Baruch then appears in the app launcher. The package installs the library archive to `/usr/share/baruch/`, which is unpacked to `~/.local/share/baruch/` on first launch. When a new version is out, **Download Update** opens the release page; install the new `.deb` the same way. Remove the app with `sudo apt remove baruch`.
+
+To build the package yourself (on Ubuntu 22.04 or Pop!_OS 22.04 if it must run on both 22.04 and 24.04):
+
+```bash
+sudo apt install build-essential pkg-config dpkg-dev libxkbcommon-dev libwayland-dev
+packaging/debian/build-deb.sh   # writes target/debian/baruch_<version>_<arch>.deb
+```
+
+## Run from source
 
 ```bash
 cargo run -p baruch

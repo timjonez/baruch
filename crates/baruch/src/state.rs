@@ -518,6 +518,22 @@ impl AppState {
         if matches!(self.update_status, UpdateStatus::Downloading { .. }) {
             return;
         }
+        if updater::PACKAGED {
+            self.update_status = UpdateStatus::Idle;
+            match updater::open_release_page(&release) {
+                Ok(()) => self.set_toast(format!(
+                    "Download the v{} package from the release page",
+                    release.version
+                )),
+                Err(message) => {
+                    self.update_status = UpdateStatus::Error {
+                        message,
+                        retry_install: None,
+                    }
+                }
+            }
+            return;
+        }
         self.persist_config();
         let version = release.version.clone();
         self.update_status = UpdateStatus::Downloading {

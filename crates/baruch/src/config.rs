@@ -227,7 +227,9 @@ fn find_data_file(name: &str) -> Option<PathBuf> {
         }
         dir = current.parent().map(Path::to_path_buf);
     }
-    None
+    // Installed layout: <prefix>/bin/baruch with <prefix>/share/baruch/<name>.
+    let shared = exe.parent()?.parent()?.join("share").join(APP_DIR).join(name);
+    shared.is_file().then_some(shared)
 }
 
 fn extract_gzip(src: &Path, dest: &Path) -> io::Result<()> {
