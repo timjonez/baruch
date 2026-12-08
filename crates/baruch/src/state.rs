@@ -184,8 +184,10 @@ pub struct Tab {
     /// Bumped when the reel restarts at a new chapter, so its scroll opens at the top.
     pub reel_gen: u64,
     /// Window top and height of the passage's scroll viewport, for finding which reel
-    /// chapter is being read.
+    /// chapter is being read and where a jump lands its verse.
     pub reel_view: [f32; 2],
+    /// Verse a navigation is waiting to scroll the passage to once its text is shown.
+    pub scroll_to_verse: Option<u8>,
     pub mhc: StudyCache,
     pub tsk: StudyCache,
     pub search: SearchState,
@@ -200,6 +202,10 @@ pub struct Tab {
 impl Tab {
     pub fn new(id: u64, kind: TabKind) -> Self {
         let history = History::new(kind.clone());
+        let scroll_to_verse = match &kind {
+            TabKind::Passage { at } => Some(at.verse),
+            _ => None,
+        };
         Self {
             id,
             kind,
@@ -209,6 +215,7 @@ impl Tab {
             reel: Vec::new(),
             reel_gen: 0,
             reel_view: [0.0, 0.0],
+            scroll_to_verse,
             mhc: StudyCache::default(),
             tsk: StudyCache::default(),
             search: SearchState::default(),
@@ -798,7 +805,7 @@ impl AppState {
         if height <= 0.0 {
             return false;
         }
-        let line = top + (height * 0.25).min(160.0);
+        let line = top + reading_line(height);
         if line < rect[1] || line >= rect[1] + rect[3] {
             return false;
         }
@@ -894,6 +901,9 @@ impl AppState {
                         }
                     }
                 }
+                if matches!(guest.kind, TabKind::Passage { .. }) {
+                    guest.scroll_to_verse = Some(at.verse);
+                }
             }
             self.overlay = Overlay::None;
             self.ensure_active_loaded();
@@ -925,6 +935,9 @@ impl AppState {
                     tab.history.navigate(TabKind::Passage { at });
                 }
             }
+        }
+        if matches!(tab.kind, TabKind::Passage { .. }) {
+            tab.scroll_to_verse = Some(at.verse);
         }
         self.sync_followers(at);
         self.overlay = Overlay::None;
@@ -2151,6 +2164,11 @@ impl AppState {
         }
         self.ensure_active_loaded();
     }
+}
+
+/// How far below the top of a passage viewport `height` tall the verse being read sits.
+pub fn reading_line(height: f32) -> f32 {
+    (height * 0.25).min(160.0)
 }
 
 fn query_library_hits(db: &Connection, module: &str, q: &str) -> Vec<DictHit> {

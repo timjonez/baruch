@@ -414,9 +414,69 @@ mod headless_tests {
     }
 
     #[test]
+    fn a_reference_scrolls_its_verse_into_view() {
+        let mut rt = make_runtime();
+        rt.state.persist = false;
+        let id = rt.state.current_tab().id;
+        let settle = |rt: &mut Runtime<AppState>| {
+            for _ in 0..4 {
+                rt.frame(1.0 / 60.0);
+            }
+        };
+        // Where the current verse's number sits below the top of the passage viewport.
+        let verse_y = |rt: &Runtime<AppState>, scroll_key: &str| -> f32 {
+            let tab = rt.state.current_tab();
+            let ch = tab.chapter.as_ref().unwrap();
+            let text_key = format!("passage-text-{id}-{}-{}-{}", ch.book, ch.chapter, ch.paragraphs);
+            let (_, y) = rt.find(&rich_text::verse_anchor_key(&text_key, tab.kind.at().unwrap().verse)).expect("verse anchor");
+            y - rt.presented(scroll_key).expect("passage scroll").0[1]
+        };
+        let near_line = |rt: &Runtime<AppState>, y: f32, scroll_key: &str| {
+            let h = rt.presented(scroll_key).unwrap().0[3];
+            let line = state::reading_line(h);
+            assert!((y - line).abs() < 40.0, "verse at {y}, reading line {line}");
+        };
+        settle(&mut rt);
+        let key = format!("passage-scroll-{id}");
+
+        // Opening John 3:16 lands verse 16, not the top of the chapter.
+        let y = verse_y(&rt, &key);
+        near_line(&rt, y, &key);
+        assert!(rt.state.current_tab().scroll_to_verse.is_none());
+
+        // Another chapter opens on its verse, and a reference back up the same chapter
+        // scrolls back to it.
+        for verse in [105, 40] {
+            rt.update(move |s, _| s.navigate_to(Ref { book: 19, chapter: 119, verse }, true));
+            settle(&mut rt);
+            let y = verse_y(&rt, &key);
+            near_line(&rt, y, &key);
+        }
+
+        // Verse 1 opens the chapter at its heading.
+        rt.update(|s, _| s.navigate_to(Ref { book: 43, chapter: 5, verse: 1 }, true));
+        settle(&mut rt);
+        let heading = rt.presented("chapter-heading-John-5").expect("heading").0;
+        let view = rt.presented(&key).unwrap().0;
+        assert!(heading[1] >= view[1], "heading scrolled off: {} < {}", heading[1], view[1]);
+
+        // In continuous reading the reel opens on the verse and stays on its chapter.
+        rt.update(|s, _| s.toggle_continuous());
+        rt.update(|s, _| s.navigate_to(Ref { book: 19, chapter: 119, verse: 150 }, true));
+        settle(&mut rt);
+        let key = format!("passage-scroll-{id}-{}", rt.state.current_tab().reel_gen);
+        let y = verse_y(&rt, &key);
+        near_line(&rt, y, &key);
+        let at = rt.state.active_ref();
+        assert_eq!((at.chapter, at.verse), (119, 150));
+    }
+
+    #[test]
     fn continuous_scrolling_reads_on_both_ways() {
         let mut rt = make_runtime();
         rt.state.persist = false;
+        // Read on from the top of John 3 rather than from verse 16.
+        rt.state.current_tab_mut().scroll_to_verse = None;
         rt.update(|s, _| s.toggle_continuous());
         for _ in 0..4 {
             rt.frame(1.0 / 60.0);

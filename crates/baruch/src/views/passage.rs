@@ -5,7 +5,7 @@
 use crate::icons;
 use crate::nav::{self, Ref};
 use crate::rich_text;
-use crate::state::{AppState, ChapterCache, Overlay, Tab};
+use crate::state::{AppState, ChapterCache, Overlay, Tab, reading_line};
 use crate::theme::Palette;
 use crate::views::{dropdown_button, eyebrow, guest_actions, h_rule, pane_bar_h, ui_text};
 use crate::workspace::TabKind;
@@ -202,34 +202,75 @@ pub fn render_passage(
         content_row = content_row.child(column);
     }
 
+    // A new key per reel opens a jump at the top of its chapter.
+    let scroll_key = if continuous {
+        format!("passage-scroll-{}-{}", tab.id, tab.reel_gen)
+    } else {
+        format!("passage-scroll-{}", tab.id)
+    };
     let scroll_area = col()
+        .key(scroll_key.clone())
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec::default())
+        .on_layout_tx(move |s: &mut AppState, rect: [f32; 4], tx: &mut Tx| {
+            if let Some(pane) = s.pane_mut(is_guest) {
+                pane.reel_view = [rect[1], rect[3]];
+            }
+            tx.live_only();
+        })
         .child(content_row);
-    let scroll_area = if continuous {
-        // A new key per reel opens a jump at the top of its chapter.
-        scroll_area
-            .key(format!("passage-scroll-{}-{}", tab.id, tab.reel_gen))
-            .on_layout_tx(move |s: &mut AppState, rect: [f32; 4], tx: &mut Tx| {
-                if let Some(pane) = s.pane_mut(is_guest) {
-                    pane.reel_view = [rect[1], rect[3]];
-                }
-                tx.live_only();
-            })
-    } else {
-        scroll_area.key(format!("passage-scroll-{}", tab.id))
-    };
 
-    col()
+    let mut pane = col()
         .key(format!("passage-pane-{}", tab.id))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .child(nav_bar)
         .child(h_rule(palette))
-        .child(scroll_area)
+        .child(scroll_area);
+    if let Some(jump) = verse_jump(tab, at, continuous, is_guest, scroll_key) {
+        pane = pane.child(jump);
+    }
+    pane
+}
+
+/// Once a navigation's chapter is on screen, an empty element that scrolls the passage
+/// to the verse it asked for on its first layout (after the viewport has reported its
+/// size): verse 1 opens at the top of the chapter, any other verse lands on the
+/// reading line.
+fn verse_jump(tab: &Tab, at: Ref, continuous: bool, is_guest: bool, scroll_key: String) -> Option<El> {
+    tab.scroll_to_verse?;
+    let shown = |c: &&ChapterCache| (c.book, c.chapter) == (at.book, at.chapter);
+    let ch = if continuous {
+        tab.reel.iter().find(shown)?
+    } else {
+        tab.chapter.as_ref().filter(shown)?
+    };
+    let anchor = rich_text::verse_anchor_key(&passage_text_key(tab.id, ch), at.verse);
+    let tab_id = tab.id;
+    Some(
+        el().key(format!("verse-jump-{tab_id}"))
+            .on_layout_tx(move |s: &mut AppState, _: [f32; 4], tx: &mut Tx| {
+                let verse = s
+                    .pane_mut(is_guest)
+                    .filter(|p| p.id == tab_id)
+                    .and_then(|p| p.scroll_to_verse.take().map(|v| (v, p.reel_view[1])));
+                let Some((verse, height)) = verse else {
+                    tx.live_only();
+                    return;
+                };
+                if verse <= 1 {
+                    tx.scroll_to_instant(scroll_key.clone(), 0.0, 0.0);
+                    return;
+                }
+                // Just above the line so the verse straddles it and a continuous reel
+                // keeps reading this chapter.
+                let line = if height > 0.0 { reading_line(height) - 12.0 } else { 48.0 };
+                tx.scroll_key_to(anchor.clone(), line.max(0.0));
+            }),
+    )
 }
 
 /// One chapter's text. A click or right-click first records its pane (main or
