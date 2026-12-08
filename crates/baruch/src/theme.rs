@@ -193,6 +193,10 @@ impl Palette {
         parse_hex(&self.yellow, 0.45)
     }
 
+    pub fn verse_highlight_bg(&self, strength: f32) -> Color {
+        parse_hex(&self.accent, 0.18 * strength)
+    }
+
     pub fn note_wash_bg(&self) -> Color {
         parse_hex(&self.magenta, 0.34)
     }

@@ -82,6 +82,7 @@ pub fn render_chapter_text<S: 'static>(
     marks: &HashMap<u8, VerseMarks>,
     open_word_idx: Option<usize>,
     highlight_ranges: &[(i32, i32)],
+    verse_highlight: Option<(u8, Color)>,
     on_link: impl Fn(&mut S, &str, &mut Tx) + 'static,
     on_link_secondary: impl Fn(&mut S, &str, PointerPress, &mut Tx) + 'static,
 ) -> El {
@@ -279,6 +280,17 @@ pub fn render_chapter_text<S: 'static>(
     if let Some(anchor) = anchor {
         el = el.text_highlight(anchor);
     }
+    // Keep the wash separate from the verse-number anchor so wrapped verses land
+    // on the same reading line, and so it never changes text layout or saved marks.
+    if let Some((verse, color)) = verse_highlight {
+        let range = layout::verse_text_span(chapter, verse)
+            .and_then(|span| span_bytes(&map, span.start, span.end));
+        if let Some(range) = range {
+            el = el.text_highlight(
+                TextHighlight::new(range, color).key(verse_highlight_key(key, verse)),
+            );
+        }
+    }
 
     for link in links {
         el = el.link(link);
@@ -290,6 +302,10 @@ pub fn render_chapter_text<S: 'static>(
 /// `text_key`, for scrolling the verse into view.
 pub fn verse_anchor_key(text_key: &str, verse: u8) -> String {
     format!("{text_key}-verse-{verse}")
+}
+
+pub fn verse_highlight_key(text_key: &str, verse: u8) -> String {
+    format!("{text_key}-verse-{verse}-highlight")
 }
 
 /// Build a styled Rune text element with clickable Scripture citation links

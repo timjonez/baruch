@@ -32,7 +32,7 @@ pub fn render_search(
             }
         })
         .on_change(move |s: &mut AppState, tx: &mut Tx| {
-            // Wait for a pause in typing; `poll_searches` runs it when due.
+            // Wait for a pause in typing; the app poll runs it when due.
             s.schedule_search(is_guest, tx.clock());
             tx.wake_after(SEARCH_DEBOUNCE);
         })
