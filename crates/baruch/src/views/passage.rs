@@ -103,8 +103,9 @@ pub fn render_passage(
             }
         });
 
+    // Only the pane whose word was clicked marks it.
     let open_word_idx = match &s.overlay {
-        Overlay::WordLookup(wl) => Some(wl.word_idx),
+        Overlay::WordLookup(wl) if s.reading_guest == is_guest => Some(wl.word_idx),
         _ => None,
     };
 
@@ -159,7 +160,8 @@ pub fn render_passage(
                 if active { at.verse } else { 0 },
                 active.then_some(open_word_idx).flatten(),
                 if active { &tab.highlight_ranges } else { &[] },
-                Some((is_guest, book, chapter)),
+                is_guest,
+                Some((book, chapter)),
                 palette,
             );
             column = column.child(
@@ -178,6 +180,7 @@ pub fn render_passage(
                 at.verse,
                 open_word_idx,
                 &tab.highlight_ranges,
+                is_guest,
                 None,
                 palette,
             ));
@@ -229,9 +232,10 @@ pub fn render_passage(
         .child(scroll_area)
 }
 
-/// One chapter's text. In a continuous reel (`reel` names the pane and chapter), a
-/// click or right-click first makes that chapter the passage, so word, note, and
-/// verse actions read the chapter that was clicked.
+/// One chapter's text. A click or right-click first records its pane (main or
+/// side), and in a continuous reel (`reel` names the chapter) makes that chapter
+/// the pane's passage, so word, note, and verse actions read the chapter that
+/// was clicked.
 #[allow(clippy::too_many_arguments)]
 fn chapter_body(
     s: &AppState,
@@ -240,11 +244,13 @@ fn chapter_body(
     current_verse: u8,
     open_word_idx: Option<usize>,
     highlight_ranges: &[(i32, i32)],
-    reel: Option<(bool, u8, u8)>,
+    is_guest: bool,
+    reel: Option<(u8, u8)>,
     palette: &Palette,
 ) -> El {
     let enter = move |s: &mut AppState| {
-        if let Some((is_guest, book, chapter)) = reel {
+        s.reading_guest = is_guest;
+        if let Some((book, chapter)) = reel {
             s.enter_reel_chapter(is_guest, book, chapter);
         }
     };
@@ -274,7 +280,7 @@ fn chapter_body(
         let verse = spans
             .first()
             .map(|x| x.0)
-            .unwrap_or_else(|| s.active_ref().verse);
+            .unwrap_or_else(|| s.reading_ref().verse);
         s.open_verse_menu(verse, [press.x, press.y], spans);
     })
 }
@@ -431,10 +437,11 @@ fn selected_spans_from_tx(s: &AppState, tx: &Tx) -> Vec<(u8, i32, i32)> {
     let Some(sel) = tx.text_selection() else {
         return Vec::new();
     };
-    let Some(ch) = s.current_tab().chapter.as_ref() else {
+    let pane = s.reading_pane();
+    let Some(ch) = pane.chapter.as_ref() else {
         return Vec::new();
     };
-    let expected_key = passage_text_key(s.current_tab().id, ch);
+    let expected_key = passage_text_key(pane.id, ch);
     let Some(st) = sel
         .texts()
         .iter()
@@ -478,14 +485,14 @@ fn handle_chapter_link(s: &mut AppState, link_id: &str, rect: Option<[f32; 4]>) 
     } else if let Some(idx_str) = link_id.strip_prefix("note:") {
         if let Ok(idx) = idx_str.parse::<usize>() {
             let note = s
-                .current_tab()
+                .reading_pane()
                 .chapter
                 .as_ref()
                 .and_then(|c| c.layout.notes.get(idx))
                 .map(|n| n.text.clone());
             if let Some(text) = note {
                 s.overlay = Overlay::TranslatorNote {
-                    verse: s.active_ref().verse,
+                    verse: s.reading_ref().verse,
                     text,
                     rect,
                 };
@@ -495,9 +502,10 @@ fn handle_chapter_link(s: &mut AppState, link_id: &str, rect: Option<[f32; 4]>) 
         if let Ok(v) = v_str.parse::<u8>() {
             let at = Ref {
                 verse: v,
-                ..s.active_ref()
+                ..s.reading_ref()
             };
-            if let TabKind::Passage { at: cur } = &mut s.current_tab_mut().kind {
+            let reading_guest = s.reading_guest;
+            if let Some(TabKind::Passage { at: cur }) = s.pane_mut(reading_guest).map(|p| &mut p.kind) {
                 *cur = at;
             }
             let pos = rect.map(|r| [r[0], r[1] + r[3]]).unwrap_or([200.0, 140.0]);
@@ -518,7 +526,7 @@ fn handle_chapter_secondary(s: &mut AppState, link_id: &str, pos: [f32; 2], tx: 
     }
     if let Some(idx_str) = link_id.strip_prefix("word:") {
         if let Ok(idx) = idx_str.parse::<usize>() {
-            let verse = s.current_tab().chapter.as_ref().and_then(|c| {
+            let verse = s.reading_pane().chapter.as_ref().and_then(|c| {
                 let sp = c.layout.words.get(idx)?.span;
                 crate::layout::verse_at_offset(&c.layout.verse_start, sp.start)
             });
@@ -531,7 +539,7 @@ fn handle_chapter_secondary(s: &mut AppState, link_id: &str, pos: [f32; 2], tx: 
     let verse = spans
         .first()
         .map(|x| x.0)
-        .unwrap_or_else(|| s.active_ref().verse);
+        .unwrap_or_else(|| s.reading_ref().verse);
     s.open_verse_menu(verse, pos, spans);
 }
 

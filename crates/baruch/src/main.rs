@@ -48,6 +48,10 @@ fn on_key_capture(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
     // Escape dismisses any open overlay first, or closes a split Search pane
     if ev.key == Key::Escape {
+        // A resource menu closes alone, leaving the popover under it open.
+        if s.resource_menu.take().is_some() {
+            return true;
+        }
         if !matches!(s.overlay, Overlay::None) {
             s.close_overlay();
             return true;
@@ -525,6 +529,39 @@ mod headless_tests {
     }
 
     #[test]
+    fn search_tab_highlights_the_term_in_the_passage_opened_beside() {
+        let mut rt = make_runtime();
+        rt.state.open_in_current_or_new_tab(TabKind::Search);
+        {
+            let st = &mut rt.state.current_tab_mut().search;
+            st.query = TextEdit::new("the church");
+            st.mode = baruch_db::MatchMode::ExactWord;
+        }
+        rt.state.run_search(false);
+        let guest_words = |s: &AppState| -> Vec<String> {
+            let g = s.current_tab().guest.as_deref().unwrap();
+            let text: Vec<char> = g.chapter.as_ref().unwrap().layout.text.chars().collect();
+            g.highlight_ranges
+                .iter()
+                .map(|&(a, b)| text[a as usize..b as usize].iter().collect())
+                .collect()
+        };
+
+        // Opening Matthew 18:17 from the results marks the phrase (twice) there.
+        rt.state.open_beside(TabKind::Passage { at: Ref { book: 40, chapter: 18, verse: 17 } });
+        assert_eq!(guest_words(&rt.state), ["the church", "the church"]);
+
+        // It follows the side passage to another chapter (Acts 2:47).
+        rt.state.navigate_pane(true, Ref { book: 44, chapter: 2, verse: 47 }, true);
+        assert_eq!(guest_words(&rt.state), ["the church"]);
+
+        // A new search re-marks it; clearing the query clears it.
+        rt.state.current_tab_mut().search.query = TextEdit::new("");
+        rt.state.run_search(false);
+        assert!(guest_words(&rt.state).is_empty());
+    }
+
+    #[test]
     fn typed_search_waits_for_a_pause() {
         let mut rt = make_runtime();
         rt.state.open_in_current_or_new_tab(TabKind::Search);
@@ -623,17 +660,52 @@ mod headless_tests {
     }
 
     #[test]
+    fn app_menu_study_items_open_new_tabs_without_splitting() {
+        let mut rt = make_runtime();
+        let module = rt.state.dict_modules.first().map(|m| m.id.clone()).expect("a library module");
+        for (item, library) in [
+            ("study-mhc", false),
+            ("study-tsk", false),
+            ("study-word-study", false),
+            ("study-bookmarks", false),
+            ("study-notes", false),
+            ("study-library", true),
+        ] {
+            // Start from a reading tab each time.
+            rt.state.switch_tab(0);
+            rt.frame(1.0 / 60.0);
+            let tabs = rt.state.tabs.len();
+            rt.click("app-menu-btn");
+            rt.frame(1.0 / 60.0);
+            rt.click(item);
+            rt.frame(1.0 / 60.0);
+            if library {
+                rt.click(&format!("sub-lib-mod-{module}"));
+                rt.frame(1.0 / 60.0);
+            }
+            assert_eq!(rt.state.tabs.len(), tabs + 1, "{item} opens a new tab");
+            assert_eq!(rt.state.active_tab, rt.state.tabs.len() - 1, "{item} focuses it");
+            assert!(rt.state.tabs[0].guest.is_none(), "{item} leaves the first tab unsplit");
+            assert!(rt.state.current_tab().guest.is_none(), "{item} tab is unsplit");
+            assert!(matches!(rt.state.overlay, Overlay::None), "{item} closes the menu");
+            assert!(!rt.state.app_menu_library_open);
+        }
+        let kinds: Vec<_> = rt.state.tabs[1..].iter().map(|t| t.kind.clone()).collect();
+        assert!(matches!(kinds[0], TabKind::Mhc { .. }));
+        assert!(matches!(kinds[1], TabKind::Tsk { .. }));
+        assert!(matches!(kinds[2], TabKind::WordStudy { .. }));
+        assert!(matches!(kinds[3], TabKind::Bookmarks));
+        assert!(matches!(kinds[4], TabKind::Notes));
+        assert!(matches!(&kinds[5], TabKind::Library { module: m, .. } if *m == module));
+    }
+
+    #[test]
     fn opens_split_mhc_and_moves_to_tab() {
         let mut rt = make_runtime();
-        let (x, y) = rt.find("app-menu-btn").expect("App menu button");
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(1.0 / 60.0);
-
-        let (x, y) = rt.find("study-mhc").expect("Matthew Henry menu item");
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(1.0 / 60.0);
+        let at = rt.state.active_ref();
+        rt.state.open_beside(TabKind::Mhc { at, follow: true });
+        let mut rt = Runtime::new(rt.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
 
         let left = rt.presented("split-left").expect("split-left").0;
         let right = rt.presented("split-right").expect("split-right").0;
@@ -738,6 +810,98 @@ mod headless_tests {
         let mut rt3 = Runtime::new(rt2.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
         rt3.frame(0.0);
         assert!(rt3.presented("tsk-popover").is_some());
+    }
+
+    #[test]
+    fn word_and_verse_popovers_work_in_a_passage_beside_search() {
+        let mut rt = make_runtime();
+        rt.state.open_in_current_or_new_tab(TabKind::Search);
+        let at = Ref { book: 40, chapter: 18, verse: 17 };
+        rt.state.open_beside(TabKind::Passage { at });
+        assert!(rt.state.current_tab().chapter.is_none(), "Search tab has no chapter");
+
+        // A click in the side passage reads that pane's chapter.
+        rt.state.reading_guest = true;
+        let guest_ch = rt.state.current_tab().guest.as_ref().unwrap().chapter.as_ref().unwrap();
+        let first_word = layout::word_surface(&guest_ch.layout.text, guest_ch.layout.words[0].span);
+        rt.state.open_word_lookup(0, None);
+        match &rt.state.overlay {
+            state::Overlay::WordLookup(wl) => assert_eq!(wl.word, first_word),
+            _ => panic!("no word lookup opened"),
+        }
+        let mut rt = Runtime::new(rt.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.presented("word-lookup-popover").is_some());
+
+        rt.state.close_overlay();
+        rt.state.open_verse_menu(17, [200.0, 200.0], Vec::new());
+        match &rt.state.overlay {
+            state::Overlay::VerseMenu { at: menu_at, .. } => assert_eq!(*menu_at, at),
+            _ => panic!("no verse menu opened"),
+        }
+    }
+
+    #[test]
+    fn resource_menu_stacks_on_the_word_lookup() {
+        let mut rt = make_runtime();
+        rt.state.open_word_lookup(0, None);
+        let mut rt = Runtime::new(rt.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.presented("word-lookup-popover").is_some());
+
+        // Right-click a source: the menu opens and the lookup stays.
+        let (x, y) = rt.find("wl-src-0").expect("word lookup source");
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(2.0 / 60.0);
+        assert!(rt.state.resource_menu.is_some(), "resource menu should open");
+        assert!(matches!(rt.state.overlay, Overlay::WordLookup(_)));
+        assert!(rt.presented("resource-menu").is_some());
+        assert!(rt.presented("word-lookup-popover").is_some());
+
+        // Escape closes only the menu.
+        let esc = KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        };
+        assert!(on_key_capture(&mut rt.state, &esc, &mut rune::Tx::default()));
+        assert!(rt.state.resource_menu.is_none());
+        assert!(matches!(rt.state.overlay, Overlay::WordLookup(_)));
+        let mut rt = Runtime::new(rt.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.presented("resource-menu").is_none());
+        assert!(rt.presented("word-lookup-popover").is_some());
+
+        // So does clicking outside it.
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(4.0 / 60.0);
+        assert!(rt.state.resource_menu.is_some());
+        rt.pointer_down(5.0, 5.0);
+        rt.pointer_up(5.0, 5.0);
+        rt.frame(5.0 / 60.0);
+        assert!(rt.state.resource_menu.is_none());
+        assert!(matches!(rt.state.overlay, Overlay::WordLookup(_)));
+
+        // Its items are left-aligned rows; "Open beside" opens the resource and
+        // closes both popups.
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(6.0 / 60.0);
+        let (menu, _) = rt.presented("resource-menu").expect("resource menu");
+        let (item, _) = rt.presented("rm-beside").expect("Open beside row");
+        assert!(item[0] - menu[0] < 12.0, "row starts at the menu's left edge");
+        assert!(item[2] > menu[2] * 0.8, "row spans the menu");
+        let (bx, by) = rt.find("rm-beside").unwrap();
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        rt.frame(7.0 / 60.0);
+        assert!(rt.state.resource_menu.is_none());
+        assert!(matches!(rt.state.overlay, Overlay::None));
+        assert!(matches!(
+            rt.state.current_tab().guest.as_deref().map(|g| &g.kind),
+            Some(TabKind::Library { .. })
+        ));
     }
 
     #[test]

@@ -277,6 +277,15 @@ pub enum WordSourceKind {
     },
 }
 
+/// A resource's "Open beside / Open in new tab" menu, at the right-click point.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResourceMenu {
+    pub label: String,
+    pub module: String,
+    pub headword: Option<String>,
+    pub pos: [f32; 2],
+}
+
 #[derive(Clone)]
 pub struct WordLookupState {
     pub word: String,
@@ -338,12 +347,6 @@ pub enum Overlay {
         at: Ref,
         pos: [f32; 2],
     },
-    ResourceMenu {
-        label: String,
-        module: String,
-        headword: Option<String>,
-        pos: [f32; 2],
-    },
     WordStudyRangePicker {
         target: WsPickTarget,
         for_guest: bool,
@@ -371,6 +374,13 @@ pub struct AppState {
     pub persist: bool,
     pub overlay: Overlay,
     pub app_menu_library_open: bool,
+    /// The passage last clicked is the side pane's, not the tab's own (a verse
+    /// opened beside Search, or the right half of a passage split). Word, TSK,
+    /// note, and verse popovers read that pane's chapter.
+    pub reading_guest: bool,
+    /// Right-click menu for a resource in a popover's source list. It stacks on
+    /// top of the popover, which stays open beneath it.
+    pub resource_menu: Option<ResourceMenu>,
     pub popover_drag: [f32; 2],
     pub popover_size: Option<[f32; 2]>,
     pub drag_start_col_w: f32,
@@ -448,6 +458,8 @@ impl AppState {
             persist: true,
             overlay: Overlay::None,
             app_menu_library_open: false,
+            reading_guest: false,
+            resource_menu: None,
             popover_drag: [0.0, 0.0],
             popover_size: None,
             drag_start_col_w: 0.0,
@@ -579,6 +591,21 @@ impl AppState {
         })
     }
 
+    /// The pane whose passage the user is interacting with: the side pane when
+    /// [`AppState::reading_guest`] is set and it shows a chapter, else the tab.
+    pub fn reading_pane(&self) -> &Tab {
+        let tab = self.current_tab();
+        match tab.guest.as_deref() {
+            Some(g) if self.reading_guest && g.chapter.is_some() => g,
+            _ => tab,
+        }
+    }
+
+    /// Reference of [`AppState::reading_pane`].
+    pub fn reading_ref(&self) -> Ref {
+        self.reading_pane().kind.at().unwrap_or_else(|| self.active_ref())
+    }
+
     /// Book/chapter picker choice. A blank tab stages it for the launcher's Open
     /// button; any other pane navigates straight away.
     pub fn pick_ref(&mut self, is_guest: bool, at: Ref) {
@@ -622,6 +649,7 @@ impl AppState {
 
     pub fn close_overlay(&mut self) {
         self.overlay = Overlay::None;
+        self.resource_menu = None;
         self.app_menu_library_open = false;
         self.popover_drag = [0.0, 0.0];
         self.popover_size = None;
@@ -796,8 +824,9 @@ impl AppState {
         if !is_guest {
             self.sync_followers(new_at);
             self.ensure_active_loaded();
-            self.sync_search_highlights();
         }
+        // Either side of a Search split re-marks the chapter now in view.
+        self.sync_search_highlights();
         self.persist_config();
         true
     }
@@ -852,6 +881,7 @@ impl AppState {
             }
             self.overlay = Overlay::None;
             self.ensure_active_loaded();
+            self.sync_search_highlights();
             self.persist_config();
             return;
         }
@@ -1053,6 +1083,7 @@ impl AppState {
         self.current_tab_mut().guest = Some(Box::new(guest));
         self.overlay = Overlay::None;
         self.ensure_active_loaded();
+        self.sync_search_highlights();
     }
 
     pub fn close_guest(&mut self) {
@@ -1101,19 +1132,10 @@ impl AppState {
         }
     }
 
-    /// Search pane of the current tab (or its side pane), if it has one.
-    fn search_pane_mut(&mut self, for_guest: bool) -> Option<&mut Tab> {
-        if for_guest {
-            self.current_tab_mut().guest.as_deref_mut()
-        } else {
-            Some(self.current_tab_mut())
-        }
-    }
-
     /// The query was edited at window clock `now`: run it once typing pauses for
     /// [`SEARCH_DEBOUNCE`]. Clearing the box clears results right away.
     pub fn schedule_search(&mut self, for_guest: bool, now: f64) {
-        let Some(tab) = self.search_pane_mut(for_guest) else { return };
+        let Some(tab) = self.pane_mut(for_guest) else { return };
         tab.search.book_chip = None;
         if tab.search.query.text.trim().is_empty() {
             tab.search.due = None;
@@ -1129,7 +1151,7 @@ impl AppState {
         let mut ran = false;
         let mut next: Option<f64> = None;
         for for_guest in [false, true] {
-            let Some(due) = self.search_pane_mut(for_guest).and_then(|t| t.search.due) else {
+            let Some(due) = self.pane_mut(for_guest).and_then(|t| t.search.due) else {
                 continue;
             };
             if due <= now {
@@ -1144,7 +1166,7 @@ impl AppState {
     }
 
     pub fn run_search(&mut self, for_guest: bool) {
-        if let Some(tab) = self.search_pane_mut(for_guest) {
+        if let Some(tab) = self.pane_mut(for_guest) {
             tab.search.due = None;
         }
         let Some(db) = self.db.clone() else { return };
@@ -1174,9 +1196,7 @@ impl AppState {
         tab.search.selected = 0;
 
         if raw.is_empty() {
-            if for_guest {
-                self.sync_search_highlights();
-            }
+            self.sync_search_highlights();
             return;
         }
 
@@ -1201,9 +1221,7 @@ impl AppState {
                 tab.search.strongs_total = total;
                 tab.search.strongs_hits = occs;
                 tab.search.total = total as i64;
-                if for_guest {
-                    self.sync_search_highlights();
-                }
+                self.sync_search_highlights();
                 return;
             }
         }
@@ -1285,9 +1303,7 @@ impl AppState {
             tab.search.by_book = page.by_book;
             tab.search.cursor = Some(page.next);
         }
-        if for_guest {
-            self.sync_search_highlights();
-        }
+        self.sync_search_highlights();
     }
 
     pub fn load_more_search(&mut self, for_guest: bool) {
@@ -1339,20 +1355,25 @@ impl AppState {
         }
     }
 
-    /// Highlight active split-Search matches (Strong's code or query tokens) in the host passage.
+    /// Highlight a split view's KJV Search matches (Strong's code or query tokens)
+    /// in the passage beside it: the host passage of a side Search pane, or the
+    /// side passage of a Search tab.
     pub fn sync_search_highlights(&mut self) {
-        let search_info = self
-            .current_tab()
-            .guest
-            .as_deref()
-            .filter(|g| matches!(g.kind, TabKind::Search) && g.search.scope == SearchScope::Kjv)
-            .map(|g| (g.search.strongs_code.clone(), g.search.highlight.clone()));
-        let Some((strongs_code, highlight)) = search_info else {
-            return;
+        let tab = self.current_tab();
+        let Some(guest) = tab.guest.as_deref() else { return };
+        let (search, passage_is_guest) = match (&tab.kind, &guest.kind) {
+            (_, TabKind::Search) => (guest, false),
+            (TabKind::Search, TabKind::Passage { .. }) => (tab, true),
+            _ => return,
         };
+        if search.search.scope != SearchScope::Kjv {
+            return;
+        }
+        let strongs_code = search.search.strongs_code.clone();
+        let highlight = search.search.highlight.clone();
+        let Some(pane) = self.pane_mut(passage_is_guest) else { return };
         if let Some(code) = strongs_code {
-            let tab = self.current_tab_mut();
-            let Some(ch) = &tab.chapter else { return };
+            let Some(ch) = &pane.chapter else { return };
             let ranges = ch
                 .layout
                 .words
@@ -1360,30 +1381,16 @@ impl AppState {
                 .filter(|w| w.codes.iter().any(|c| c.eq_ignore_ascii_case(&code)))
                 .map(|w| (w.span.start, w.span.end))
                 .collect();
-            tab.highlight_ranges = ranges;
-        } else if !highlight.is_empty() {
-            self.highlight_query_in_passage(&highlight);
+            pane.highlight_ranges = ranges;
         } else {
-            self.current_tab_mut().highlight_ranges.clear();
+            highlight_query_in_tab(pane, &highlight);
         }
     }
 
     /// Highlight search matches inside the current passage tab's chapter layout
     /// (char ranges, as the layout's spans use).
     pub fn highlight_query_in_passage(&mut self, highlight: &HighlightQuery) {
-        let tab = self.current_tab_mut();
-        let Some(ch) = &tab.chapter else { return };
-        let text = &ch.layout.text;
-        let ranges = highlight
-            .find(text)
-            .into_iter()
-            .map(|r| {
-                let start_c = text[..r.start].chars().count() as i32;
-                let end_c = start_c + text[r].chars().count() as i32;
-                (start_c, end_c)
-            })
-            .collect();
-        tab.highlight_ranges = ranges;
+        highlight_query_in_tab(self.current_tab_mut(), highlight);
     }
 
     pub fn delete_note(&mut self, at: Ref) {
@@ -1623,7 +1630,7 @@ impl AppState {
     pub fn open_word_lookup(&mut self, word_idx: usize, rect: Option<[f32; 4]>) {
         let Some(db) = self.db.clone() else { return };
         let (word_text, codes) = {
-            let Some(ch) = &self.current_tab().chapter else {
+            let Some(ch) = &self.reading_pane().chapter else {
                 return;
             };
             let Some(w) = ch.layout.words.get(word_idx) else {
@@ -1755,7 +1762,7 @@ impl AppState {
     pub fn open_tsk_popover(&mut self, tsk_idx: usize, rect: Option<[f32; 4]>) {
         let Some(db) = self.db.clone() else { return };
         let (verse, letter, heading, dests) = {
-            let Some(ch) = &self.current_tab().chapter else {
+            let Some(ch) = &self.reading_pane().chapter else {
                 return;
             };
             let Some(t) = ch.layout.tsk.get(tsk_idx) else {
@@ -1802,10 +1809,10 @@ impl AppState {
     ) {
         let at = Ref {
             verse,
-            ..self.active_ref()
+            ..self.reading_ref()
         };
         let (has_mhc, has_tsk) = self
-            .current_tab()
+            .reading_pane()
             .chapter
             .as_ref()
             .map(|c| (c.mhc_verses.contains(&verse), c.tsk_verses.contains(&verse)))
@@ -2142,6 +2149,23 @@ fn query_library_hits(db: &Connection, module: &str, q: &str) -> Vec<DictHit> {
     } else {
         Vec::new()
     }
+}
+
+/// Mark `highlight`'s matches in `tab`'s chapter as char ranges, as the layout's
+/// spans use. An empty query clears them.
+fn highlight_query_in_tab(tab: &mut Tab, highlight: &HighlightQuery) {
+    let Some(ch) = &tab.chapter else { return };
+    let text = &ch.layout.text;
+    let ranges = highlight
+        .find(text)
+        .into_iter()
+        .map(|r| {
+            let start_c = text[..r.start].chars().count() as i32;
+            let end_c = start_c + text[r].chars().count() as i32;
+            (start_c, end_c)
+        })
+        .collect();
+    tab.highlight_ranges = ranges;
 }
 
 fn load_chapter(
