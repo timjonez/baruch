@@ -25,7 +25,7 @@ Licenses for the dumps (Open Scriptures BDB is CC BY 4.0) are in [`data/README.m
 
 ## What it can do
 
-**Read a chapter.** Book and chapter menus jump anywhere; type in the book popup to filter. Consecutive verses flow as prose by default, or one verse per block from the menu. Drag either edge of the text to set the column width. Commentary, the Treasury, a library article, and a note use that same width. Each chapter opens with a book-style heading, and text is set in Literata, a book serif bundled with the app so it looks the same on every machine; Henry, the Treasury, and library articles share its face and size, which Text Size in the menu (or Ctrl+−/Ctrl++) changes. Font size, column width, last position, and paragraph mode are remembered.
+**Read a chapter.** Book and chapter menus jump anywhere; type in the book popup to filter. Consecutive verses flow as prose by default, or one verse per block from the menu. Turn on **Continuous Scrolling** in the menu to read a whole book as one scroll, up into earlier chapters and down to its last; the book and chapter menus follow along as you scroll. Drag either edge of the text to set the column width. Commentary, the Treasury, a library article, and a note use that same width. Each chapter opens with a book-style heading, and text is set in Literata, a book serif bundled with the app so it looks the same on every machine; Henry, the Treasury, and library articles share its face and size, which Text Size in the menu (or Ctrl+−/Ctrl++) changes. Font size, column width, last position, paragraph mode, and continuous scrolling are remembered.
 
 **Open several passages at once.** Chapters and study views live in tabs. A new tab is a chooser, and the passage or study view you pick fills that same tab. A window has one side-by-side split: the chapter stays on the left, with one study view on the right. Opening another study view replaces the current side pane. Use **Move to tab** in the pane's header first if you want to keep it, including Search's query and results. Drag a tab out, or use Open in a window, for a second reader window.
 
@@ -47,11 +47,28 @@ Side-by-side study panes have headings; Henry and the Treasury label their
 follow control and hide duplicate navigation while following.
 The Library bar includes a dictionary picker and an introductory empty page.
 
-## Install
+## Install on Windows
 
-On Windows, download `baruch-windows-x86_64-setup.exe` from the latest [GitHub Release](https://github.com/timjonez/bible-app/releases/latest) and run it. It installs for the current user (no admin prompt), adds a Start Menu shortcut and an uninstaller, and bundles the library database. The installer is not code-signed yet, so SmartScreen may ask you to choose **More info → Run anyway**.
+Download `baruch-windows-x86_64-setup.exe` from the latest [GitHub Release](https://github.com/timjonez/bible-app/releases/latest) and run it. It installs for the current user (no admin prompt), adds a Start Menu shortcut and an uninstaller, and bundles the library database. The installer is not code-signed yet, so SmartScreen may ask you to choose **More info → Run anyway**.
 
-## Run
+## Install on Pop!_OS, Ubuntu, or Debian
+
+Download `baruch_<version>_amd64.deb` from the [latest release](https://github.com/timjonez/bible-app/releases/latest), then:
+
+```bash
+sudo apt install ./baruch_*_amd64.deb
+```
+
+Baruch then appears in the app launcher. The package installs the library archive to `/usr/share/baruch/`, which is unpacked to `~/.local/share/baruch/` on first launch. When a new version is out, **Download Update** opens the release page; install the new `.deb` the same way. Remove the app with `sudo apt remove baruch`.
+
+To build the package yourself (on Ubuntu 22.04 or Pop!_OS 22.04 if it must run on both 22.04 and 24.04):
+
+```bash
+sudo apt install build-essential pkg-config dpkg-dev libxkbcommon-dev libwayland-dev
+packaging/debian/build-deb.sh   # writes target/debian/baruch_<version>_<arch>.deb
+```
+
+## Run from source
 
 ```bash
 cargo run -p baruch
@@ -93,6 +110,6 @@ Mouse back/forward buttons also walk history. In Search, arrow keys preview a hi
 | --- | --- |
 | `~/.local/share/baruch/baruch.sqlite` | Unpacked library |
 | `~/.local/share/baruch/user.sqlite` | Bookmarks, notes, highlights |
-| `~/.config/baruch/state.toml` | Last position, font size, paragraphs |
+| `~/.config/baruch/state.toml` | Last position, font size, paragraphs, continuous scrolling |
 | `BARUCH_THEME` | Optional path to an Omarchy-style `colors.toml` |
 | `BARUCH_NO_AUTO_UPDATE` | Set to `1` to disable background update checks |

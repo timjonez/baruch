@@ -24,6 +24,9 @@ pub struct State {
     pub interlinear: bool,
     #[serde(default = "default_true")]
     pub paragraphs: bool,
+    /// Keep reading into the next chapter as the passage scrolls.
+    #[serde(default)]
+    pub continuous: bool,
     #[serde(default)]
     pub search_mode: u32,
     #[serde(default)]
@@ -54,6 +57,7 @@ impl Default for State {
             font_size: layout::DEFAULT_FONT,
             interlinear: false,
             paragraphs: true,
+            continuous: false,
             search_mode: 0,
             search_match_case: false,
             search_words: 0,
@@ -81,6 +85,7 @@ impl State {
             font_size,
             interlinear: false,
             paragraphs,
+            continuous: false,
             search_mode: 0,
             search_match_case: false,
             search_words: 0,
@@ -222,7 +227,9 @@ fn find_data_file(name: &str) -> Option<PathBuf> {
         }
         dir = current.parent().map(Path::to_path_buf);
     }
-    None
+    // Installed layout: <prefix>/bin/baruch with <prefix>/share/baruch/<name>.
+    let shared = exe.parent()?.parent()?.join("share").join(APP_DIR).join(name);
+    shared.is_file().then_some(shared)
 }
 
 fn extract_gzip(src: &Path, dest: &Path) -> io::Result<()> {
@@ -315,6 +322,7 @@ mod tests {
     fn old_state_defaults_paragraphs_on() {
         let s: State = toml::from_str("book = 1\nchapter = 1\nverse = 1\n").unwrap();
         assert!(s.paragraphs);
+        assert!(!s.continuous);
         assert!(!s.interlinear);
         assert_eq!(s.font_size, layout::DEFAULT_FONT);
         assert_eq!(s.column_width, 0);

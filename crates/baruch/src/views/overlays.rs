@@ -6,7 +6,7 @@ use crate::nav::{self, Ref, VerseRange};
 use crate::rich_text;
 use crate::shortcuts;
 use crate::state::{
-    AppState, Overlay, TskPopoverState, WordLookupState, WordSourceKind, WordSourceTab,
+    AppState, Overlay, ResourceMenu, TskPopoverState, WordLookupState, WordSourceKind, WordSourceTab,
     WsPickTarget,
 };
 use crate::theme::Palette;
@@ -229,20 +229,6 @@ pub fn render_overlay(
                 false,
             )
         }
-        Overlay::ResourceMenu {
-            label,
-            module,
-            headword,
-            pos,
-        } => {
-            let (w, h) = popup_size(s, 250.0, 155.0, 200.0, 130.0, win_size);
-            let (x, y) = anchored_pos(s, win_size, Some([pos[0], pos[1], 1.0, 1.0]), w, h);
-            let card = render_resource_menu(s, label, module, headword.clone(), w, h, palette, kit);
-            (
-                resizable_popup(card, w, h, 200.0, 130.0, win_size, true).absolute(x, y),
-                false,
-            )
-        }
         Overlay::AppMenu | Overlay::StudyMenu => {
             let menu_w = (290.0 * s.ui_scale()).max(290.0);
             let (w, h) = popup_size(s, menu_w, 536.0, 240.0, 200.0, win_size);
@@ -374,7 +360,39 @@ pub fn render_overlay(
         let sub_y = (menu_y + 135.0).clamp(46.0, (win_size.1 - sub_h - 12.0).max(46.0));
         layer = layer.child(render_library_submenu(s, sub_w, sub_h, palette, kit).absolute(sub_x, sub_y));
     }
+    if let Some(menu) = &s.resource_menu {
+        layer = layer.child(render_resource_menu_layer(s, menu, palette, kit, win_size));
+    }
     layer
+}
+
+/// A resource menu over the popover that opened it. Clicking outside closes only
+/// the menu; the popover stays open.
+fn render_resource_menu_layer(
+    s: &AppState,
+    menu: &ResourceMenu,
+    palette: &Palette,
+    kit: &Kit,
+    win_size: (f32, f32),
+) -> El {
+    let w = (220.0 * s.ui_scale()).max(220.0);
+    let h = (112.0 * s.ui_scale()).max(112.0);
+    let x = menu.pos[0].clamp(12.0, (win_size.0 - w - 12.0).max(12.0));
+    let y = menu.pos[1].clamp(12.0, (win_size.1 - h - 12.0).max(12.0));
+    let backdrop = el()
+        .key("resource-menu-backdrop")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .on_press(|s: &mut AppState| s.resource_menu = None)
+        .on_secondary_press(|s: &mut AppState, _: PointerPress, _: &mut Tx| s.resource_menu = None);
+    col()
+        .key("resource-menu-layer")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .child(backdrop)
+        .child(render_resource_menu(s, menu, w, h, palette, kit).absolute(x, y))
 }
 
 fn dialog_card(key: &str, width: f32, max_h: f32, palette: &Palette, kit: &Kit) -> El {
@@ -1156,10 +1174,18 @@ fn render_about_dialog(
 
 /// Complete main menu matching the original app: Text Size, Paragraphs, Study panes,
 /// Marks, Export Markdown, Theme, and Keyboard Shortcuts.
+/// App menu study items open their own tab, leaving the current tab (and any
+/// split in it) as it is. Closes the menu and its Library submenu.
+fn open_menu_tab(s: &mut AppState, kind: TabKind) {
+    s.close_overlay();
+    s.new_tab(kind);
+}
+
 fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit: &Kit) -> El {
     let at = s.active_ref();
     let font_size = s.config.font_size;
     let paragraphs = s.config.paragraphs;
+    let continuous = s.config.continuous;
     let is_dark = palette.dark;
 
     let menu_item_with = |key: &str, label: &str, trailing: Option<&'static rune::Icon>| {
@@ -1235,20 +1261,34 @@ fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit
             )
             .on_press(|s: &mut AppState| s.toggle_paragraphs()),
         )
+        .child(
+            menu_item_with(
+                "menu-toggle-continuous",
+                "Continuous Scrolling",
+                continuous.then_some(kit.glyph.check_small),
+            )
+            .help("Keep reading into the next chapter as you scroll")
+            .on_press(|s: &mut AppState| s.toggle_continuous()),
+        )
         .child(h_rule(palette))
         .child(
-            menu_item("study-mhc", "Matthew Henry’s Commentary")
-                .on_press(move |s: &mut AppState| s.open_beside(TabKind::Mhc { at, follow: true })),
+            menu_item("study-mhc", "Matthew Henry’s Commentary").on_press(move |s: &mut AppState| {
+                open_menu_tab(s, TabKind::Mhc { at, follow: false });
+            }),
         )
         .child(
-            menu_item("study-tsk", "Treasury of Scripture Knowledge")
-                .on_press(move |s: &mut AppState| s.open_beside(TabKind::Tsk { at, follow: true })),
+            menu_item("study-tsk", "Treasury of Scripture Knowledge").on_press(
+                move |s: &mut AppState| open_menu_tab(s, TabKind::Tsk { at, follow: false }),
+            ),
         )
         .child(menu_item("study-word-study", "Word Study").on_press(move |s: &mut AppState| {
-            s.open_beside(TabKind::WordStudy {
-                range: VerseRange::chapter(at.book, at.chapter),
-                follow: true,
-            });
+            open_menu_tab(
+                s,
+                TabKind::WordStudy {
+                    range: VerseRange::chapter(at.book, at.chapter),
+                    follow: false,
+                },
+            );
         }))
         .child(
             menu_item_with(
@@ -1268,11 +1308,11 @@ fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit
         .child(h_rule(palette))
         .child(
             menu_item("study-bookmarks", "Bookmarks")
-                .on_press(|s: &mut AppState| s.new_tab(TabKind::Bookmarks)),
+                .on_press(|s: &mut AppState| open_menu_tab(s, TabKind::Bookmarks)),
         )
         .child(
             menu_item("study-notes", "Notes")
-                .on_press(|s: &mut AppState| s.new_tab(TabKind::Notes)),
+                .on_press(|s: &mut AppState| open_menu_tab(s, TabKind::Notes)),
         )
         .child(
             menu_item("menu-export-md", "Export Marks as Markdown").on_press_tx(
@@ -1447,14 +1487,13 @@ fn render_word_lookup(
                     }
                 })
                 .on_secondary_press(move |s: &mut AppState, press: PointerPress, _: &mut Tx| {
-                    s.popover_drag = [0.0, 0.0];
-                    s.popover_size = None;
-                    s.overlay = Overlay::ResourceMenu {
+                    // Stacks on the word lookup, which keeps its place and size.
+                    s.resource_menu = Some(ResourceMenu {
                         label: res_label.clone(),
                         module: res_module.clone(),
                         headword: res_headword.clone(),
                         pos: [press.x, press.y],
-                    };
+                    });
                 })
                 .child(
                     text(src.label.clone())
@@ -1817,6 +1856,24 @@ fn render_translator_note(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// A left-aligned, full-width menu item that fills on hover. Add `on_press`.
+fn menu_row(s: &AppState, palette: &Palette, key: &str, label: &str) -> El {
+    row()
+        .key(key.to_owned())
+        .w_full()
+        .px(8.0)
+        .py(6.0)
+        .radius(6.0)
+        .center_y()
+        .hover_fill(palette.border_color())
+        .child(
+            text(label.to_owned())
+                .font(ui_text(s, 13.0, 450.0))
+                .color(palette.fg())
+                .truncate(),
+        )
+}
+
 fn render_verse_menu(
     s: &AppState,
     at: Ref,
@@ -1887,22 +1944,7 @@ fn render_verse_menu(
         );
     }
 
-    let menu_row = |key: &str, label: &str| {
-        row()
-            .key(key.to_owned())
-            .w_full()
-            .px(8.0)
-            .py(6.0)
-            .radius(6.0)
-            .center_y()
-            .hover_fill(palette.border_color())
-            .child(
-                text(label.to_owned())
-                    .font(ui_text(s, 13.0, 450.0))
-                    .color(palette.fg())
-                    .truncate(),
-            )
-    };
+    let menu_row = |key: &str, label: &str| menu_row(s, palette, key, label);
 
     let mut body = col()
         .padding(10.0)
@@ -2033,53 +2075,54 @@ fn render_cite_menu(
 
 fn render_resource_menu(
     s: &AppState,
-    label: &str,
-    module: &str,
-    headword: Option<String>,
+    menu: &ResourceMenu,
     width: f32,
     height: f32,
     palette: &Palette,
     kit: &Kit,
 ) -> El {
-    let mod_beside = module.to_string();
-    let hw_beside = headword.clone();
-    let mod_tab = module.to_string();
-    let hw_tab = headword;
+    let mod_beside = menu.module.clone();
+    let hw_beside = menu.headword.clone();
+    let mod_tab = menu.module.clone();
+    let hw_tab = menu.headword.clone();
+    // A plain title: dragging here would move the popover underneath.
     dialog_card("resource-menu", width, height, palette, kit)
         .h(height)
-        .child(draggable_header(s, label.to_owned(), palette, kit))
+        .child(
+            text(menu.label.clone())
+                .w_full()
+                .px(14.0)
+                .py(9.0)
+                .font(ui_text(s, 13.0, 600.0))
+                .color(palette.fg())
+                .truncate(),
+        )
         .child(h_rule(palette))
         .child(
             col()
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .padding(10.0)
-                .gap(6.0)
-                .child(
-                    Button::new("Open beside")
-                        .variant(ButtonVariant::Contrast)
-                        .control_size(ControlSize::Small)
-                        .on_press(move |s: &mut AppState| {
-                            s.open_beside(TabKind::Library {
-                                module: mod_beside.clone(),
-                                headword: hw_beside.clone(),
-                            });
-                        })
-                        .build(kit),
-                )
-                .child(
-                    Button::new("Open in new tab")
-                        .variant(ButtonVariant::Neutral)
-                        .control_size(ControlSize::Small)
-                        .on_press(move |s: &mut AppState| {
-                            s.new_tab(TabKind::Library {
-                                module: mod_tab.clone(),
-                                headword: hw_tab.clone(),
-                            });
-                        })
-                        .build(kit),
-                ),
+                .padding(6.0)
+                .gap(2.0)
+                .child(menu_row(s, palette, "rm-beside", "Open beside").on_press(
+                    move |s: &mut AppState| {
+                        s.close_overlay();
+                        s.open_beside(TabKind::Library {
+                            module: mod_beside.clone(),
+                            headword: hw_beside.clone(),
+                        });
+                    },
+                ))
+                .child(menu_row(s, palette, "rm-new-tab", "Open in new tab").on_press(
+                    move |s: &mut AppState| {
+                        s.close_overlay();
+                        s.new_tab(TabKind::Library {
+                            module: mod_tab.clone(),
+                            headword: hw_tab.clone(),
+                        });
+                    },
+                )),
         )
 }
 
@@ -2250,10 +2293,13 @@ fn render_library_submenu(
                     .radius(6.0)
                     .hover_fill(palette.border_color())
                     .on_press(move |s: &mut AppState| {
-                        s.open_beside(TabKind::Library {
-                            module: mod_id.clone(),
-                            headword: None,
-                        });
+                        open_menu_tab(
+                            s,
+                            TabKind::Library {
+                                module: mod_id.clone(),
+                                headword: None,
+                            },
+                        );
                     })
                     .child(
                         text(m.title.clone())

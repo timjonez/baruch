@@ -89,9 +89,39 @@ jobs:
           name: ${{ matrix.asset }}
           path: dist/*
 
+  deb:
+    name: Build .deb (Ubuntu 22.04 / Pop!_OS)
+    # Oldest supported glibc: the package then installs on Ubuntu/Pop!_OS 22.04 and newer.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config dpkg-dev libxkbcommon-dev libwayland-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: deb
+
+      - name: Build package
+        run: |
+          DEB=$(packaging/debian/build-deb.sh)
+          dpkg-deb --info "$DEB"
+          mkdir -p dist
+          mv "$DEB" dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: dist/*.deb
+
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, deb]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

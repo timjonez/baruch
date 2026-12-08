@@ -5,8 +5,8 @@
 //!   "the church" highlights that pair, not every "the".
 //! - All words / Any word, or explicit operators (AND, OR, NOT, NEAR/n): each word
 //!   highlights on its own.
-//! - Exact word needs whole-word edges; the other modes match inside words, as the
-//!   search itself does ("ear" finds hear).
+//! - Exact word, All words, and Any word need whole-word edges; Contains matches
+//!   inside words, as the search itself does ("ear" finds hear).
 
 use baruch_db::MatchMode;
 use std::ops::Range;
@@ -23,9 +23,12 @@ pub struct HighlightQuery {
 impl HighlightQuery {
     pub fn new(query: &str, mode: MatchMode, match_case: bool) -> Self {
         let mut has_operator = query.contains('"');
+        // A trailing `*` (kept on the token) is a stem that may run on, as in the
+        // search: "wor*" marks works.
         let tokens: Vec<String> = query
-            .split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-')
-            .filter(|t| !t.is_empty())
+            .split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-' && c != '*')
+            .map(|t| t.trim_start_matches('*'))
+            .filter(|t| !t.trim_end_matches('*').is_empty())
             .filter(|t| {
                 let is_op = matches!(*t, "AND" | "OR" | "NOT") || t.starts_with("NEAR");
                 has_operator |= is_op;
@@ -41,7 +44,7 @@ impl HighlightQuery {
         };
         Self {
             units,
-            whole_words: mode == MatchMode::ExactWord,
+            whole_words: mode != MatchMode::Phrase,
             match_case,
         }
     }
@@ -108,6 +111,8 @@ impl HighlightQuery {
         }
         let mut pos = i;
         for (k, tok) in unit.iter().enumerate() {
+            let stem = tok.ends_with('*');
+            let tok = tok.trim_end_matches('*');
             if k > 0 {
                 // At least one separator between phrase words.
                 let sep_start = pos;
@@ -128,7 +133,12 @@ impl HighlightQuery {
             // Inner words of a phrase end at a word edge; only the last may run on
             // in Contains mode ("the church" matches "the churches").
             let last = k + 1 == unit.len();
-            if (self.whole_words || !last) && chars.get(pos).is_some_and(|c| is_word(c.1)) {
+            if stem {
+                // Mark the whole word the stem starts.
+                while chars.get(pos).is_some_and(|c| is_word(c.1)) {
+                    pos += 1;
+                }
+            } else if (self.whole_words || !last) && chars.get(pos).is_some_and(|c| is_word(c.1)) {
                 return None;
             }
         }
@@ -187,7 +197,14 @@ mod tests {
     #[test]
     fn word_modes_and_operators_highlight_each_word() {
         let q = HighlightQuery::new("the church", MatchMode::AnyWord, false);
-        assert_eq!(hits(&q, "then the church"), ["the", "the", "church"]);
+        assert_eq!(hits(&q, "then the church"), ["the", "church"]);
+        // Whole words only: never inside father, neither, churches.
+        assert_eq!(hits(&q, "God the Father; neither the churches"), ["the", "the"]);
+        let q = HighlightQuery::new("the church", MatchMode::AllWords, false);
+        assert_eq!(hits(&q, "there the church"), ["the", "church"]);
+        // A starred stem still runs on, as the search does.
+        let q = HighlightQuery::new("faith wor*", MatchMode::AnyWord, false);
+        assert_eq!(hits(&q, "faithful works of faith"), ["works", "faith"]);
         let q = HighlightQuery::new("Holy NEAR/3 One", MatchMode::ExactWord, false);
         assert_eq!(hits(&q, "the Holy One of Israel"), ["Holy", "One"]);
     }
