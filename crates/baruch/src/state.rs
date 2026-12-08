@@ -1383,12 +1383,14 @@ impl AppState {
         if tab.search.scope == SearchScope::Kjv {
             if let Some((num, lang)) = db::parse_strongs_code(&query_text) {
                 let code = format!("{lang}{num}");
-                let total = db::strongs_occurrence_count(&db, &code).unwrap_or(0);
-                let occs = db::strongs_occurrences(&db, &code, 200).unwrap_or_default();
+                let window = strongs_window(forced_book, tab.search.book_chip, None);
+                if let Ok((occs, listed, by_book)) = db::strongs_page(&db, &code, window) {
+                    tab.search.total = by_book.iter().map(|b| b.count).sum();
+                    tab.search.strongs_total = listed as usize;
+                    tab.search.strongs_hits = occs;
+                    tab.search.by_book = by_book;
+                }
                 tab.search.strongs_code = Some(code);
-                tab.search.strongs_total = total;
-                tab.search.strongs_hits = occs;
-                tab.search.total = total as i64;
                 self.sync_search_highlights();
                 return;
             }
@@ -1486,9 +1488,6 @@ impl AppState {
         } else {
             self.current_tab_mut()
         };
-        let Some(cursor) = tab.search.cursor else {
-            return;
-        };
         let raw = tab.search.query.text.trim().to_string();
         let (query_text, forced_book) = if let Some((lhs, rhs)) = raw.split_once('/') {
             if let Some(r) = nav::parse_ref(&format!("{} 1:1", lhs.trim()), &books, cur_ref) {
@@ -1498,6 +1497,20 @@ impl AppState {
             }
         } else {
             (raw, None)
+        };
+        if let Some(code) = tab.search.strongs_code.clone() {
+            let Some(last) = tab.search.strongs_hits.last() else {
+                return;
+            };
+            let after = Some((last.book, last.chapter, last.verse));
+            let window = strongs_window(forced_book, tab.search.book_chip, after);
+            if let Ok((occs, _, _)) = db::strongs_page(&db, &code, window) {
+                tab.search.strongs_hits.extend(occs);
+            }
+            return;
+        }
+        let Some(cursor) = tab.search.cursor else {
+            return;
         };
         let Some(compiled) =
             db::compile_query_with_case(&query_text, tab.search.mode, tab.search.match_case)
@@ -2361,6 +2374,28 @@ fn query_library_hits(db: &Connection, module: &str, q: &str) -> Vec<DictHit> {
 
 /// Mark `highlight`'s matches in `tab`'s chapter as char ranges, as the layout's
 /// spans use. An empty query clears them.
+/// Verses per page of a Strong's code search.
+pub const STRONGS_PAGE: usize = 200;
+
+/// A Strong's search page: `John/G3962` limits the whole search to John, while
+/// a book chip only narrows the list (the chip row still counts every book).
+fn strongs_window(
+    forced_book: Option<u8>,
+    chip: Option<u8>,
+    after: Option<(u8, u8, u8)>,
+) -> db::StrongsWindow {
+    let (book_min, book_max) = forced_book.map_or((1, 66), |b| (b, b));
+    db::StrongsWindow {
+        book_min,
+        book_max,
+        book: chip.filter(|b| (book_min..=book_max).contains(b)),
+        chapter: None,
+        after,
+        limit: STRONGS_PAGE,
+        match_case: false,
+    }
+}
+
 fn highlight_query_in_tab(tab: &mut Tab, highlight: &HighlightQuery) {
     let Some(ch) = &tab.chapter else { return };
     let text = &ch.layout.text;
