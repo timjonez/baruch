@@ -1,7 +1,7 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: baruch
 Upstream-Contact: Tim Jones <timjonez@protonmail.com>
-Source: https://github.com/timjonez/bible-app
+Source: https://github.com/timjonez/baruch
 
 Files: *
 Copyright: Tim Jones

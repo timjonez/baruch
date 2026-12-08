@@ -77,7 +77,7 @@ Depends: ${SHLIB_DEPS:+$SHLIB_DEPS, }$RUNTIME_DEPS
 Recommends: mesa-vulkan-drivers, xdg-utils
 Section: text
 Priority: optional
-Homepage: https://github.com/timjonez/bible-app
+Homepage: https://github.com/timjonez/baruch
 Description: Offline King James Bible study app
  Baruch is a native, offline Bible study app for the King James Version.
  It bundles Matthew Henry's Commentary, the Treasury of Scripture Knowledge,
