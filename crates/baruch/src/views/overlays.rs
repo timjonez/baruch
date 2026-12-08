@@ -451,9 +451,9 @@ fn render_book_picker(
     kit: &Kit,
 ) -> El {
     let cur_book = if for_guest {
-        match s.current_tab().guest.as_deref().map(|g| &g.kind) {
-            Some(TabKind::Passage { at }) => at.book,
-            _ => s.active_ref().book,
+        match s.current_tab().guest.as_deref().and_then(|g| g.kind.at()) {
+            Some(at) => at.book,
+            None => s.active_ref().book,
         }
     } else {
         s.active_ref().book
@@ -562,8 +562,8 @@ fn render_chapter_picker(
     kit: &Kit,
 ) -> El {
     let cur_ch = if for_guest {
-        match s.current_tab().guest.as_deref().map(|g| &g.kind) {
-            Some(TabKind::Passage { at }) if at.book == book => at.chapter,
+        match s.current_tab().guest.as_deref().and_then(|g| g.kind.at()) {
+            Some(at) if at.book == book => at.chapter,
             _ => 0,
         }
     } else if s.active_ref().book == book {

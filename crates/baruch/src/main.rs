@@ -743,6 +743,47 @@ mod headless_tests {
     }
 
     #[test]
+    fn standalone_commentary_tab_navigates_with_pickers() {
+        let mut rt = make_runtime();
+        let at = Ref { book: 1, chapter: 1, verse: 1 };
+        rt.state.new_tab(TabKind::Mhc { at, follow: false });
+        rt.frame(1.0 / 60.0);
+
+        rt.click("book-picker-btn");
+        rt.frame(1.0 / 60.0);
+        rt.click("pick-book-2"); // Exodus
+        rt.frame(1.0 / 60.0);
+        rt.click("chapter-picker-btn");
+        rt.frame(1.0 / 60.0);
+        rt.click("pick-ch-2-5");
+        rt.frame(1.0 / 60.0);
+        rt.click("study-next");
+        rt.frame(1.0 / 60.0);
+        assert!(matches!(
+            rt.state.current_tab().kind,
+            TabKind::Mhc { at, follow: false } if at.book == 2 && at.chapter == 6
+        ));
+
+        // An unpinned side pane gets the same bar, level with the passage's.
+        rt.state.switch_tab(0);
+        rt.state.open_beside(TabKind::Tsk { at, follow: false });
+        let mut rt = Runtime::new(rt.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.presented("guest-header").is_none());
+        let main = rt.presented("book-picker-btn").expect("main book picker").0;
+        let side = rt.presented("book-picker-btn-guest").expect("side book picker").0;
+        assert_eq!(main[1], side[1]);
+        rt.click("book-picker-btn-guest");
+        rt.frame(1.0 / 60.0);
+        rt.click("pick-book-3"); // Leviticus
+        rt.frame(1.0 / 60.0);
+        assert!(matches!(
+            rt.state.current_tab().guest.as_deref().map(|g| &g.kind),
+            Some(TabKind::Tsk { at, follow: false }) if at.book == 3 && at.chapter == 1
+        ));
+    }
+
+    #[test]
     fn right_click_on_a_selection_highlights_only_the_selected_words() {
         let mut rt = make_runtime();
         let tab_id = rt.state.current_tab().id;
