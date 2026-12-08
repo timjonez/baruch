@@ -193,6 +193,66 @@ fn download_agent() -> ureq::Agent {
         .into()
 }
 
+const NETWORK_RETRY_DELAY: Duration = Duration::from_secs(1);
+const OFFLINE_MESSAGE: &str =
+    "Couldn't connect to GitHub. Check your internet connection or proxy settings.";
+
+/// True for failures that mean we never reached the server (offline, DNS, refused, timed out).
+fn is_connectivity_error(err: &ureq::Error) -> bool {
+    match err {
+        ureq::Error::HostNotFound | ureq::Error::ConnectionFailed | ureq::Error::Timeout(_) => true,
+        ureq::Error::Io(e) => is_connectivity_io_error(e),
+        _ => false,
+    }
+}
+
+fn is_connectivity_io_error(e: &io::Error) -> bool {
+    use io::ErrorKind::*;
+    if matches!(
+        e.kind(),
+        ConnectionRefused
+            | ConnectionReset
+            | ConnectionAborted
+            | NotConnected
+            | TimedOut
+            | NetworkUnreachable
+            | HostUnreachable
+            | NetworkDown
+            | AddrNotAvailable
+    ) {
+        return true;
+    }
+    // WSAHOST_NOT_FOUND, WSATRY_AGAIN, WSANO_DATA
+    if cfg!(windows) && matches!(e.raw_os_error(), Some(11001 | 11002 | 11004)) {
+        return true;
+    }
+    // Unix getaddrinfo failures carry no errno/kind, only a message.
+    let msg = e.to_string().to_ascii_lowercase();
+    msg.contains("failed to lookup address") || msg.contains("name or service not known")
+}
+
+/// Issue a GET, retrying once after a short pause if the server couldn't be reached.
+fn get_with_retry(
+    agent: &ureq::Agent,
+    url: &str,
+    accept: Option<&str>,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    let send = || {
+        let mut req = agent.get(url);
+        if let Some(accept) = accept {
+            req = req.header("Accept", accept);
+        }
+        req.call()
+    };
+    match send() {
+        Err(e) if is_connectivity_error(&e) => {
+            std::thread::sleep(NETWORK_RETRY_DELAY);
+            send()
+        }
+        other => other,
+    }
+}
+
 /// Parse standard `sha256sum` output (`<hex>  <filename>`) into a map of filename -> lowercase hex.
 pub fn parse_sha256sums(contents: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
@@ -301,13 +361,10 @@ pub fn check_for_update(installed_db_sha256: Option<&str>) -> Result<CheckOutcom
     let url = format!("https://api.github.com/repos/{repo}/releases/latest");
     let agent = http_agent();
 
-    let mut resp = match agent
-        .get(&url)
-        .header("Accept", "application/vnd.github+json")
-        .call()
-    {
+    let mut resp = match get_with_retry(&agent, &url, Some("application/vnd.github+json")) {
         Ok(r) => r,
         Err(ureq::Error::StatusCode(404)) => return Ok(CheckOutcome::UpToDate),
+        Err(e) if is_connectivity_error(&e) => return Err(OFFLINE_MESSAGE.into()),
         Err(e) => return Err(format!("Could not reach GitHub Releases: {e}")),
     };
 
@@ -321,7 +378,7 @@ pub fn check_for_update(installed_db_sha256: Option<&str>) -> Result<CheckOutcom
     let checksums = if let Some(sum_asset) =
         release.assets.iter().find(|a| a.name == CHECKSUMS_ASSET)
     {
-        match agent.get(&sum_asset.browser_download_url).call() {
+        match get_with_retry(&agent, &sum_asset.browser_download_url, None) {
             Ok(mut r) => r
                 .body_mut()
                 .read_to_string()
@@ -359,10 +416,13 @@ fn append_suffix(path: &Path, suffix: &str) -> PathBuf {
 }
 
 fn download_and_hash(agent: &ureq::Agent, url: &str, dest: &Path) -> Result<String, String> {
-    let mut resp = agent
-        .get(url)
-        .call()
-        .map_err(|e| format!("Download failed: {e}"))?;
+    let mut resp = get_with_retry(agent, url, None).map_err(|e| {
+        if is_connectivity_error(&e) {
+            OFFLINE_MESSAGE.to_string()
+        } else {
+            format!("Download failed: {e}")
+        }
+    })?;
     let mut reader = resp.body_mut().as_reader();
     let mut out = File::create(dest).map_err(|e| {
         if e.kind() == io::ErrorKind::PermissionDenied {
@@ -721,6 +781,22 @@ mod tests {
         assert_eq!(fs::read(&target).unwrap(), b"new-binary-payload");
         assert!(!staged.exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn connectivity_errors_are_classified() {
+        assert!(is_connectivity_error(&ureq::Error::HostNotFound));
+        assert!(is_connectivity_error(&ureq::Error::ConnectionFailed));
+        assert!(is_connectivity_error(&ureq::Error::Io(io::Error::from(
+            io::ErrorKind::ConnectionRefused
+        ))));
+        assert!(is_connectivity_error(&ureq::Error::Io(io::Error::other(
+            "failed to lookup address information: Name or service not known"
+        ))));
+        assert!(!is_connectivity_error(&ureq::Error::StatusCode(500)));
+        assert!(!is_connectivity_error(&ureq::Error::Io(io::Error::from(
+            io::ErrorKind::PermissionDenied
+        ))));
     }
 
     #[test]
