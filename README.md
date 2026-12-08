@@ -29,7 +29,7 @@ Licenses for the dumps (Open Scriptures BDB is CC BY 4.0) are in [`data/README.m
 
 **Open several passages at once.** Chapters and study views live in tabs. A new tab is a chooser, and the passage or study view you pick fills that same tab. A window has one side-by-side split: the chapter stays on the left, with one study view on the right. Opening another study view replaces the current side pane. Use **Move to tab** in the pane's header first if you want to keep it, including Search's query and results. Drag a tab out, or use Open in a window, for a second reader window.
 
-**Look a word up in place.** Click a tagged KJV word for Strong’s, then BDB or Thayer when that code is in the library, plus matching dictionary and topic articles. Sources sit on the left of the popover; the open article is on the right. See all opens Search for every KJV verse tagged with that number, so a hit can be opened beside the list or in a new tab. Scripture references in those articles are links and jump in the current passage.
+**Look a word up in place.** Click any KJV word for its dictionary and topic articles. A word that carries a Strong’s number also shows Strong’s, then BDB or Thayer when that code is in the library. Sources sit on the left of the popover; the open article is on the right. See all opens Search for every KJV verse tagged with that number, so a hit can be opened beside the list or in a new tab. Scripture references in those articles are links and jump in the current passage.
 
 **Follow cross-references and commentary.** A TSK superscript on a phrase opens its destinations: references on the left, the selected verse on the right. Right-click a verse and choose Matthew Henry when commentary starts there; Henry then opens on the right of the chapter, replacing the current side pane. Pin a split Henry or Treasury pane to follow the chapter; a standalone commentary tab walks Henry or the Treasury on its own. Bible references in Matthew Henry, the Treasury, and library articles are links, including Thayer’s roman-numeral chapters (`Mt. ii. 4`); click one to open that verse beside the study tab, or right-click for a new tab or window. Translator notes appear as a dagger on the matched phrase.
 
@@ -41,7 +41,7 @@ Licenses for the dumps (Open Scriptures BDB is CC BY 4.0) are in [`data/README.m
 
 **Follow the desktop theme.** Automatically follows the OS light/dark appearance on macOS, Windows, and Linux, with a manual Light/Dark switch in the menu. On Omarchy (or when `BARUCH_THEME` points to an Omarchy-style `colors.toml`), it loads that palette instead.
 
-**Find your way around.** Tagged words show a pointer and underline on hover.
+**Find your way around.** Words show a pointer and underline on hover.
 The menu's Keyboard Shortcuts dialog (Ctrl+?) lists reading and study controls.
 Side-by-side study panes have headings; Henry and the Treasury label their
 follow control and hide duplicate navigation while following.

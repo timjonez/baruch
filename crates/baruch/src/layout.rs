@@ -555,6 +555,7 @@ fn build_body(
         });
     }
     word_spans.sort_by_key(|w| w.span.start);
+    let word_spans = split_words(&stripped_chars, &word_spans);
     if !interlinear {
         return (stripped, italics, word_spans, Vec::new());
     }
@@ -602,6 +603,52 @@ fn build_body(
         })
         .collect();
     (out, new_italics, new_words, inserts)
+}
+
+/// One lookup target per word. A Strong's span runs from the previous tag, so
+/// "All that thou commandest" is H6680 for "commandest" alone; the other
+/// words get dictionary lookups without a Strong's number.
+fn split_words(chars: &[char], tagged: &[WordSpan]) -> Vec<WordSpan> {
+    let joins = |i: usize| {
+        matches!(chars[i], '\'' | '-')
+            && i > 0
+            && chars[i - 1].is_alphanumeric()
+            && chars.get(i + 1).is_some_and(|c| c.is_alphanumeric())
+    };
+    let mut words: Vec<WordSpan> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if !chars[i].is_alphanumeric() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && (chars[i].is_alphanumeric() || joins(i)) {
+            i += 1;
+        }
+        words.push(WordSpan {
+            span: Span {
+                start: start as i32,
+                end: i as i32,
+            },
+            lemma_span: None,
+            codes: Vec::new(),
+        });
+    }
+    for t in tagged {
+        let last = words
+            .iter_mut()
+            .rev()
+            .find(|w| w.span.start < t.span.end && w.span.end > t.span.start);
+        if let Some(w) = last {
+            for code in &t.codes {
+                if !w.codes.contains(code) {
+                    w.codes.push(code.clone());
+                }
+            }
+        }
+    }
+    words
 }
 
 fn plan_note_inserts(body: &str, notes: &[String]) -> Vec<(i32, String)> {
@@ -1720,15 +1767,17 @@ God creates heaven and earth.
             layout.text
         );
         assert!(!layout.text.contains('['));
-        assert_eq!(layout.words.len(), 1);
+        assert_eq!(layout.words.len(), 3);
+        let w = &layout.words[2];
         let hit: String = layout
             .text
             .chars()
-            .skip(layout.words[0].span.start as usize)
-            .take((layout.words[0].span.end - layout.words[0].span.start) as usize)
+            .skip(w.span.start as usize)
+            .take((w.span.end - w.span.start) as usize)
             .collect();
         assert_eq!(hit, "beginning");
-        let lemma = layout.words[0].lemma_span.unwrap();
+        assert!(layout.words[..2].iter().all(|w| w.lemma_span.is_none()));
+        let lemma = w.lemma_span.unwrap();
         let shown: String = layout
             .text
             .chars()
@@ -1767,9 +1816,9 @@ God creates heaven and earth.
             "{}",
             layout.text
         );
-        assert_eq!(layout.words.len(), 1);
-        assert_eq!(span_text(&layout.text, layout.words[0].span), "beginning");
-        let lemma = layout.words[0].lemma_span.unwrap();
+        assert_eq!(layout.words.len(), 5);
+        assert_eq!(span_text(&layout.text, layout.words[2].span), "beginning");
+        let lemma = layout.words[2].lemma_span.unwrap();
         assert!(
             span_text(&layout.text, lemma).contains("re'shiyth"),
             "{}",
@@ -2077,9 +2126,9 @@ God creates heaven and earth.
             "app layout must not insert lemmas: {}",
             layout.text
         );
-        assert_eq!(layout.words.len(), 1);
-        assert!(layout.words[0].lemma_span.is_none());
-        let span = layout.words[0].span;
+        assert_eq!(layout.words.len(), 4);
+        assert!(layout.words.iter().all(|w| w.lemma_span.is_none()));
+        let span = layout.words[2].span;
         let mid = (span.start + span.end) / 2;
         let hit = word_at_offset(&layout.words, mid).unwrap();
         assert_eq!(hit.codes, vec!["H7225".to_string()]);
@@ -2096,6 +2145,37 @@ God creates heaven and earth.
             verse_at_offset(&layout.verse_start, mid),
             Some(1),
             "word click still belongs to its verse"
+        );
+    }
+
+    #[test]
+    fn strongs_number_sits_on_the_last_word_of_its_span() {
+        let stored = "saying, All that thou commandest us, [even] their fathers' house";
+        let verses = vec![verse(1, stored, true)];
+        let words = [
+            word(1, 6, 32, "H6680"),
+            word(1, 33, 58, "H1"),
+            word(1, 59, 64, "H1004"),
+        ];
+        let layout = layout_chapter(&verses, &books(), &[], &[], &words, &[], verse_opts());
+        let shown: Vec<(String, Vec<String>)> = layout
+            .words
+            .iter()
+            .map(|w| (word_surface(&layout.text, w.span), w.codes.clone()))
+            .collect();
+        let all: Vec<&str> = shown.iter().map(|(w, _)| w.as_str()).collect();
+        assert_eq!(
+            all,
+            ["saying", "All", "that", "thou", "commandest", "us", "even", "their", "fathers", "house"]
+        );
+        let tagged: Vec<(&str, &str)> = shown
+            .iter()
+            .filter(|(_, c)| !c.is_empty())
+            .map(|(w, c)| (w.as_str(), c[0].as_str()))
+            .collect();
+        assert_eq!(
+            tagged,
+            [("commandest", "H6680"), ("fathers", "H1"), ("house", "H1004")]
         );
     }
 

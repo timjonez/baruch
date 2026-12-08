@@ -130,8 +130,8 @@ pub const SECTIONS: &[DocSection] = &[
         subtitle: "Inspect Hebrew and Greek roots, definitions, and dictionaries without leaving the verse.",
         blocks: &[
             DocBlock::Feature {
-                title: "Click any tagged word",
-                body: "Tagged KJV words underline on hover. Click one to open a floating, draggable, resizable Word Lookup popover anchored near the word.",
+                title: "Click any word",
+                body: "KJV words underline on hover. Click one to open a floating, draggable, resizable Word Lookup popover anchored near the word. Strong’s appears when the word carries a Strong’s number.",
             },
             DocBlock::Feature {
                 title: "Switch between sources",
