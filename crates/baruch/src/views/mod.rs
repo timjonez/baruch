@@ -384,7 +384,7 @@ pub fn guest_actions(guest: &Tab, compact: bool, kit: &Kit) -> El {
     if show_follow {
         actions = actions.child(
             toggle_button("Follow", following, kit)
-                .help("Keep this pane on the verse you are reading")
+                .help("Sync this pane with the current verse")
                 .on_press(|s: &mut AppState| s.toggle_follow(true))
                 .build(kit)
                 .key("guest-follow-btn"),

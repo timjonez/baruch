@@ -47,7 +47,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         key: "launch-word-study",
         title: "Word Study",
-        desc: "Frequency, keyness, and Strong’s breakdown for any range",
+        desc: "Word counts, distinctiveness, and Strong’s breakdown for any range",
         glyph: &icons::WORD_STUDY,
         action: |s| {
             let at = s.active_ref();
@@ -67,7 +67,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         key: "launch-notes",
         title: "Notes",
-        desc: "Your study notes on verses, exportable to Markdown",
+        desc: "Verse study notes, exportable to Markdown",
         glyph: &icons::NOTE,
         action: |s| s.open_in_current_or_new_tab(TabKind::Notes),
     },
@@ -93,7 +93,7 @@ pub fn render_blank_launcher(s: &AppState, palette: &Palette, kit: &Kit) -> El {
                 .color(palette.fg()),
         )
         .child(
-            text("Open a passage, a study tool, or a library resource.")
+            text("Open a passage, study tool, or reference work.")
                 .font(ui_text(s, 13.5, 400.0))
                 .color(palette.muted_color()),
         );

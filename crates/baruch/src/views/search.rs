@@ -306,9 +306,9 @@ pub fn render_search(
         }
     } else if st.hits.is_empty() {
         let msg = if st.query.text.trim().is_empty() {
-            "Type a word or phrase, Strong’s code (H430), reference (John 3:16), or book/query (John/light)."
+            "Search by word or phrase, Strong’s code (H430), reference (John 3:16), or book/query (John/light)."
         } else {
-            "No matching results."
+            "No results."
         };
         results = results.child(
             text(msg)

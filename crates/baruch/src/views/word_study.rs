@@ -374,7 +374,7 @@ fn render_detail_panel(
             .py(12.0)
             .fill(palette.header_color())
             .child(
-                text("Select a word above to see its chapter distribution, Strong’s breakdown, and highlight it in the passage.")
+                text("Select a word to highlight it in the passage and see its chapter chart and Strong’s breakdown.")
                     .w_full()
                     .wrap()
                     .font(ui_text(s, 12.5, 400.0))
@@ -403,7 +403,7 @@ fn render_detail_panel(
                 )
                 .child(
                     text(format!(
-                        "{} occurrences · {:.1} per 1,000 · {:+.1} keyness",
+                        "{} occurrences · {:.1} per 1,000 · {:+.1} distinctiveness",
                         d.row.count, d.row.per_k, d.row.keyness
                     ))
                     .font(ui_text(s, 12.0, 400.0))

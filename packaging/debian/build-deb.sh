@@ -78,13 +78,13 @@ Recommends: mesa-vulkan-drivers, xdg-utils
 Section: text
 Priority: optional
 Homepage: https://github.com/timjonez/bible-app
-Description: King James Bible reader with an offline study library
- Baruch is a native reader for the King James Bible with a local library of
- public-domain commentary, lexicons, dictionaries, and topical works:
- Matthew Henry, the Treasury of Scripture Knowledge, Strong's numbers,
- Brown-Driver-Briggs, Thayer, Webster's 1828, and more.
+Description: Offline King James Bible study app
+ Baruch is a native, offline Bible study app for the King James Version.
+ It bundles Matthew Henry's Commentary, the Treasury of Scripture Knowledge,
+ Strong's numbers, Brown-Driver-Briggs, Thayer, Webster's 1828, Bible
+ dictionaries, topical works, word study, and personal notes.
  .
- The library ships compressed in /usr/share/baruch and is unpacked to
+ The library ships compressed in /usr/share/baruch and unpacks to
  ~/.local/share/baruch on first launch.
 EOF
 

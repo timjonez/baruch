@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Baruch
-Comment=King James Bible reader with offline study library
+Comment=Offline King James Bible study app with commentary, lexicons, and notes
 Exec=baruch
 Icon=io.github.timjonez.baruch
 Terminal=false
