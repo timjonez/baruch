@@ -263,6 +263,21 @@ fn scene_new_tab_light(s: &mut AppState) {
 
 const APP_ID: &str = "io.github.timjonez.baruch";
 
+/// Desktops with floating windows, where the tab bar should replace the compositor's title
+/// bar. Tiling compositors (Hyprland, Sway, niri) draw no title bar, so they keep that.
+/// `RUNE_LINUX_FRAME=0` or `1` overrides this either way.
+#[cfg(target_os = "linux")]
+fn own_window_frame() -> bool {
+    const STACKING: &[&str] = &[
+        "gnome", "cosmic", "pop", "ubuntu", "unity", "kde", "cinnamon", "xfce", "mate", "budgie",
+    ];
+    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktops| {
+        desktops
+            .split(':')
+            .any(|d| STACKING.contains(&d.trim().to_ascii_lowercase().as_str()))
+    })
+}
+
 fn main() {
     let app_id = std::env::var("BARUCH_APP_ID")
         .or_else(|_| std::env::var("BIBLE_APP_ID"))
@@ -290,6 +305,10 @@ fn main() {
         ..AppSpec::new("Baruch", (1220.0, 820.0), AppState::init, views::view)
     })
     .on_key_capture(on_key_capture);
+    let titlebar = rune::Titlebar::new(views::HEADER_HEIGHT);
+    #[cfg(target_os = "linux")]
+    let titlebar = titlebar.own_frame(own_window_frame());
+    let app = app.titlebar(titlebar);
 
     let handle = app.handle();
     app.on_ready(move |_| {

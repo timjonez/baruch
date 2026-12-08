@@ -81,7 +81,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
 
     let win_size = cx.window_size();
-    let header = render_header_bar(s, &palette, &kit);
+    let header_h = (HEADER_HEIGHT * s.ui_scale()).round();
+    cx.titlebar_height(header_h);
+    let header = render_header_bar(s, header_h, cx.chrome_insets(), &palette, &kit);
     let body = render_workspace(s, win_size.0, &palette, &kit);
 
     let mut root = col()
@@ -166,9 +168,19 @@ fn db_error_view(err: &str, palette: &Palette, _kit: &Kit) -> El {
         )
 }
 
+/// Height of the tab bar, which doubles as the window's titlebar, before UI scaling.
+pub const HEADER_HEIGHT: f32 = 42.0;
+
 /// Unified top bar matching the original shell: tabs + '+' on the left,
-/// Search and App Menu on the right.
-fn render_header_bar(s: &AppState, palette: &Palette, kit: &Kit) -> El {
+/// Search and App Menu on the right. Where it replaces the window's titlebar, it
+/// moves the window and leaves `insets` clear for the window controls.
+fn render_header_bar(
+    s: &AppState,
+    height: f32,
+    insets: rune::ChromeInsets,
+    palette: &Palette,
+    kit: &Kit,
+) -> El {
     let mut tabs_row = row().gap(4.0).center_y();
 
     for (idx, tab) in s.tabs.iter().enumerate() {
@@ -264,11 +276,13 @@ fn render_header_bar(s: &AppState, palette: &Palette, kit: &Kit) -> El {
     row()
         .key("tab-strip")
         .w_full()
-        .h((42.0 * s.ui_scale()).round())
-        .px(10.0)
+        .h(height)
+        .pl(10.0 + insets.leading)
+        .pr(10.0 + insets.trailing)
         .center_y()
         .justify_between()
         .fill(palette.header_color())
+        .window_drag()
         .child(tabs_row)
         .child(trailing)
 }
