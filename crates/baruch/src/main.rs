@@ -403,7 +403,7 @@ mod headless_tests {
         let reel: Vec<_> = tab.reel.iter().map(|c| (c.book, c.chapter)).collect();
         assert_eq!(&reel[..2], [(43, 3), (43, 4)], "next chapter not queued: {reel:?}");
 
-        // Chapters are marked by one slim line, not the book-style opener.
+        // Chapters are marked by a small number, not the book-style opener.
         let marker = rt.presented("chapter-marker-43-4").expect("John 4 marker").0;
         assert!(marker[3] < 48.0, "marker height {}", marker[3]);
         assert!(rt.presented("chapter-heading-John-4").is_none());

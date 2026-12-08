@@ -130,7 +130,7 @@ pub fn render_passage(
                     }
                 });
             if i > 0 {
-                section = section.pt((28.0 * s.ui_scale()).round());
+                section = section.pt((20.0 * s.ui_scale()).round());
             }
             // Load the next chapter once the last one is on screen, before the reader
             // reaches its end.
@@ -153,7 +153,7 @@ pub fn render_passage(
             );
             column = column.child(
                 section
-                    .child(chapter_marker(s, book, chapter, palette))
+                    .child(chapter_marker(s, book, chapter, i == 0 || book != tab.reel[i - 1].book, palette))
                     .child(body),
             );
         }
@@ -364,19 +364,24 @@ fn chapter_heading(s: &AppState, book_name: &str, chapter: u8, in_split: bool, p
         )
 }
 
-/// Continuous reading's chapter marker: a muted "JOHN 4" between hairlines, so
-/// chapters run on like one text.
-fn chapter_marker(s: &AppState, book: u8, chapter: u8, palette: &Palette) -> El {
-    let rule = || el().w(0.0).grow(1.0).h(1.0).fill(palette.border_color());
+/// Continuous reading's chapter marker: just the chapter number in small muted
+/// type, with the book name only where a book begins, so chapters run on like one text.
+fn chapter_marker(s: &AppState, book: u8, chapter: u8, show_book: bool, palette: &Palette) -> El {
+    let label = if show_book {
+        nav::format_chapter(&s.books, book, chapter)
+    } else {
+        chapter.to_string()
+    };
     row()
         .key(format!("chapter-marker-{book}-{chapter}"))
         .w_full()
-        .gap((12.0 * s.ui_scale()).round())
-        .center_y()
-        .pb((18.0 * s.ui_scale()).round())
-        .child(rule())
-        .child(eyebrow(s, &nav::format_chapter(&s.books, book, chapter), palette))
-        .child(rule())
+        .justify_center()
+        .pb((8.0 * s.ui_scale()).round())
+        .child(
+            text(label)
+                .font(ui_text(s, 11.0, 500.0))
+                .color(palette.muted_color()),
+        )
 }
 
 /// Subtle vertical edge guide along each side of the reading column (drag to widen/narrow).
