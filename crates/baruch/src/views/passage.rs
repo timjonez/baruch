@@ -250,6 +250,9 @@ fn verse_jump(tab: &Tab, at: Ref, continuous: bool, is_guest: bool, scroll_key: 
     };
     let anchor = rich_text::verse_anchor_key(&passage_text_key(tab.id, ch), at.verse);
     let tab_id = tab.id;
+    // The reel may grow a chapter above this one, so verse 1 lands on its own section
+    // rather than the top of the scroll.
+    let section = continuous.then(|| format!("reel-{tab_id}-{}-{}", at.book, at.chapter));
     Some(
         el().key(format!("verse-jump-{tab_id}"))
             .on_layout_tx(move |s: &mut AppState, _: [f32; 4], tx: &mut Tx| {
@@ -265,7 +268,10 @@ fn verse_jump(tab: &Tab, at: Ref, continuous: bool, is_guest: bool, scroll_key: 
                     pane.show_verse_highlight(at, tx);
                 }
                 if at.verse <= 1 {
-                    tx.scroll_to_instant(scroll_key.clone(), 0.0, 0.0);
+                    match &section {
+                        Some(section) => tx.scroll_key_to(section.clone(), 0.0),
+                        None => tx.scroll_to_instant(scroll_key.clone(), 0.0, 0.0),
+                    }
                     return;
                 }
                 // Just above the line so the verse straddles it and a continuous reel
