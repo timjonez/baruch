@@ -1,4 +1,5 @@
 //! Cross-platform KJV Bible reader and study library built with Rune.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod config;
 mod docs;
