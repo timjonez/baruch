@@ -403,10 +403,12 @@ mod headless_tests {
         let reel: Vec<_> = tab.reel.iter().map(|c| (c.book, c.chapter)).collect();
         assert_eq!(&reel[..2], [(43, 3), (43, 4)], "next chapter not queued: {reel:?}");
 
-        // Chapters are marked by a small number, not the book-style opener.
-        let marker = rt.presented("chapter-marker-43-4").expect("John 4 marker").0;
-        assert!(marker[3] < 48.0, "marker height {}", marker[3]);
-        assert!(rt.presented("chapter-heading-John-4").is_none());
+        // Chapters run on with no heading between them: John 4's text starts just
+        // below the gap that opens its section.
+        let section = rt.presented(&next_key).expect("John 4 section").0;
+        let text = rt.presented(&format!("passage-text-{}-43-4-{}", tab.id, rt.state.config.paragraphs));
+        let text = text.expect("John 4 text").0;
+        assert!(text[1] - section[1] < 48.0, "gap above John 4 text {}", text[1] - section[1]);
 
         // Scroll John 4 up to the top of the pane: it becomes the passage.
         let view = rt.presented(&scroll_key).expect("reel scroll").0;
