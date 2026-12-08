@@ -172,7 +172,7 @@ impl Palette {
 
     /// Barely-there text, such as continuous reading's chapter numbers.
     pub fn faint_color(&self) -> Color {
-        parse_hex(&self.foreground, if self.dark { 0.30 } else { 0.26 })
+        parse_hex(&self.foreground, if self.dark { 0.48 } else { 0.42 })
     }
 
     pub fn column_edge_color(&self) -> Color {
