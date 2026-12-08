@@ -432,6 +432,39 @@ mod headless_tests {
     }
 
     #[test]
+    fn search_tab_highlights_the_term_in_the_passage_opened_beside() {
+        let mut rt = make_runtime();
+        rt.state.open_in_current_or_new_tab(TabKind::Search);
+        {
+            let st = &mut rt.state.current_tab_mut().search;
+            st.query = TextEdit::new("the church");
+            st.mode = baruch_db::MatchMode::ExactWord;
+        }
+        rt.state.run_search(false);
+        let guest_words = |s: &AppState| -> Vec<String> {
+            let g = s.current_tab().guest.as_deref().unwrap();
+            let text: Vec<char> = g.chapter.as_ref().unwrap().layout.text.chars().collect();
+            g.highlight_ranges
+                .iter()
+                .map(|&(a, b)| text[a as usize..b as usize].iter().collect())
+                .collect()
+        };
+
+        // Opening Matthew 18:17 from the results marks the phrase (twice) there.
+        rt.state.open_beside(TabKind::Passage { at: Ref { book: 40, chapter: 18, verse: 17 } });
+        assert_eq!(guest_words(&rt.state), ["the church", "the church"]);
+
+        // It follows the side passage to another chapter (Acts 2:47).
+        rt.state.navigate_pane(true, Ref { book: 44, chapter: 2, verse: 47 }, true);
+        assert_eq!(guest_words(&rt.state), ["the church"]);
+
+        // A new search re-marks it; clearing the query clears it.
+        rt.state.current_tab_mut().search.query = TextEdit::new("");
+        rt.state.run_search(false);
+        assert!(guest_words(&rt.state).is_empty());
+    }
+
+    #[test]
     fn typed_search_waits_for_a_pause() {
         let mut rt = make_runtime();
         rt.state.open_in_current_or_new_tab(TabKind::Search);

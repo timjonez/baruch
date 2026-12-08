@@ -689,6 +689,7 @@ impl AppState {
             }
             self.overlay = Overlay::None;
             self.ensure_active_loaded();
+            self.sync_search_highlights();
             self.persist_config();
             return;
         }
@@ -898,6 +899,7 @@ impl AppState {
         self.current_tab_mut().guest = Some(Box::new(guest));
         self.overlay = Overlay::None;
         self.ensure_active_loaded();
+        self.sync_search_highlights();
     }
 
     pub fn close_guest(&mut self) {
@@ -1019,9 +1021,7 @@ impl AppState {
         tab.search.selected = 0;
 
         if raw.is_empty() {
-            if for_guest {
-                self.sync_search_highlights();
-            }
+            self.sync_search_highlights();
             return;
         }
 
@@ -1046,9 +1046,7 @@ impl AppState {
                 tab.search.strongs_total = total;
                 tab.search.strongs_hits = occs;
                 tab.search.total = total as i64;
-                if for_guest {
-                    self.sync_search_highlights();
-                }
+                self.sync_search_highlights();
                 return;
             }
         }
@@ -1130,9 +1128,7 @@ impl AppState {
             tab.search.by_book = page.by_book;
             tab.search.cursor = Some(page.next);
         }
-        if for_guest {
-            self.sync_search_highlights();
-        }
+        self.sync_search_highlights();
     }
 
     pub fn load_more_search(&mut self, for_guest: bool) {
@@ -1184,20 +1180,25 @@ impl AppState {
         }
     }
 
-    /// Highlight active split-Search matches (Strong's code or query tokens) in the host passage.
+    /// Highlight a split view's KJV Search matches (Strong's code or query tokens)
+    /// in the passage beside it: the host passage of a side Search pane, or the
+    /// side passage of a Search tab.
     pub fn sync_search_highlights(&mut self) {
-        let search_info = self
-            .current_tab()
-            .guest
-            .as_deref()
-            .filter(|g| matches!(g.kind, TabKind::Search) && g.search.scope == SearchScope::Kjv)
-            .map(|g| (g.search.strongs_code.clone(), g.search.highlight.clone()));
-        let Some((strongs_code, highlight)) = search_info else {
-            return;
+        let tab = self.current_tab();
+        let Some(guest) = tab.guest.as_deref() else { return };
+        let (search, passage_is_guest) = match (&tab.kind, &guest.kind) {
+            (_, TabKind::Search) => (guest, false),
+            (TabKind::Search, TabKind::Passage { .. }) => (tab, true),
+            _ => return,
         };
+        if search.search.scope != SearchScope::Kjv {
+            return;
+        }
+        let strongs_code = search.search.strongs_code.clone();
+        let highlight = search.search.highlight.clone();
+        let Some(pane) = self.search_pane_mut(passage_is_guest) else { return };
         if let Some(code) = strongs_code {
-            let tab = self.current_tab_mut();
-            let Some(ch) = &tab.chapter else { return };
+            let Some(ch) = &pane.chapter else { return };
             let ranges = ch
                 .layout
                 .words
@@ -1205,30 +1206,16 @@ impl AppState {
                 .filter(|w| w.codes.iter().any(|c| c.eq_ignore_ascii_case(&code)))
                 .map(|w| (w.span.start, w.span.end))
                 .collect();
-            tab.highlight_ranges = ranges;
-        } else if !highlight.is_empty() {
-            self.highlight_query_in_passage(&highlight);
+            pane.highlight_ranges = ranges;
         } else {
-            self.current_tab_mut().highlight_ranges.clear();
+            highlight_query_in_tab(pane, &highlight);
         }
     }
 
     /// Highlight search matches inside the current passage tab's chapter layout
     /// (char ranges, as the layout's spans use).
     pub fn highlight_query_in_passage(&mut self, highlight: &HighlightQuery) {
-        let tab = self.current_tab_mut();
-        let Some(ch) = &tab.chapter else { return };
-        let text = &ch.layout.text;
-        let ranges = highlight
-            .find(text)
-            .into_iter()
-            .map(|r| {
-                let start_c = text[..r.start].chars().count() as i32;
-                let end_c = start_c + text[r].chars().count() as i32;
-                (start_c, end_c)
-            })
-            .collect();
-        tab.highlight_ranges = ranges;
+        highlight_query_in_tab(self.current_tab_mut(), highlight);
     }
 
     pub fn delete_note(&mut self, at: Ref) {
@@ -1987,6 +1974,23 @@ fn query_library_hits(db: &Connection, module: &str, q: &str) -> Vec<DictHit> {
     } else {
         Vec::new()
     }
+}
+
+/// Mark `highlight`'s matches in `tab`'s chapter as char ranges, as the layout's
+/// spans use. An empty query clears them.
+fn highlight_query_in_tab(tab: &mut Tab, highlight: &HighlightQuery) {
+    let Some(ch) = &tab.chapter else { return };
+    let text = &ch.layout.text;
+    let ranges = highlight
+        .find(text)
+        .into_iter()
+        .map(|r| {
+            let start_c = text[..r.start].chars().count() as i32;
+            let end_c = start_c + text[r].chars().count() as i32;
+            (start_c, end_c)
+        })
+        .collect();
+    tab.highlight_ranges = ranges;
 }
 
 fn load_single_tab(

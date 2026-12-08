@@ -117,10 +117,12 @@ impl MatchMode {
         }
     }
 
+    /// Contains matches inside words; the word modes match whole words, so Any
+    /// word "the" finds the, not father or then.
     pub fn word_match(self) -> WordMatch {
         match self {
-            Self::ExactWord => WordMatch::Exact,
-            _ => WordMatch::Prefix,
+            Self::Phrase => WordMatch::Prefix,
+            Self::AllWords | Self::AnyWord | Self::ExactWord => WordMatch::Exact,
         }
     }
 
@@ -250,9 +252,9 @@ pub fn match_query(input: &str) -> Option<String> {
 ///
 /// Uppercase `AND`, `OR`, `NOT`, and `NEAR/5` are operators. Lowercase
 /// "and" stays a word so a phrase like "bread and wine" still matches.
-/// Contains, all words, and any word match a token anywhere in a word (`ear`
-/// finds earth and hear). Exact word keeps whole tokens. A trailing `*` still
-/// prefixes a shorter stem in Exact word. Apostrophes break tokens, so "God's"
+/// Contains matches a token anywhere in a word (`ear` finds earth and hear).
+/// All words, any word, and exact word keep whole tokens. A trailing `*` still
+/// prefixes a shorter stem in those modes. Apostrophes break tokens, so "God's"
 /// searches God.
 pub fn compile_query(input: &str, mode: MatchMode) -> Option<CompiledQuery> {
     compile_query_with_case(input, mode, false)
@@ -2053,9 +2055,13 @@ mod tests {
         let explicit = compile_query("faith AND works", MatchMode::Phrase).unwrap();
         assert_eq!(explicit.fts, "faith* AND works*");
         let any = compile_query("faith works", MatchMode::AnyWord).unwrap();
-        assert_eq!(any.fts, "faith* OR works*");
+        assert_eq!(any.fts, "faith OR works");
+        assert!(any.substring.is_none());
         let all = compile_query("faith works", MatchMode::AllWords).unwrap();
-        assert_eq!(all.fts, "faith* AND works*");
+        assert_eq!(all.fts, "faith AND works");
+        assert!(all.substring.is_none());
+        let any_star = compile_query("faith wor*", MatchMode::AnyWord).unwrap();
+        assert_eq!(any_star.fts, "faith OR wor*");
         let prefix = compile_query("lov*", MatchMode::Phrase).unwrap();
         assert_eq!(prefix.fts, "lov*");
         assert_eq!(prefix.tokens, ["lov"]);
@@ -2089,6 +2095,8 @@ mod tests {
         assert_eq!(MatchMode::ExactWord.label(), "Exact word");
         assert_eq!(MatchMode::Phrase.word_match(), WordMatch::Prefix);
         assert_eq!(MatchMode::ExactWord.word_match(), WordMatch::Exact);
+        assert_eq!(MatchMode::AnyWord.word_match(), WordMatch::Exact);
+        assert_eq!(MatchMode::AllWords.word_match(), WordMatch::Exact);
     }
 
     #[test]
