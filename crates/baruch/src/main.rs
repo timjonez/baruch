@@ -940,6 +940,22 @@ mod headless_tests {
     }
 
     #[test]
+    fn strongs_counts_are_counted_once_per_code() {
+        let mut rt = make_runtime();
+        let Some(db) = rt.state.db.clone() else {
+            return;
+        };
+        let direct = baruch_db::strongs_occurrence_count(&db, "H430").unwrap();
+        assert!(direct > 0);
+        assert_eq!(rt.state.strongs_count("H430"), direct);
+        assert_eq!(rt.state.strongs_counts.get("H430"), Some(&direct));
+        // Case and padding reuse the same entry instead of scanning again.
+        rt.state.strongs_counts.insert("H430".into(), direct + 1);
+        assert_eq!(rt.state.strongs_count(" h430 "), direct + 1);
+        assert_eq!(rt.state.strongs_counts.len(), 1);
+    }
+
+    #[test]
     fn word_lookup_shows_strongs_only_on_the_tagged_word() {
         let mut rt = make_runtime();
         if rt.state.db.is_none() {

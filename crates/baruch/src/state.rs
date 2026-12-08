@@ -401,6 +401,9 @@ pub struct AppState {
     pub window_height: f32,
     pub update_status: UpdateStatus,
     pub app_handle: Option<rune::AppHandle<AppState>>,
+    /// Verses per Strong's code, keyed by the uppercased code. Counting scans
+    /// every tagged word in the Bible, so each code is counted once.
+    pub strongs_counts: HashMap<String, usize>,
 }
 
 impl AppState {
@@ -480,10 +483,25 @@ impl AppState {
             window_height: 840.0,
             update_status: UpdateStatus::Idle,
             app_handle: None,
+            strongs_counts: HashMap::new(),
         };
         app.reload_marks_lists();
         app.ensure_active_loaded();
         app
+    }
+
+    /// Unique KJV verses tagged with `code`, counted once per code.
+    pub fn strongs_count(&mut self, code: &str) -> usize {
+        let key = code.trim().to_ascii_uppercase();
+        if let Some(&n) = self.strongs_counts.get(&key) {
+            return n;
+        }
+        let Some(db) = self.db.as_deref() else { return 0 };
+        let Ok(n) = db::strongs_occurrence_count(db, &key) else {
+            return 0;
+        };
+        self.strongs_counts.insert(key, n);
+        n
     }
 
     pub fn check_for_updates(&mut self) {
@@ -1617,7 +1635,7 @@ impl AppState {
         let Ok(Some(def)) = db::lookup_strongs(&db, code) else {
             return;
         };
-        let count = db::strongs_occurrence_count(&db, code).unwrap_or(0);
+        let count = self.strongs_count(code);
         let defs = vec![def];
         let lexicons = db::lookup_lexicons_for_defs(&db, &defs).unwrap_or_default();
 
@@ -1673,7 +1691,7 @@ impl AppState {
         let mut counts = Vec::new();
         for code in &codes {
             if let Ok(Some(def)) = db::lookup_strongs(&db, code) {
-                let count = db::strongs_occurrence_count(&db, code).unwrap_or(0);
+                let count = self.strongs_count(code);
                 defs.push(def);
                 counts.push(count);
             }
