@@ -25,14 +25,13 @@ use rune::{App, AppSpec, Key, KeyEvent, Tx};
 use state::{AppState, Overlay};
 use workspace::TabKind;
 
-/// App poll hook: runs debounced searches once typing pauses, re-arming the wake
-/// while one is still pending.
-fn poll_searches(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
+/// Run debounced searches and fade the arrival highlight after a verse jump.
+fn poll_app(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let (ran, next) = s.run_due_searches(clock);
     if let Some(wait) = next {
         tx.wake_after(std::time::Duration::from_secs_f64(wait));
     }
-    ran
+    s.update_verse_highlights(clock, tx) || ran
 }
 
 fn on_key_capture(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -307,7 +306,7 @@ fn main() {
             ("new-tab", scene_new_tab),
             ("new-tab-light", scene_new_tab_light),
         ],
-        poll: Some(poll_searches),
+        poll: Some(poll_app),
         ..AppSpec::new("Baruch", (1220.0, 820.0), AppState::init, views::view)
     })
     .on_key_capture(on_key_capture);
@@ -417,6 +416,7 @@ mod headless_tests {
 
         assert_eq!(rt.state.active_ref().book, 43);
         assert_eq!(rt.state.active_ref().chapter, 4);
+        assert!(rt.state.current_tab().verse_highlight.is_none());
     }
 
     #[test]
@@ -434,7 +434,14 @@ mod headless_tests {
             let tab = rt.state.current_tab();
             let ch = tab.chapter.as_ref().unwrap();
             let text_key = format!("passage-text-{id}-{}-{}-{}", ch.book, ch.chapter, ch.paragraphs);
-            let (_, y) = rt.find(&rich_text::verse_anchor_key(&text_key, tab.kind.at().unwrap().verse)).expect("verse anchor");
+            let verse = tab.kind.at().unwrap().verse;
+            let (_, y) = rt
+                .find(&rich_text::verse_anchor_key(&text_key, verse))
+                .expect("verse anchor");
+            assert!(
+                rt.find(&rich_text::verse_highlight_key(&text_key, verse))
+                    .is_some()
+            );
             y - rt.presented(scroll_key).expect("passage scroll").0[1]
         };
         let near_line = |rt: &Runtime<AppState>, y: f32, scroll_key: &str| {
@@ -448,7 +455,7 @@ mod headless_tests {
         // Opening John 3:16 lands verse 16, not the top of the chapter.
         let y = verse_y(&rt, &key);
         near_line(&rt, y, &key);
-        assert!(rt.state.current_tab().scroll_to_verse.is_none());
+        assert!(rt.state.current_tab().verse_jump.is_none());
 
         // Another chapter opens on its verse, and a reference back up the same chapter
         // scrolls back to it.
@@ -478,11 +485,59 @@ mod headless_tests {
     }
 
     #[test]
+    fn clicking_a_search_verse_highlights_it_beside_the_results_then_fades() {
+        fn guest(s: &AppState) -> &state::Tab {
+            s.current_tab().guest.as_deref().expect("side passage")
+        }
+
+        let mut rt = make_runtime();
+        rt.state.persist = false;
+        rt.poll = Some(poll_app);
+        rt.update(|s, _| s.open_search_with_query("created", false));
+        rt.frame(1.0 / 60.0);
+        let id = rt.state.current_tab().id;
+        rt.click(&format!("search-hit-{id}-0"));
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+
+        let at = Ref {
+            book: 1,
+            chapter: 1,
+            verse: 1,
+        };
+        let pane = guest(&rt.state);
+        assert_eq!(pane.verse_highlight.as_ref().unwrap().at, at);
+        assert!(rt.state.current_tab().verse_highlight.is_none());
+        let text_key = format!("passage-text-{}-1-1-{}", pane.id, rt.state.config.paragraphs);
+        let wash = rich_text::verse_highlight_key(&text_key, 1);
+        let anchor = rich_text::verse_anchor_key(&text_key, 1);
+        assert!(rt.find(&wash).is_some());
+        let matches = pane.highlight_ranges.clone();
+        assert!(!matches.is_empty());
+
+        rt.frame(1.0);
+        assert_eq!(
+            guest(&rt.state).verse_highlight.as_ref().unwrap().strength,
+            1.0
+        );
+        let landed = rt.find(&anchor).expect("verse 1 anchor after the jump");
+        rt.frame(0.8);
+        let strength = guest(&rt.state).verse_highlight.as_ref().unwrap().strength;
+        assert!(strength > 0.0 && strength < 1.0);
+        rt.frame(0.4);
+        assert!(guest(&rt.state).verse_highlight.is_none());
+        assert!(rt.find(&wash).is_none());
+        assert_eq!(rt.find(&anchor), Some(landed));
+        assert_eq!(guest(&rt.state).highlight_ranges, matches);
+    }
+
+    #[test]
     fn continuous_scrolling_reads_on_both_ways() {
         let mut rt = make_runtime();
         rt.state.persist = false;
         // Read on from the top of John 3 rather than from verse 16.
-        rt.state.current_tab_mut().scroll_to_verse = None;
+        rt.state.current_tab_mut().verse_jump = None;
         rt.update(|s, _| s.toggle_continuous());
         for _ in 0..4 {
             rt.frame(1.0 / 60.0);

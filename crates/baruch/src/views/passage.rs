@@ -155,7 +155,7 @@ pub fn render_passage(
             }
             let body = chapter_body(
                 s,
-                tab.id,
+                tab,
                 ch,
                 if active { at.verse } else { 0 },
                 active.then_some(open_word_idx).flatten(),
@@ -175,7 +175,7 @@ pub fn render_passage(
             .child(chapter_heading(s, &book_name, at.chapter, in_split, palette))
             .child(chapter_body(
                 s,
-                tab.id,
+                tab,
                 ch,
                 at.verse,
                 open_word_idx,
@@ -241,7 +241,7 @@ pub fn render_passage(
 /// size): verse 1 opens at the top of the chapter, any other verse lands on the
 /// reading line.
 fn verse_jump(tab: &Tab, at: Ref, continuous: bool, is_guest: bool, scroll_key: String) -> Option<El> {
-    tab.scroll_to_verse?;
+    let jump = tab.verse_jump.filter(|jump| jump.at == at)?;
     let shown = |c: &&ChapterCache| (c.book, c.chapter) == (at.book, at.chapter);
     let ch = if continuous {
         tab.reel.iter().find(shown)?
@@ -253,20 +253,24 @@ fn verse_jump(tab: &Tab, at: Ref, continuous: bool, is_guest: bool, scroll_key: 
     Some(
         el().key(format!("verse-jump-{tab_id}"))
             .on_layout_tx(move |s: &mut AppState, _: [f32; 4], tx: &mut Tx| {
-                let verse = s
+                let Some(pane) = s
                     .pane_mut(is_guest)
-                    .filter(|p| p.id == tab_id)
-                    .and_then(|p| p.scroll_to_verse.take().map(|v| (v, p.reel_view[1])));
-                let Some((verse, height)) = verse else {
+                    .filter(|p| p.id == tab_id && p.verse_jump == Some(jump))
+                else {
                     tx.live_only();
                     return;
                 };
-                if verse <= 1 {
+                pane.verse_jump = None;
+                if jump.highlight {
+                    pane.show_verse_highlight(at, tx);
+                }
+                if at.verse <= 1 {
                     tx.scroll_to_instant(scroll_key.clone(), 0.0, 0.0);
                     return;
                 }
                 // Just above the line so the verse straddles it and a continuous reel
                 // keeps reading this chapter.
+                let height = pane.reel_view[1];
                 let line = if height > 0.0 { reading_line(height) - 12.0 } else { 48.0 };
                 tx.scroll_key_to(anchor.clone(), line.max(0.0));
             }),
@@ -280,7 +284,7 @@ fn verse_jump(tab: &Tab, at: Ref, continuous: bool, is_guest: bool, scroll_key: 
 #[allow(clippy::too_many_arguments)]
 fn chapter_body(
     s: &AppState,
-    tab_id: u64,
+    tab: &Tab,
     ch: &ChapterCache,
     current_verse: u8,
     open_word_idx: Option<usize>,
@@ -295,8 +299,13 @@ fn chapter_body(
             s.enter_reel_chapter(is_guest, book, chapter);
         }
     };
+    let verse_highlight = tab
+        .verse_highlight
+        .as_ref()
+        .filter(|cue| (cue.at.book, cue.at.chapter) == (ch.book, ch.chapter))
+        .map(|cue| (cue.at.verse, palette.verse_highlight_bg(cue.strength)));
     rich_text::render_chapter_text(
-        &passage_text_key(tab_id, ch),
+        &passage_text_key(tab.id, ch),
         &ch.layout,
         s.config.font_size,
         palette,
@@ -304,6 +313,7 @@ fn chapter_body(
         &ch.marks,
         open_word_idx,
         highlight_ranges,
+        verse_highlight,
         move |s: &mut AppState, link_id: &str, tx: &mut Tx| {
             enter(s);
             handle_chapter_link(s, link_id, tx.link_rect());

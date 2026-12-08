@@ -13,10 +13,11 @@ use baruch_db::{
     DictModule, LibraryHit, MatchMode, Occurrence, SearchCursor, SearchScope, StrongDef, Verse,
     VerseFilter, WordGroup, WordOpts, WordRow, WordStats, WordTarget,
 };
-use rune::TextEdit;
+use rune::{TextEdit, Tx};
 use rusqlite::Connection;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 pub const MHC_MODULE: &str = "MHC";
 pub const TSK_MODULE: &str = "TSK";
@@ -71,7 +72,7 @@ pub struct SearchState {
 }
 
 /// Pause after the last keystroke before a typed search runs.
-pub const SEARCH_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(300);
+pub const SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
 
 impl Default for SearchState {
     fn default() -> Self {
@@ -172,6 +173,21 @@ pub enum WsPickTarget {
     ToVerse,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct VerseJump {
+    pub at: Ref,
+    pub highlight: bool,
+}
+
+const VERSE_HIGHLIGHT_HOLD: Duration = Duration::from_millis(1500);
+const VERSE_HIGHLIGHT_FADE: Duration = Duration::from_millis(500);
+
+pub struct VerseHighlight {
+    pub at: Ref,
+    pub strength: f32,
+    fade_at: f64,
+}
+
 pub struct Tab {
     pub id: u64,
     pub kind: TabKind,
@@ -186,8 +202,10 @@ pub struct Tab {
     /// Window top and height of the passage's scroll viewport, for finding which reel
     /// chapter is being read and where a jump lands its verse.
     pub reel_view: [f32; 2],
-    /// Verse a navigation is waiting to scroll the passage to once its text is shown.
-    pub scroll_to_verse: Option<u8>,
+    /// Navigation waiting for its passage text to be laid out.
+    pub verse_jump: Option<VerseJump>,
+    /// Brief arrival cue, independent of search matches and saved highlights.
+    pub verse_highlight: Option<VerseHighlight>,
     pub mhc: StudyCache,
     pub tsk: StudyCache,
     pub search: SearchState,
@@ -202,8 +220,11 @@ pub struct Tab {
 impl Tab {
     pub fn new(id: u64, kind: TabKind) -> Self {
         let history = History::new(kind.clone());
-        let scroll_to_verse = match &kind {
-            TabKind::Passage { at } => Some(at.verse),
+        let verse_jump = match &kind {
+            TabKind::Passage { at } => Some(VerseJump {
+                at: *at,
+                highlight: true,
+            }),
             _ => None,
         };
         Self {
@@ -215,7 +236,8 @@ impl Tab {
             reel: Vec::new(),
             reel_gen: 0,
             reel_view: [0.0, 0.0],
-            scroll_to_verse,
+            verse_jump,
+            verse_highlight: None,
             mhc: StudyCache::default(),
             tsk: StudyCache::default(),
             search: SearchState::default(),
@@ -225,6 +247,40 @@ impl Tab {
             highlight_ranges: Vec::new(),
             launch_ref: None,
         }
+    }
+
+    fn queue_verse_jump(&mut self, at: Ref, highlight: bool) {
+        self.verse_jump = Some(VerseJump { at, highlight });
+        self.verse_highlight = None;
+    }
+
+    pub fn show_verse_highlight(&mut self, at: Ref, tx: &mut Tx) {
+        self.verse_highlight = Some(VerseHighlight {
+            at,
+            strength: 1.0,
+            fade_at: tx.clock() + VERSE_HIGHLIGHT_HOLD.as_secs_f64(),
+        });
+        tx.wake_after(VERSE_HIGHLIGHT_HOLD);
+    }
+
+    fn update_verse_highlight(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let Some(cue) = &mut self.verse_highlight else {
+            return false;
+        };
+        let elapsed = now - cue.fade_at;
+        if elapsed < 0.0 {
+            tx.wake_after(Duration::from_secs_f64(-elapsed));
+            return false;
+        }
+        let strength = (1.0 - elapsed / VERSE_HIGHLIGHT_FADE.as_secs_f64()) as f32;
+        if strength <= 0.0 {
+            self.verse_highlight = None;
+            return true;
+        }
+        tx.wake_after(Duration::ZERO);
+        let changed = cue.strength != strength;
+        cue.strength = strength;
+        changed
     }
 
     pub fn title(&self, books: &[Book]) -> String {
@@ -439,6 +495,7 @@ impl AppState {
             verse: cfg.verse.max(1),
         };
         let mut first_tab = Tab::new(1, TabKind::Passage { at: initial_ref });
+        first_tab.queue_verse_jump(initial_ref, false);
         if let Some(m) = dict_modules.first() {
             first_tab.library.module = m.id.clone();
         }
@@ -637,7 +694,7 @@ impl AppState {
             self.current_tab_mut().launch_ref = Some(at);
             self.close_overlay();
         } else {
-            self.navigate_pane(is_guest, at, true);
+            self.navigate_pane_with_highlight(is_guest, at, true, false);
         }
     }
 
@@ -645,7 +702,7 @@ impl AppState {
     pub fn open_launch_ref(&mut self) {
         let at = self.active_ref();
         self.current_tab_mut().launch_ref = None;
-        self.navigate_to(at, true);
+        self.navigate_pane_with_highlight(false, at, true, false);
     }
 
     pub fn persist_config(&mut self) {
@@ -756,6 +813,16 @@ impl AppState {
         } else {
             Some(tab)
         }
+    }
+
+    pub fn update_verse_highlights(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let tab = self.current_tab_mut();
+        let main_changed = tab.update_verse_highlight(now, tx);
+        let guest_changed = tab
+            .guest
+            .as_deref_mut()
+            .is_some_and(|guest| guest.update_verse_highlight(now, tx));
+        main_changed || guest_changed
     }
 
     /// Continuous reading: add the chapter after the reel's last one (`forward`) or
@@ -879,6 +946,16 @@ impl AppState {
     }
 
     pub fn navigate_pane(&mut self, is_guest: bool, at: Ref, push_history: bool) {
+        self.navigate_pane_with_highlight(is_guest, at, push_history, true);
+    }
+
+    fn navigate_pane_with_highlight(
+        &mut self,
+        is_guest: bool,
+        at: Ref,
+        push_history: bool,
+        highlight: bool,
+    ) {
         let at = self.clamp_ref(at);
         if is_guest {
             if let Some(guest) = self.current_tab_mut().guest.as_deref_mut() {
@@ -902,7 +979,7 @@ impl AppState {
                     }
                 }
                 if matches!(guest.kind, TabKind::Passage { .. }) {
-                    guest.scroll_to_verse = Some(at.verse);
+                    guest.queue_verse_jump(at, highlight);
                 }
             }
             self.overlay = Overlay::None;
@@ -937,7 +1014,7 @@ impl AppState {
             }
         }
         if matches!(tab.kind, TabKind::Passage { .. }) {
-            tab.scroll_to_verse = Some(at.verse);
+            tab.queue_verse_jump(at, highlight);
         }
         self.sync_followers(at);
         self.overlay = Overlay::None;
@@ -978,7 +1055,7 @@ impl AppState {
             nav::prev_chapter(&db, &self.books, at).ok()
         };
         if let Some(target) = next {
-            self.navigate_pane(is_guest, target, true);
+            self.navigate_pane_with_highlight(is_guest, target, true, false);
         }
     }
 
@@ -1020,7 +1097,7 @@ impl AppState {
 
     fn restore_history_kind(&mut self, is_guest: bool, kind: TabKind) {
         if let TabKind::Passage { at } = kind {
-            self.navigate_pane(is_guest, at, false);
+            self.navigate_pane_with_highlight(is_guest, at, false, false);
             return;
         }
         if is_guest {
