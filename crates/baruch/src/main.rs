@@ -445,6 +445,9 @@ mod headless_tests {
         }
         assert_eq!(rt.state.active_ref().chapter, 2);
         assert_eq!(chapters(&rt)[0], 1, "John 1 not queued above");
+        // It stops at the start of the book rather than running back into Luke.
+        assert!(!rt.state.extend_reel(false, false));
+        assert!(rt.state.current_tab().reel.iter().all(|c| c.book == 43));
 
         // A jump starts the reel over at the chosen chapter; Genesis 1 has nothing above.
         rt.state.navigate_to(Ref { book: 1, chapter: 1, verse: 1 }, true);
@@ -452,6 +455,10 @@ mod headless_tests {
             rt.state.current_tab().reel.iter().map(|c| (c.book, c.chapter)).collect();
         assert_eq!(reel, [(1, 1)]);
         assert!(!rt.state.extend_reel(false, false));
+
+        // And at the end of the book rather than running on into Acts.
+        rt.state.navigate_to(Ref { book: 43, chapter: 21, verse: 1 }, true);
+        assert!(!rt.state.extend_reel(false, true));
 
         // Off again, the passage is a single chapter.
         rt.state.toggle_continuous();

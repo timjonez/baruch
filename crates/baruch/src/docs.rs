@@ -89,7 +89,7 @@ pub const SECTIONS: &[DocSection] = &[
             },
             DocBlock::Feature {
                 title: "Continuous scrolling",
-                body: "Turn on Continuous Scrolling in the main menu to keep reading past the end of a chapter: the next one follows on, and the book and chapter menus, tab title, and following study panes change as you scroll into it.",
+                body: "Turn on Continuous Scrolling in the main menu to read a whole book as one scroll. Earlier chapters load above and later ones below, from the book's first chapter to its last. The book and chapter menus, tab title, and following study panes change as you scroll from one chapter to the next.",
             },
             DocBlock::Feature {
                 title: "Paragraphs, text size & column width",

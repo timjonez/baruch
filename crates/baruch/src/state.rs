@@ -708,7 +708,7 @@ impl AppState {
     }
 
     /// Continuous reading: add the chapter after the reel's last one (`forward`) or
-    /// before its first, unless the reel already reaches Revelation 22 or Genesis 1.
+    /// before its first, unless the reel already reaches that end of its book.
     /// Returns whether a chapter was added.
     pub fn extend_reel(&mut self, is_guest: bool, forward: bool) -> bool {
         let Some(db) = self.db.clone() else { return false };
@@ -732,7 +732,8 @@ impl AppState {
             nav::prev_chapter(&db, &books, end)
         };
         let Ok(to) = step else { return false };
-        if (to.book, to.chapter) == (end.book, end.chapter) {
+        // The reel stays within one book.
+        if to.book != end.book || to.chapter == end.chapter {
             return false;
         }
         let ch = load_chapter(&db, user_db.as_deref(), &books, opts, to.book, to.chapter);

@@ -162,10 +162,9 @@ pub fn render_passage(
                 Some((is_guest, book, chapter)),
                 palette,
             );
-            let show_book = i == 0 || book != tab.reel[i - 1].book;
             column = column.child(
                 section
-                    .child(chapter_marker(s, book, chapter, show_book, palette))
+                    .child(chapter_marker(s, book, chapter, i == 0, palette))
                     .child(body),
             );
         }
@@ -377,7 +376,7 @@ fn chapter_heading(s: &AppState, book_name: &str, chapter: u8, in_split: bool, p
 }
 
 /// Continuous reading's chapter marker: the chapter number in small, faint type,
-/// with the book name only where a book begins, so chapters run on like one text.
+/// with the book name on the topmost one, so chapters run on like one text.
 fn chapter_marker(s: &AppState, book: u8, chapter: u8, show_book: bool, palette: &Palette) -> El {
     let label = if show_book {
         nav::format_chapter(&s.books, book, chapter)
