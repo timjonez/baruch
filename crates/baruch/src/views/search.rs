@@ -454,7 +454,12 @@ fn occurrence_tokens(occ: &db::Occurrence) -> Vec<String> {
         let e = (sp.end() as usize).min(chars.len());
         if e > s {
             let raw: String = chars[s..e].iter().collect();
-            let clean = raw.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-');
+            // The number belongs to the last word of its span.
+            let clean = raw
+                .split(|c: char| !c.is_alphanumeric() && c != '\'' && c != '-')
+                .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+                .rfind(|w| !w.is_empty())
+                .unwrap_or_default();
             if !clean.is_empty() && !out.iter().any(|t: &String| t.eq_ignore_ascii_case(clean)) {
                 out.push(clean.to_string());
             }

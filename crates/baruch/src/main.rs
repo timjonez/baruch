@@ -223,7 +223,13 @@ fn scene_word_study(s: &mut AppState) {
 fn scene_word_lookup(s: &mut AppState) {
     s.persist = false;
     scene_light(s);
-    s.open_word_lookup(14, Some([440.0, 195.0, 52.0, 22.0]));
+    let loved = s.reading_pane().chapter.as_ref().and_then(|ch| {
+        ch.layout
+            .words
+            .iter()
+            .position(|w| layout::word_surface(&ch.layout.text, w.span) == "loved")
+    });
+    s.open_word_lookup(loved.unwrap_or(0), Some([440.0, 195.0, 52.0, 22.0]));
 }
 
 fn scene_shortcuts(s: &mut AppState) {
@@ -931,6 +937,36 @@ mod headless_tests {
         let mut rt3 = Runtime::new(rt2.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
         rt3.frame(0.0);
         assert!(rt3.presented("tsk-popover").is_some());
+    }
+
+    #[test]
+    fn word_lookup_shows_strongs_only_on_the_tagged_word() {
+        let mut rt = make_runtime();
+        if rt.state.db.is_none() {
+            return;
+        }
+        rt.state.navigate_to(Ref { book: 6, chapter: 1, verse: 16 }, false);
+        let mut lookup = |word: &str| {
+            let ch = rt.state.reading_pane().chapter.as_ref().unwrap();
+            let verse_16 = ch.layout.verse_body.iter().find(|(v, _)| *v == 16).unwrap().1;
+            let idx = ch
+                .layout
+                .words
+                .iter()
+                .position(|w| w.span.start >= verse_16 && layout::word_surface(&ch.layout.text, w.span) == word)
+                .unwrap();
+            rt.state.close_overlay();
+            rt.state.open_word_lookup(idx, None);
+            match &rt.state.overlay {
+                state::Overlay::WordLookup(wl) => {
+                    assert_eq!(wl.word, word);
+                    wl.sources.iter().map(|src| src.id.clone()).collect::<Vec<_>>()
+                }
+                _ => panic!("no word lookup for {word}"),
+            }
+        };
+        assert_eq!(lookup("commandest").first().map(String::as_str), Some("strongs"));
+        assert!(!lookup("All").iter().any(|id| id == "strongs"));
     }
 
     #[test]
