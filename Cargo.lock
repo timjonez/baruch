@@ -427,7 +427,7 @@ dependencies = [
 
 [[package]]
 name = "baruch"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "baruch-db",
  "dirs",
@@ -445,7 +445,7 @@ dependencies = [
 
 [[package]]
 name = "baruch-db"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rusqlite",
  "thiserror 2.0.21",
