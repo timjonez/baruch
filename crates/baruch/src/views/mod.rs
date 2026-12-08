@@ -460,7 +460,11 @@ fn render_update_banner(s: &AppState, palette: &Palette, kit: &Kit) -> El {
             let rel_clone = rel.clone();
             actions = actions
                 .child(
-                    Button::new("Update & Restart")
+                    Button::new(if updater::PACKAGED {
+                        "Download Update"
+                    } else {
+                        "Update & Restart"
+                    })
                         .variant(ButtonVariant::Contrast)
                         .control_size(ControlSize::Small)
                         .on_press(move |s: &mut AppState| s.start_install_update(rel_clone.clone()))
