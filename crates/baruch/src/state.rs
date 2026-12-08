@@ -15,6 +15,7 @@ use baruch_db::{
 };
 use rune::{TextEdit, Tx};
 use rusqlite::Connection;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
@@ -73,6 +74,9 @@ pub struct SearchState {
 
 /// Pause after the last keystroke before a typed search runs.
 pub const SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
+
+/// Windows narrower than this, in logical pixels, open "beside" views as tabs.
+pub const NARROW_WINDOW_PX: f32 = 720.0;
 
 impl Default for SearchState {
     fn default() -> Self {
@@ -453,7 +457,8 @@ pub struct AppState {
     pub toast: Option<String>,
     pub bookmarks_cache: Vec<Bookmark>,
     pub notes_cache: Vec<Note>,
-    pub window_width: f32,
+    /// Logical width of the main window, recorded by each view build.
+    pub window_width: Cell<f32>,
     pub window_height: f32,
     pub update_status: UpdateStatus,
     pub app_handle: Option<rune::AppHandle<AppState>>,
@@ -536,7 +541,7 @@ impl AppState {
             toast: None,
             bookmarks_cache: Vec::new(),
             notes_cache: Vec::new(),
-            window_width: 1280.0,
+            window_width: Cell::new(1280.0),
             window_height: 840.0,
             update_status: UpdateStatus::Idle,
             app_handle: None,
@@ -1187,7 +1192,24 @@ impl AppState {
         }
     }
 
-    /// Open a study view (or passage) in the side-by-side right pane of the current tab.
+    /// Too narrow for two panes side by side; "beside" opens a tab instead.
+    pub fn is_narrow(&self) -> bool {
+        self.window_width.get() < NARROW_WINDOW_PX
+    }
+
+    /// The view [`AppState::open_beside`] just opened: the side pane, or the
+    /// new tab in a narrow window.
+    fn opened_beside_mut(&mut self) -> &mut Tab {
+        let tab = self.current_tab_mut();
+        if tab.guest.is_some() {
+            tab.guest.as_deref_mut().unwrap()
+        } else {
+            tab
+        }
+    }
+
+    /// Open a study view (or passage) in the side-by-side right pane of the current
+    /// tab, or in a new tab when the window is too narrow to split.
     pub fn open_beside(&mut self, kind: TabKind) {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
@@ -1204,7 +1226,12 @@ impl AppState {
             _ => MatchMode::Phrase,
         };
         guest.search.match_case = self.config.search_match_case;
-        self.current_tab_mut().guest = Some(Box::new(guest));
+        if self.is_narrow() {
+            self.tabs.push(guest);
+            self.active_tab = self.tabs.len() - 1;
+        } else {
+            self.current_tab_mut().guest = Some(Box::new(guest));
+        }
         self.overlay = Overlay::None;
         self.ensure_active_loaded();
         self.sync_search_highlights();
@@ -1227,7 +1254,11 @@ impl AppState {
     }
 
     pub fn open_search_with_query(&mut self, query: &str, beside: bool) {
-        if beside && !self.current_tab().kind.is_blank() && !self.current_tab().kind.is_search() {
+        if beside
+            && !self.is_narrow()
+            && !self.current_tab().kind.is_blank()
+            && !self.current_tab().kind.is_search()
+        {
             let already_search = matches!(
                 self.current_tab().guest.as_deref().map(|g| &g.kind),
                 Some(TabKind::Search)
@@ -2016,10 +2047,9 @@ impl AppState {
             .and_then(|udb| user_db::get_note(udb, at).ok().flatten())
             .unwrap_or_default();
         self.open_beside(TabKind::Note { at });
-        if let Some(g) = &mut self.current_tab_mut().guest {
-            g.note_editor = TextEdit::new(existing);
-            g.note_editor.focused = true;
-        }
+        let note = self.opened_beside_mut();
+        note.note_editor = TextEdit::new(existing);
+        note.note_editor.focused = true;
     }
 
     pub fn save_active_note(&mut self, for_guest: bool) {

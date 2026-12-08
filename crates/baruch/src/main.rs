@@ -864,6 +864,35 @@ mod headless_tests {
     }
 
     #[test]
+    fn narrow_window_opens_beside_views_as_tabs() {
+        let rt = make_runtime();
+        let mut rt = Runtime::new(rt.state, views::view, (600.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.state.is_narrow());
+
+        let at = rt.state.active_ref();
+        rt.state.open_beside(TabKind::Mhc { at, follow: true });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.tabs.len(), 2);
+        assert!(rt.state.current_tab().kind.is_mhc());
+        assert!(rt.state.tabs.iter().all(|t| t.guest.is_none()));
+        assert!(rt.presented("workspace-split").is_none());
+
+        rt.state.switch_tab(0);
+        rt.state.open_search_with_query("light", true);
+        assert_eq!(rt.state.tabs.len(), 3);
+        assert!(rt.state.current_tab().kind.is_search());
+        assert_eq!(rt.state.current_tab().search.query.text, "light");
+
+        rt.state.switch_tab(0);
+        rt.state.open_note_for(at);
+        assert_eq!(rt.state.tabs.len(), 4);
+        assert!(rt.state.current_tab().kind.is_note());
+        assert!(rt.state.current_tab().note_editor.focused);
+        assert!(rt.state.tabs.iter().all(|t| t.guest.is_none()));
+    }
+
+    #[test]
     fn standalone_commentary_tab_navigates_with_pickers() {
         let mut rt = make_runtime();
         let at = Ref { book: 1, chapter: 1, verse: 1 };

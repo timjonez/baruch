@@ -81,6 +81,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
 
     let win_size = cx.window_size();
+    s.window_width.set(win_size.0);
     let header_h = (HEADER_HEIGHT * s.ui_scale()).round();
     cx.titlebar_height(header_h);
     let header = render_header_bar(s, header_h, cx.chrome_insets(), &palette, &kit);
