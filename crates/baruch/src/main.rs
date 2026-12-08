@@ -168,6 +168,21 @@ fn scene_dark(s: &mut AppState) {
     );
 }
 
+fn scene_continuous(s: &mut AppState) {
+    s.persist = false;
+    s.theme_override = Some(false);
+    s.config.continuous = true;
+    s.navigate_to(
+        Ref {
+            book: 19, // Psalms
+            chapter: 117,
+            verse: 1,
+        },
+        false,
+    );
+    s.extend_reel(false, true);
+}
+
 fn scene_split_mhc(s: &mut AppState) {
     s.persist = false;
     scene_light(s);
@@ -254,6 +269,7 @@ fn main() {
         scenes: &[
             ("light", scene_light),
             ("dark", scene_dark),
+            ("continuous", scene_continuous),
             ("split-mhc", scene_split_mhc),
             ("search", scene_search),
             ("word-study", scene_word_study),
@@ -325,6 +341,7 @@ mod headless_tests {
         let spec_scenes: &[(&str, fn(&mut AppState))] = &[
             ("light", scene_light),
             ("dark", scene_dark),
+            ("continuous", scene_continuous),
             ("split-mhc", scene_split_mhc),
             ("search", scene_search),
             ("word-study", scene_word_study),
@@ -370,6 +387,82 @@ mod headless_tests {
 
         assert_eq!(rt.state.active_ref().book, 43);
         assert_eq!(rt.state.active_ref().chapter, 4);
+    }
+
+    #[test]
+    fn continuous_scrolling_reads_on_both_ways() {
+        let mut rt = make_runtime();
+        rt.state.persist = false;
+        rt.update(|s, _| s.toggle_continuous());
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        let tab = rt.state.current_tab();
+        let id = tab.id;
+        let scroll_key = format!("passage-scroll-{id}-{}", tab.reel_gen);
+        let section = |rt: &Runtime<AppState>, ch: u8| {
+            rt.presented(&format!("reel-{id}-43-{ch}")).map(|p| p.0)
+        };
+        let chapters = |rt: &Runtime<AppState>| -> Vec<u8> {
+            rt.state.current_tab().reel.iter().map(|c| c.chapter).collect()
+        };
+        assert_eq!(chapters(&rt), [2, 3, 4], "neighbours not queued");
+
+        // John 2 went in above without moving John 3 off the top of the pane.
+        let view = rt.presented(&scroll_key).expect("reel scroll").0;
+        let john3 = section(&rt, 3).expect("John 3 section");
+        assert!((john3[1] - view[1]).abs() < 60.0, "John 3 at {} under {}", john3[1], view[1]);
+        assert_eq!(rt.state.active_ref().chapter, 3);
+
+        // Chapters are marked only by a small faint number: John 4's text starts
+        // just below it.
+        let john4 = section(&rt, 4).expect("John 4 section");
+        let marker = rt.presented("chapter-marker-43-4").expect("John 4 marker").0;
+        assert!(marker[3] < 32.0, "marker height {}", marker[3]);
+        let text = rt.presented(&format!("passage-text-{id}-43-4-{}", rt.state.config.paragraphs));
+        let text = text.expect("John 4 text").0;
+        assert!(text[1] - john4[1] < 64.0, "gap above John 4 text {}", text[1] - john4[1]);
+
+        // Scroll John 4 up to the top of the pane: it becomes the passage.
+        let offset = view[1] + 28.0 - section(&rt, 2).expect("John 2 section")[1];
+        let y = offset + john4[1] - view[1] + 20.0;
+        let key = scroll_key.clone();
+        rt.update(move |_, tx| tx.scroll_to_y(&key, y));
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        let at = rt.state.active_ref();
+        assert_eq!((at.book, at.chapter), (43, 4));
+        assert_eq!(rt.state.current_tab().chapter.as_ref().unwrap().chapter, 4);
+        assert!(!rt.state.current_tab().history.can_back(), "scrolling pushed history");
+        assert!(chapters(&rt).contains(&5), "John 5 not queued");
+
+        // Scrolling back up to the top reads John 2 and queues John 1 above it.
+        let key = scroll_key.clone();
+        rt.update(move |_, tx| tx.scroll_to_y(&key, 0.0));
+        for _ in 0..6 {
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(rt.state.active_ref().chapter, 2);
+        assert_eq!(chapters(&rt)[0], 1, "John 1 not queued above");
+        // It stops at the start of the book rather than running back into Luke.
+        assert!(!rt.state.extend_reel(false, false));
+        assert!(rt.state.current_tab().reel.iter().all(|c| c.book == 43));
+
+        // A jump starts the reel over at the chosen chapter; Genesis 1 has nothing above.
+        rt.state.navigate_to(Ref { book: 1, chapter: 1, verse: 1 }, true);
+        let reel: Vec<_> =
+            rt.state.current_tab().reel.iter().map(|c| (c.book, c.chapter)).collect();
+        assert_eq!(reel, [(1, 1)]);
+        assert!(!rt.state.extend_reel(false, false));
+
+        // And at the end of the book rather than running on into Acts.
+        rt.state.navigate_to(Ref { book: 43, chapter: 21, verse: 1 }, true);
+        assert!(!rt.state.extend_reel(false, true));
+
+        // Off again, the passage is a single chapter.
+        rt.state.toggle_continuous();
+        assert!(rt.state.current_tab().reel.is_empty());
     }
 
     #[test]

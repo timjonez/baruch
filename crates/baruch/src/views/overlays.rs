@@ -1160,6 +1160,7 @@ fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit
     let at = s.active_ref();
     let font_size = s.config.font_size;
     let paragraphs = s.config.paragraphs;
+    let continuous = s.config.continuous;
     let is_dark = palette.dark;
 
     let menu_item_with = |key: &str, label: &str, trailing: Option<&'static rune::Icon>| {
@@ -1234,6 +1235,15 @@ fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit
                 paragraphs.then_some(kit.glyph.check_small),
             )
             .on_press(|s: &mut AppState| s.toggle_paragraphs()),
+        )
+        .child(
+            menu_item_with(
+                "menu-toggle-continuous",
+                "Continuous Scrolling",
+                continuous.then_some(kit.glyph.check_small),
+            )
+            .help("Keep reading into the next chapter as you scroll")
+            .on_press(|s: &mut AppState| s.toggle_continuous()),
         )
         .child(h_rule(palette))
         .child(

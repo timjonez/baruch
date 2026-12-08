@@ -170,6 +170,11 @@ impl Palette {
         parse_hex(&self.foreground, if self.dark { 0.08 } else { 0.06 })
     }
 
+    /// Barely-there text, such as continuous reading's chapter numbers.
+    pub fn faint_color(&self) -> Color {
+        parse_hex(&self.foreground, if self.dark { 0.48 } else { 0.42 })
+    }
+
     pub fn column_edge_color(&self) -> Color {
         parse_hex(&self.foreground, 0.08)
     }
