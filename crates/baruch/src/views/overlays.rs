@@ -198,6 +198,7 @@ pub fn render_overlay(
             has_note,
             highlight,
             highlight_spans,
+            selection_highlighted,
             pos,
         } => {
             let vm_w = (300.0 * s.ui_scale()).max(300.0);
@@ -212,6 +213,7 @@ pub fn render_overlay(
                 *has_note,
                 highlight.as_deref(),
                 highlight_spans,
+                *selection_highlighted,
                 w,
                 h,
                 palette,
@@ -1971,6 +1973,7 @@ fn render_verse_menu(
     has_note: bool,
     highlight: Option<&str>,
     highlight_spans: &[(u8, i32, i32)],
+    selection_highlighted: bool,
     width: f32,
     height: f32,
     palette: &Palette,
@@ -2014,7 +2017,14 @@ fn render_verse_menu(
                 }),
         );
     }
-    if highlight.is_some() || !sel_spans.is_empty() {
+    // Only offer Clear when it would remove something: the verse's highlight
+    // for a whole-verse menu, or a highlight under the selected words.
+    let can_clear = if sel_spans.is_empty() {
+        highlight.is_some()
+    } else {
+        selection_highlighted
+    };
+    if can_clear {
         let spans_for_clear = sel_spans.clone();
         swatches = swatches.child(
             Button::new("Clear")
