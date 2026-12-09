@@ -6,8 +6,8 @@ use crate::nav::{self, Ref, VerseRange};
 use crate::rich_text;
 use crate::shortcuts;
 use crate::state::{
-    AppState, Overlay, ResourceMenu, TskPopoverState, WordLookupState, WordSourceKind, WordSourceTab,
-    WsPickTarget,
+    AppState, Overlay, RefPart, ResourceMenu, TskPopoverState, WordLookupState, WordSourceKind,
+    WordSourceTab, WsPickTarget,
 };
 use crate::theme::Palette;
 use crate::updater::{self, UpdateStatus};
@@ -28,8 +28,7 @@ fn anchored_pos(
     card_w: f32,
     card_h: f32,
 ) -> (f32, f32) {
-    let win_w = win_size.0.max(800.0);
-    let win_h = win_size.1.max(600.0);
+    let (win_w, win_h) = win_size;
     let (base_x, base_y) = if let Some([rx, ry, _rw, rh]) = rect {
         let below = ry + rh + 8.0;
         let y = if below + card_h <= win_h - 12.0 {
@@ -255,24 +254,10 @@ pub fn render_overlay(
                 false,
             )
         }
-        Overlay::ChapterPicker { book, for_guest } => {
-            let def_w = (120.0 * s.ui_scale()).max(120.0);
-            let max_ch = s
-                .db
-                .as_deref()
-                .and_then(|conn| db::max_chapter(conn, *book).ok())
-                .unwrap_or(1)
-                .max(1);
-            let row_h = (28.0 * s.ui_scale()).round();
-            let def_h = (f32::from(max_ch) * row_h + 16.0).min(340.0).max(140.0);
-            let (w, h) = popup_size(s, def_w, def_h, 100.0, 140.0, win_size);
-            let (x, y) = anchored_pos(s, win_size, picker_anchor, w, h);
-            let card = render_chapter_picker(s, *book, *for_guest, w, h, palette, kit);
-            (
-                resizable_popup(card, w, h, 100.0, 140.0, win_size, true).absolute(x, y),
-                false,
-            )
-        }
+        Overlay::RefNumberPicker { part, at, for_guest } => (
+            render_ref_number_picker(s, *part, *at, *for_guest, palette, kit, win_size, picker_anchor),
+            false,
+        ),
         Overlay::GotoDialog { input } => {
             let (w, h) = popup_size(s, 420.0, 200.0, 320.0, 180.0, win_size);
             let card = render_goto_dialog(s, input, w, h, palette, kit);
@@ -462,14 +447,7 @@ fn render_book_picker(
     palette: &Palette,
     kit: &Kit,
 ) -> El {
-    let cur_book = if for_guest {
-        match s.current_tab().guest.as_deref().and_then(|g| g.kind.at()) {
-            Some(at) => at.book,
-            None => s.active_ref().book,
-        }
-    } else {
-        s.active_ref().book
-    };
+    let cur_book = s.picker_ref(for_guest).book;
     let q = filter.text.trim().to_lowercase();
     let input = TextInput::new(filter)
         .placeholder("Filter books…")
@@ -564,34 +542,37 @@ fn render_book_picker(
         .child(list)
 }
 
-fn render_chapter_picker(
+fn render_ref_number_picker(
     s: &AppState,
-    book: u8,
+    part: RefPart,
+    at: Ref,
     for_guest: bool,
-    width: f32,
-    height: f32,
     palette: &Palette,
     kit: &Kit,
+    win_size: (f32, f32),
+    anchor: Option<[f32; 4]>,
 ) -> El {
-    let cur_ch = if for_guest {
-        match s.current_tab().guest.as_deref().and_then(|g| g.kind.at()) {
-            Some(at) if at.book == book => at.chapter,
-            _ => 0,
-        }
-    } else if s.active_ref().book == book {
-        s.active_ref().chapter
-    } else {
-        0
+    let (dialog_key, list_key, current) = match part {
+        RefPart::Chapter => ("chapter-picker-dialog", "chapter-picker-list", at.chapter),
+        RefPart::Verse => ("verse-picker-dialog", "verse-picker-list", at.verse),
     };
-    let max_ch = s
+    let max = s
         .db
         .as_deref()
-        .and_then(|conn| db::max_chapter(conn, book).ok())
+        .and_then(|conn| match part {
+            RefPart::Chapter => db::max_chapter(conn, at.book).ok(),
+            RefPart::Verse => db::max_verse(conn, at.book, at.chapter).ok(),
+        })
         .unwrap_or(1)
         .max(1);
+    let def_w = (120.0 * s.ui_scale()).max(120.0);
+    let row_h = (28.0 * s.ui_scale()).round();
+    let def_h = (f32::from(max) * row_h + 16.0).clamp(140.0, 340.0);
+    let (w, h) = popup_size(s, def_w, def_h, 100.0, 140.0, win_size);
+    let (x, y) = anchored_pos(s, win_size, anchor, w, h);
 
     let mut list = col()
-        .key("chapter-picker-list")
+        .key(list_key)
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -599,11 +580,21 @@ fn render_chapter_picker(
         .padding(6.0)
         .scroll(ScrollSpec::default());
 
-    for c in 1..=max_ch {
-        let active = c == cur_ch;
+    for number in 1..=max {
+        let active = number == current;
+        let (key, next) = match part {
+            RefPart::Chapter => (
+                format!("pick-ch-{}-{number}", at.book),
+                Ref { chapter: number, verse: 1, ..at },
+            ),
+            RefPart::Verse => (
+                format!("pick-v-{}-{}-{number}", at.book, at.chapter),
+                Ref { verse: number, ..at },
+            ),
+        };
         list = list.child(
             row()
-                .key(format!("pick-ch-{book}-{c}"))
+                .key(key)
                 .w_full()
                 .px(10.0)
                 .py(5.0)
@@ -616,18 +607,9 @@ fn render_chapter_picker(
                     palette.elevated_color()
                 })
                 .hover_fill(palette.border_color())
-                .on_press(move |s: &mut AppState| {
-                    s.pick_ref(
-                        for_guest,
-                        Ref {
-                            book,
-                            chapter: c,
-                            verse: 1,
-                        },
-                    );
-                })
+                .on_press(move |s: &mut AppState| s.pick_ref(for_guest, next))
                 .child(
-                    text(c.to_string())
+                    text(number.to_string())
                         .font(ui_text(s, 13.0, if active { 600.0 } else { 450.0 }))
                         .color(if active {
                             palette.accent_color()
@@ -638,9 +620,8 @@ fn render_chapter_picker(
         );
     }
 
-    dialog_card("chapter-picker-dialog", width, height, palette, kit)
-        .h(height)
-        .child(list)
+    let card = dialog_card(dialog_key, w, h, palette, kit).h(h).child(list);
+    resizable_popup(card, w, h, 100.0, 140.0, win_size, true).absolute(x, y)
 }
 
 fn render_goto_dialog(

@@ -1,30 +1,15 @@
 //! Bookmarks and Notes views.
 
 use crate::icons;
-use crate::nav::{self, Ref};
+use crate::nav;
 use crate::rich_text;
-use crate::state::{AppState, Tab};
+use crate::state::{AppState, RefPart, Tab};
 use crate::theme::Palette;
 use crate::user_db;
-use crate::views::{h_rule, ui_text};
+use crate::views::{h_rule, passage, ui_text};
 use crate::workspace::TabKind;
-use rune::{El, TextEdit, col, row, text};
-use rune_kit::{
-    Button, ButtonVariant, ControlSize, Field, IconButton, IconButtonVariant, Kit, TextInput,
-};
-
-fn resolve_verse(s: &AppState, input: &str) -> Result<Ref, &'static str> {
-    let at = nav::parse_verse_ref(input, &s.books)
-        .ok_or("Enter a book, chapter, and verse, such as John 3:16.")?;
-    if s.db
-        .as_deref()
-        .is_some_and(|db| baruch_db::get_verse(db, at.book, at.chapter, at.verse).is_ok())
-    {
-        Ok(at)
-    } else {
-        Err("That verse does not exist.")
-    }
-}
+use rune::{El, col, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, Field, IconButton, IconButtonVariant, Kit};
 
 fn render_marks_header(
     s: &AppState,
@@ -34,11 +19,12 @@ fn render_marks_header(
     kit: &Kit,
 ) -> El {
     let is_bookmarks = matches!(tab.kind, TabKind::Bookmarks);
-    let default_input = TextEdit::new(nav::format_ref(&s.books, s.active_ref()));
-    let input = tab.mark_ref_input.as_ref().unwrap_or(&default_input);
-    let target = resolve_verse(s, &input.text);
+    let at = s.picker_ref(is_guest);
+    let has_verse = s.db
+        .as_deref()
+        .is_some_and(|db| baruch_db::get_verse(db, at.book, at.chapter, at.verse).is_ok());
     let (title, action, already_bookmarked) = if is_bookmarks {
-        let bookmarked = target.is_ok_and(|at| s.bookmarks_cache.iter().any(|bm| bm.at() == at));
+        let bookmarked = s.bookmarks_cache.iter().any(|bm| bm.at() == at);
         let action = if bookmarked {
             "Bookmarked"
         } else {
@@ -46,81 +32,38 @@ fn render_marks_header(
         };
         ("Bookmarks", action, bookmarked)
     } else {
-        let has_note = target.is_ok_and(|at| s.notes_cache.iter().any(|note| note.at() == at));
+        let has_note = s.notes_cache.iter().any(|note| note.at() == at);
         let action = if has_note { "Edit note" } else { "Add note" };
         ("Study Notes", action, false)
     };
-    let error = target.err();
-    let resolved = target
-        .ok()
-        .map(|at| nav::format_ref(&s.books, at))
-        .filter(|label| label != input.text.trim());
-    let submit = move |s: &mut AppState| {
-        let tab = s.current_tab();
-        let pane = if is_guest {
-            tab.guest.as_deref()
-        } else {
-            Some(tab)
-        };
-        let Some(pane) = pane else { return };
-        // Enter can arrive before the latest edit has been painted.
-        let target = pane
-            .mark_ref_input
-            .as_ref()
-            .map_or(target, |input| resolve_verse(s, &input.text));
-        if let Ok(at) = target {
-            if is_bookmarks {
-                s.add_bookmark(at);
-            } else if s.user_db.is_some() {
-                s.open_note_for(at);
-            }
-        }
-    };
 
-    let label = "Verse reference";
-    let mut input = TextInput::new(input)
-        .label(label)
-        .placeholder("John 3:16")
-        .width(Some((200.0 * s.ui_scale()).round()))
-        .invalid(error.is_some())
-        .on_edit(move |s: &mut AppState| {
-            s.pane_mut(is_guest)
-                .unwrap()
-                .mark_ref_input
-                .get_or_insert_with(|| default_input.clone())
-        })
-        .on_submit(move |s: &mut AppState, _| submit(s));
-    if let Some(error) = error {
-        input = input.description(error);
-    }
-
-    let mut field = Field::new().label(label).error_opt(error).control(
-        row()
-            .w_full()
-            .gap(8.0)
-            .flex_wrap()
-            .center_y()
-            .child(
-                input
-                    .build(kit)
-                    .key(format!("marks-reference-{}", tab.id))
-                    .grow(1.0)
-                    .shrink(),
-            )
-            .child(
-                Button::new(action)
-                    .variant(ButtonVariant::Contrast)
-                    .control_size(ControlSize::Small)
-                    .disabled(target.is_err() || already_bookmarked || s.user_db.is_none())
-                    .on_press(submit)
-                    .build(kit)
-                    .key(format!("marks-submit-{}", tab.id)),
-            ),
-    );
+    let size = ControlSize::Small;
+    let book = nav::book_name(&s.books, at.book);
+    let controls = passage::book_chapter_pickers(s, book, at, is_guest, size, kit)
+        .w_full()
+        .flex_wrap()
+        .child(passage::ref_number_picker(s, RefPart::Verse, at, is_guest, size, kit))
+        .child(
+            Button::new(action)
+                .variant(ButtonVariant::Contrast)
+                .control_size(size)
+                .disabled(!has_verse || already_bookmarked || s.user_db.is_none())
+                .on_press(move |s: &mut AppState| {
+                    if is_bookmarks {
+                        s.add_bookmark(at);
+                    } else {
+                        s.open_note_for(at);
+                    }
+                })
+                .build(kit)
+                .key(format!("marks-submit-{}", tab.id)),
+        );
+    let mut field = Field::new()
+        .label("Verse reference")
+        .control(controls)
+        .error_opt((!has_verse).then_some("That verse does not exist."));
     if s.user_db.is_none() {
         field = field.suffix("Saved bookmarks and notes are unavailable.");
-    } else if let Some(reference) = resolved {
-        field = field.suffix(reference);
     }
 
     col()

@@ -125,11 +125,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             } else {
                 "book-picker-btn"
             }),
-            Overlay::ChapterPicker { for_guest, .. } => cx.window_layout(if *for_guest {
-                "chapter-picker-btn-guest"
-            } else {
-                "chapter-picker-btn"
-            }),
+            Overlay::RefNumberPicker { part, for_guest, .. } => {
+                cx.window_layout(passage::ref_number_picker_key(*part, *for_guest))
+            }
             Overlay::WordStudyRangePicker { target, for_guest } => {
                 cx.window_layout(word_study::ws_pick_btn_key(*target, *for_guest))
             }
