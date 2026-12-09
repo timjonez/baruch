@@ -651,7 +651,7 @@ fn render_goto_dialog(
     palette: &Palette,
     kit: &Kit,
 ) -> El {
-    let parsed = nav::parse_ref(input.text.trim(), &s.books, s.active_ref());
+    let parsed = nav::parse_ref(&input.text, s.references(), s.active_ref());
     let hint = match parsed {
         Some(r) => format!("Jump to {}", nav::format_ref(&s.books, r)),
         None => "Try John 3:16, Ps 23, or 1 Cor 13:4".into(),
@@ -669,7 +669,7 @@ fn render_goto_dialog(
                 Overlay::GotoDialog { input } => input.text.trim().to_string(),
                 _ => return,
             };
-            if let Some(r) = nav::parse_ref(&q, &s.books, s.active_ref()) {
+            if let Some(r) = nav::parse_ref(&q, s.references(), s.active_ref()) {
                 s.navigate_to(r, true);
             }
         })
@@ -1667,7 +1667,7 @@ fn render_word_lookup(
                         card = card.child(rich_text::render_cited_text(
                             &format!("wl-strongs-def-{i}"),
                             &body_text,
-                            &s.books,
+                            s.references(),
                             s.config.font_size,
                             palette,
                             false,
@@ -1713,7 +1713,7 @@ fn render_word_lookup(
                             .child(rich_text::render_cited_text(
                                 &format!("wl-lex-{i}"),
                                 &entry.text,
-                                &s.books,
+                                s.references(),
                                 s.config.font_size,
                                 palette,
                                 false,
@@ -1763,7 +1763,7 @@ fn render_word_lookup(
                         .child(rich_text::render_cited_text(
                             &format!("wl-dict-body-{}", *active),
                             &entry.text,
-                            &s.books,
+                            s.references(),
                             s.config.font_size,
                             palette,
                             false,
@@ -2557,7 +2557,7 @@ pub fn split_see_also(definition: &str, default_lang: &str) -> (String, Vec<Stri
 }
 
 pub fn handle_cite_click(s: &mut AppState, id: &str, _tx: &mut Tx) {
-    if let Some(at) = parse_cite_id(id) {
+    if let Some(at) = parse_cite_id(id).filter(|&at| s.references().contains(at)) {
         if s.current_tab().kind.is_passage() {
             s.navigate_to(at, true);
         } else {
@@ -2567,7 +2567,7 @@ pub fn handle_cite_click(s: &mut AppState, id: &str, _tx: &mut Tx) {
 }
 
 pub fn handle_cite_secondary(s: &mut AppState, id: &str, press: PointerPress, _tx: &mut Tx) {
-    if let Some(at) = parse_cite_id(id) {
+    if let Some(at) = parse_cite_id(id).filter(|&at| s.references().contains(at)) {
         s.popover_drag = [0.0, 0.0];
         s.overlay = Overlay::CiteMenu {
             at,

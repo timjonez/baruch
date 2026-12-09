@@ -39,7 +39,7 @@ fn on_key_capture(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.key == Key::Enter && ev.mods.shift {
         if let Overlay::GotoDialog { input } = &s.overlay {
             let q = input.text.trim().to_string();
-            if let Some(r) = nav::parse_ref(&q, &s.books, s.active_ref()) {
+            if let Some(r) = nav::parse_ref(&q, s.references(), s.active_ref()) {
                 s.open_beside(TabKind::Passage { at: r });
                 return true;
             }
@@ -1077,6 +1077,76 @@ mod headless_tests {
         let mut rt3 = Runtime::new(rt2.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
         rt3.frame(0.0);
         assert!(rt3.presented("tsk-popover").is_some());
+    }
+
+    #[test]
+    fn treasury_links_real_citations_in_john_1() {
+        let mut state = AppState::init();
+        state.persist = false;
+        let at = Ref {
+            book: 43,
+            chapter: 1,
+            verse: 1,
+        };
+        state.navigate_to(at, false);
+        state.open_beside(TabKind::Tsk { at, follow: true });
+        let mut rt = Runtime::new(state, views::view, (1600.0, 1000.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+
+        assert!(rt.find("cite:43:39:1").is_none());
+        assert!(rt.find("cite:43:9:5").is_some());
+        assert!(rt.find("cite:43:11:25").is_some());
+        rt.click("cite:43:20:28");
+        assert_eq!(
+            rt.state.active_ref(),
+            Ref {
+                book: 43,
+                chapter: 20,
+                verse: 28,
+            },
+        );
+    }
+
+    #[test]
+    fn goto_and_search_do_not_offer_nonexistent_references() {
+        let mut state = AppState::init();
+        state.persist = false;
+        let at = state.active_ref();
+        let mut input = TextEdit::new("John 39");
+        input.focused = true;
+        state.overlay = Overlay::GotoDialog { input };
+        let mut rt = Runtime::new(state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Mods::default(),
+        });
+        assert_eq!(rt.state.active_ref(), at);
+        assert!(matches!(rt.state.overlay, Overlay::GotoDialog { .. }));
+        assert!(!on_key_capture(
+            &mut rt.state,
+            &KeyEvent {
+                key: Key::Enter,
+                mods: Mods {
+                    shift: true,
+                    ..Mods::default()
+                },
+            },
+            &mut Tx::default(),
+        ));
+        assert!(rt.state.current_tab().guest.is_none());
+
+        rt.state.open_search_with_query("John 21:26", false);
+        assert_eq!(rt.state.current_tab().search.goto_ref, None);
+        rt.state.open_search_with_query("John 21:25", false);
+        assert_eq!(
+            rt.state.current_tab().search.goto_ref,
+            Some(Ref {
+                book: 43,
+                chapter: 21,
+                verse: 25,
+            }),
+        );
     }
 
     #[test]
