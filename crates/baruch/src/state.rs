@@ -188,6 +188,12 @@ pub enum WsPickTarget {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RefPart {
+    Chapter,
+    Verse,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct VerseJump {
     pub at: Ref,
     pub highlight: bool,
@@ -226,6 +232,8 @@ pub struct Tab {
     pub library: LibraryState,
     pub word_study: WordStudyState,
     pub note_editor: TextEdit,
+    /// The verse chosen in this Bookmarks or Notes list.
+    pub mark_ref: Option<Ref>,
     pub highlight_ranges: Vec<(i32, i32)>,
     /// Reference chosen in a blank tab's Read pickers, waiting for the Open button.
     pub launch_ref: Option<Ref>,
@@ -258,6 +266,7 @@ impl Tab {
             library: LibraryState::default(),
             word_study: WordStudyState::default(),
             note_editor: TextEdit::new(""),
+            mark_ref: None,
             highlight_ranges: Vec::new(),
             launch_ref: None,
         }
@@ -398,8 +407,9 @@ pub enum Overlay {
         filter: TextEdit,
         for_guest: bool,
     },
-    ChapterPicker {
-        book: u8,
+    RefNumberPicker {
+        part: RefPart,
+        at: Ref,
         for_guest: bool,
     },
     GotoDialog {
@@ -747,16 +757,36 @@ impl AppState {
         self.reading_pane().kind.at().unwrap_or_else(|| self.active_ref())
     }
 
-    /// Book/chapter picker choice. A blank tab stages it for the launcher's Open
-    /// button; any other pane navigates straight away.
-    pub fn pick_ref(&mut self, is_guest: bool, at: Ref) {
-        if !is_guest && self.current_tab().kind.is_blank() {
-            let at = self.clamp_ref(at);
-            self.current_tab_mut().launch_ref = Some(at);
-            self.close_overlay();
-        } else {
-            self.navigate_pane_with_highlight(is_guest, at, true, false);
+    /// The reference displayed in a pane's pickers, including a mark's staged verse.
+    pub fn picker_ref(&self, is_guest: bool) -> Ref {
+        match self.pane(is_guest) {
+            Some(tab) if matches!(tab.kind, TabKind::Bookmarks | TabKind::Notes) => tab
+                .mark_ref
+                .unwrap_or_else(|| self.clamp_ref(self.active_ref())),
+            pane => pane
+                .and_then(|tab| tab.kind.at())
+                .unwrap_or_else(|| self.active_ref()),
         }
+    }
+
+    /// The launcher and marks lists stage a choice for their action buttons.
+    /// Reading panes navigate as soon as a reference is picked.
+    pub fn pick_ref(&mut self, is_guest: bool, at: Ref) {
+        match self.pane(is_guest).map(|pane| &pane.kind) {
+            Some(TabKind::Blank) if !is_guest => {
+                let at = self.clamp_ref(at);
+                self.current_tab_mut().launch_ref = Some(at);
+            }
+            Some(TabKind::Bookmarks | TabKind::Notes) => {
+                let at = self.clamp_ref(at);
+                self.pane_mut(is_guest).unwrap().mark_ref = Some(at);
+            }
+            _ => {
+                self.navigate_pane_with_highlight(is_guest, at, true, false);
+                return;
+            }
+        }
+        self.close_overlay();
     }
 
     /// Open the blank tab's staged (or last-read) reference in this tab.
@@ -869,6 +899,15 @@ impl AppState {
         }
     }
 
+    fn pane(&self, is_guest: bool) -> Option<&Tab> {
+        let tab = self.current_tab();
+        if is_guest {
+            tab.guest.as_deref()
+        } else {
+            Some(tab)
+        }
+    }
+
     pub fn pane_mut(&mut self, is_guest: bool) -> Option<&mut Tab> {
         self.current_tab_mut().pane_mut(is_guest)
     }
@@ -966,7 +1005,7 @@ impl AppState {
                 | Overlay::TskPopover(_)
                 | Overlay::TranslatorNote { .. }
                 | Overlay::VerseMenu { .. }
-                | Overlay::ChapterPicker { .. }
+                | Overlay::RefNumberPicker { .. }
         ) {
             self.close_overlay();
         }
@@ -2027,16 +2066,29 @@ impl AppState {
     pub fn toggle_bookmark(&mut self, at: Ref) {
         let Some(udb) = &self.user_db else { return };
         if let Ok(added) = user_db::toggle_bookmark(udb, at) {
-            let label = nav::format_ref(&self.books, at);
-            self.reload_marks_lists();
-            self.invalidate_chapter_caches();
-            self.ensure_active_loaded();
-            self.set_toast(if added {
-                format!("Bookmarked {label}")
-            } else {
-                format!("Removed bookmark {label}")
-            });
+            self.bookmark_changed(at, added);
         }
+    }
+
+    pub fn add_bookmark(&mut self, at: Ref) {
+        let Some(udb) = &self.user_db else { return };
+        match user_db::add_bookmark(udb, at) {
+            Ok(true) => self.bookmark_changed(at, true),
+            Ok(false) => self.reload_marks_lists(),
+            Err(_) => self.set_toast("Could not add bookmark"),
+        }
+    }
+
+    fn bookmark_changed(&mut self, at: Ref, added: bool) {
+        let label = nav::format_ref(&self.books, at);
+        self.reload_marks_lists();
+        self.invalidate_chapter_caches();
+        self.ensure_active_loaded();
+        self.set_toast(if added {
+            format!("Bookmarked {label}")
+        } else {
+            format!("Removed bookmark {label}")
+        });
     }
 
     pub fn set_highlight(&mut self, at: Ref, color: Option<&str>) {

@@ -293,7 +293,7 @@ pub fn format_range(
     )
 }
 
-fn book_name(books: &[Book], book: u8) -> &str {
+pub fn book_name(books: &[Book], book: u8) -> &str {
     books
         .iter()
         .find(|b| b.id == book)

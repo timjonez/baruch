@@ -771,6 +771,122 @@ mod headless_tests {
         assert!(rt.state.current_tab().search.due.is_none());
     }
 
+    fn marks_list_state(kind: TabKind) -> AppState {
+        let mut state = AppState::init();
+        state.persist = false;
+        state.user_db = Some(std::rc::Rc::new(user_db::open_memory().unwrap()));
+        state.reload_marks_lists();
+        state.navigate_to(
+            Ref {
+                book: 43,
+                chapter: 3,
+                verse: 16,
+            },
+            false,
+        );
+        state.new_tab(kind);
+        state
+    }
+
+    /// Choose a verse with the Book, Chapter, and Verse dropdowns of the current tab.
+    fn pick_mark_reference(rt: &mut Runtime<AppState>, book_name: &str, at: Ref) {
+        let Ref { book, chapter, verse } = at;
+        pick_mark_book(rt, book_name);
+        rt.click("chapter-picker-btn");
+        rt.click(&format!("pick-ch-{book}-{chapter}"));
+        rt.click("verse-picker-btn");
+        click_in_list(rt, "verse-picker-list", &format!("pick-v-{book}-{chapter}-{verse}"));
+        assert!(matches!(rt.state.overlay, Overlay::None), "picker left open");
+        assert_eq!(rt.state.current_tab().mark_ref, Some(at));
+    }
+
+    /// Scroll a picker list until `row` is in view, then click it.
+    fn click_in_list(rt: &mut Runtime<AppState>, list: &str, row: &str) {
+        let top = rt.presented(list).expect("picker list").0[1];
+        let y = rt.presented(row).expect("picker row").0[1] - top - 40.0;
+        let list = list.to_owned();
+        rt.update(move |_, tx| tx.scroll_to_y(&list, y.max(0.0)));
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.click(row);
+    }
+
+    /// Filter the Book dropdown and press Enter, as a user would for a long list.
+    fn pick_mark_book(rt: &mut Runtime<AppState>, name: &str) {
+        rt.click("book-picker-btn");
+        rt.ime(rune::Ime::Commit(name.into()));
+        rt.frame(0.0);
+        rt.key(KeyEvent::from(Key::Enter));
+        rt.frame(0.0);
+    }
+
+    #[test]
+    fn bookmarks_add_the_verse_chosen_in_the_dropdowns() {
+        let state = marks_list_state(TabKind::Bookmarks);
+        let submit = format!("marks-submit-{}", state.current_tab().id);
+        let mut rt = Runtime::new(state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        // Starts on the last verse read.
+        assert_eq!(rt.state.picker_ref(false), Ref { book: 43, chapter: 3, verse: 16 });
+        for (key, label) in [
+            ("book-picker-btn", "John"),
+            ("chapter-picker-btn", "3"),
+            ("verse-picker-btn", ":16"),
+        ] {
+            let el = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key));
+            let shown = el.and_then(|e| e.label.or(e.text)).unwrap_or_default();
+            assert!(shown.contains(label), "{key} shows {shown:?}");
+        }
+
+        // A new book starts at its first chapter and verse.
+        pick_mark_book(&mut rt, "Romans");
+        assert_eq!(rt.state.current_tab().mark_ref, Some(Ref { book: 45, chapter: 1, verse: 1 }));
+
+        let chosen = Ref { book: 45, chapter: 8, verse: 28 };
+        pick_mark_reference(&mut rt, "Romans", chosen);
+        // Picking stages the verse; it never moves the reading tab.
+        assert!(matches!(rt.state.tabs[0].kind, TabKind::Passage { at } if at.book == 43));
+        assert!(rt.state.bookmarks_cache.is_empty());
+
+        rt.click(&submit);
+        assert_eq!(rt.state.bookmarks_cache.len(), 1);
+        assert_eq!(rt.state.bookmarks_cache[0].at(), chosen);
+
+        // The saved verse can't be added twice.
+        rt.click(&submit);
+        assert_eq!(rt.state.bookmarks_cache.len(), 1);
+    }
+
+    #[test]
+    fn notes_save_on_the_chosen_verse_from_a_narrow_window() {
+        let mut state = marks_list_state(TabKind::Notes);
+        state.config.font_size = layout::MAX_FONT;
+        let id = state.current_tab().id;
+        let mut rt = Runtime::new(state, views::view, (340.0, 720.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+
+        let chosen = Ref { book: 22, chapter: 8, verse: 14 };
+        pick_mark_reference(&mut rt, "Song", chosen);
+        for key in [
+            "book-picker-btn".to_string(),
+            "chapter-picker-btn".to_string(),
+            "verse-picker-btn".to_string(),
+            format!("marks-submit-{id}"),
+        ] {
+            let [x, _, w, _] = rt.presented(&key).unwrap().0;
+            assert!(x >= 0.0 && x + w <= 340.0, "{key} spills out of the window");
+        }
+        rt.click(&format!("marks-submit-{id}"));
+        assert!(matches!(rt.state.current_tab().kind, TabKind::Note { at } if at == chosen));
+
+        rt.ime(rune::Ime::Commit("New study note".into()));
+        rt.frame(0.0);
+        assert_eq!(rt.state.notes_cache.len(), 1);
+        assert_eq!(rt.state.notes_cache[0].at(), chosen);
+        assert_eq!(rt.state.notes_cache[0].text, "New study note");
+    }
+
     #[test]
     fn notes_list_clamps_long_notes_to_a_preview() {
         // Row heights for a short and a very long note, at the configured UI scale.

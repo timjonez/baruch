@@ -323,19 +323,23 @@ pub fn is_bookmarked(conn: &Connection, at: Ref) -> rusqlite::Result<bool> {
     Ok(found.is_some())
 }
 
+/// Save a bookmark if it does not already exist, returning whether it was added.
+pub fn add_bookmark(conn: &Connection, at: Ref) -> rusqlite::Result<bool> {
+    let inserted = conn.execute(
+        "INSERT INTO bookmarks (book, chapter, verse, created_at, label)
+         VALUES (?1, ?2, ?3, ?4, '')
+         ON CONFLICT(book, chapter, verse) DO NOTHING",
+        rusqlite::params![at.book, at.chapter, at.verse, now_unix()],
+    )?;
+    Ok(inserted > 0)
+}
+
 pub fn toggle_bookmark(conn: &Connection, at: Ref) -> rusqlite::Result<bool> {
     if is_bookmarked(conn, at)? {
-        conn.execute(
-            "DELETE FROM bookmarks WHERE book = ?1 AND chapter = ?2 AND verse = ?3",
-            [at.book, at.chapter, at.verse],
-        )?;
+        delete_bookmark(conn, at)?;
         Ok(false)
     } else {
-        conn.execute(
-            "INSERT INTO bookmarks (book, chapter, verse, created_at, label)
-             VALUES (?1, ?2, ?3, ?4, '')",
-            rusqlite::params![at.book, at.chapter, at.verse, now_unix()],
-        )?;
+        add_bookmark(conn, at)?;
         Ok(true)
     }
 }
