@@ -474,8 +474,8 @@ fn render_tab_content(
             word_study::render_word_study(s, tab, *range, *follow, is_guest, palette, kit)
         }
         TabKind::Library { .. } => library::render_library(s, tab, is_guest, palette, kit),
-        TabKind::Bookmarks => marks::render_bookmarks(s, palette, kit),
-        TabKind::Notes => marks::render_notes(s, palette, kit),
+        TabKind::Bookmarks => marks::render_bookmarks(s, tab, is_guest, palette, kit),
+        TabKind::Notes => marks::render_notes(s, tab, is_guest, palette, kit),
         TabKind::Blank => launcher::render_blank_launcher(s, palette, kit),
     }
 }

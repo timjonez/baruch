@@ -226,6 +226,8 @@ pub struct Tab {
     pub library: LibraryState,
     pub word_study: WordStudyState,
     pub note_editor: TextEdit,
+    /// The Bookmarks or Notes list's reference field, once the user interacts with it.
+    pub mark_ref_input: Option<TextEdit>,
     pub highlight_ranges: Vec<(i32, i32)>,
     /// Reference chosen in a blank tab's Read pickers, waiting for the Open button.
     pub launch_ref: Option<Ref>,
@@ -258,6 +260,7 @@ impl Tab {
             library: LibraryState::default(),
             word_study: WordStudyState::default(),
             note_editor: TextEdit::new(""),
+            mark_ref_input: None,
             highlight_ranges: Vec::new(),
             launch_ref: None,
         }
@@ -2029,16 +2032,29 @@ impl AppState {
     pub fn toggle_bookmark(&mut self, at: Ref) {
         let Some(udb) = &self.user_db else { return };
         if let Ok(added) = user_db::toggle_bookmark(udb, at) {
-            let label = nav::format_ref(&self.books, at);
-            self.reload_marks_lists();
-            self.invalidate_chapter_caches();
-            self.ensure_active_loaded();
-            self.set_toast(if added {
-                format!("Bookmarked {label}")
-            } else {
-                format!("Removed bookmark {label}")
-            });
+            self.bookmark_changed(at, added);
         }
+    }
+
+    pub fn add_bookmark(&mut self, at: Ref) {
+        let Some(udb) = &self.user_db else { return };
+        match user_db::add_bookmark(udb, at) {
+            Ok(true) => self.bookmark_changed(at, true),
+            Ok(false) => self.reload_marks_lists(),
+            Err(_) => self.set_toast("Could not add bookmark"),
+        }
+    }
+
+    fn bookmark_changed(&mut self, at: Ref, added: bool) {
+        let label = nav::format_ref(&self.books, at);
+        self.reload_marks_lists();
+        self.invalidate_chapter_caches();
+        self.ensure_active_loaded();
+        self.set_toast(if added {
+            format!("Bookmarked {label}")
+        } else {
+            format!("Removed bookmark {label}")
+        });
     }
 
     pub fn set_highlight(&mut self, at: Ref, color: Option<&str>) {

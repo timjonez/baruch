@@ -771,6 +771,106 @@ mod headless_tests {
         assert!(rt.state.current_tab().search.due.is_none());
     }
 
+    fn marks_list_state(kind: TabKind) -> AppState {
+        let mut state = AppState::init();
+        state.persist = false;
+        state.user_db = Some(std::rc::Rc::new(user_db::open_memory().unwrap()));
+        state.reload_marks_lists();
+        state.navigate_to(
+            Ref {
+                book: 43,
+                chapter: 3,
+                verse: 16,
+            },
+            false,
+        );
+        state.new_tab(kind);
+        state
+    }
+
+    fn enter_mark_reference(rt: &mut Runtime<AppState>, value: &str) {
+        rt.click(&format!("marks-reference-{}", rt.state.current_tab().id));
+        rt.key(KeyEvent {
+            key: Key::Command('a'),
+            mods: Mods {
+                cmd: true,
+                ctrl: !cfg!(target_os = "macos"),
+                logo: cfg!(target_os = "macos"),
+                ..Mods::default()
+            },
+        });
+        rt.ime(rune::Ime::Commit(value.into()));
+        rt.frame(0.0);
+    }
+
+    #[test]
+    fn bookmarks_add_only_the_verse_in_the_reference_field() {
+        let state = marks_list_state(TabKind::Bookmarks);
+        let submit = format!("marks-submit-{}", state.current_tab().id);
+        let mut rt = Runtime::new(state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.elements().iter().any(|element| {
+            element.label.as_deref() == Some("Verse reference")
+                && element.text.as_deref() == Some("John 3:16")
+        }));
+
+        enter_mark_reference(&mut rt, "John 3:99");
+        assert!(rt.elements().iter().any(|element| {
+            element.text.as_deref() == Some("That verse does not exist.")
+        }));
+        rt.click(&submit);
+        assert!(rt.state.bookmarks_cache.is_empty());
+
+        enter_mark_reference(&mut rt, "Rom. 8:28");
+        rt.click(&submit);
+        let chosen = Ref {
+            book: 45,
+            chapter: 8,
+            verse: 28,
+        };
+        assert_eq!(rt.state.bookmarks_cache.len(), 1);
+        assert_eq!(rt.state.bookmarks_cache[0].at(), chosen);
+
+        // Submitting this reference again leaves the bookmark in place.
+        enter_mark_reference(&mut rt, "Romans 8:28");
+        rt.key(KeyEvent::from(Key::Enter));
+        rt.frame(0.0);
+        assert_eq!(rt.state.bookmarks_cache.len(), 1);
+        assert_eq!(rt.state.bookmarks_cache[0].at(), chosen);
+    }
+
+    #[test]
+    fn notes_save_on_the_entered_verse_from_a_narrow_window() {
+        let mut state = marks_list_state(TabKind::Notes);
+        state.config.font_size = layout::MAX_FONT;
+        let id = state.current_tab().id;
+        let mut rt = Runtime::new(state, views::view, (340.0, 720.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+
+        enter_mark_reference(&mut rt, "Song of Solomon 8:14");
+        for key in [
+            format!("marks-reference-{id}"),
+            format!("marks-submit-{id}"),
+        ] {
+            let [x, _, w, _] = rt.presented(&key).unwrap().0;
+            assert!(x >= 0.0 && x + w <= 340.0, "{key} spills out of the window");
+        }
+        rt.key(KeyEvent::from(Key::Enter));
+        rt.frame(0.0);
+        let chosen = Ref {
+            book: 22,
+            chapter: 8,
+            verse: 14,
+        };
+        assert!(matches!(rt.state.current_tab().kind, TabKind::Note { at } if at == chosen));
+
+        rt.ime(rune::Ime::Commit("New study note".into()));
+        rt.frame(0.0);
+        assert_eq!(rt.state.notes_cache.len(), 1);
+        assert_eq!(rt.state.notes_cache[0].at(), chosen);
+        assert_eq!(rt.state.notes_cache[0].text, "New study note");
+    }
+
     #[test]
     fn notes_list_clamps_long_notes_to_a_preview() {
         // Row heights for a short and a very long note, at the configured UI scale.

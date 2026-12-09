@@ -30,6 +30,19 @@ pub fn parse_ref(input: &str, books: &[Book], current: Ref) -> Option<Ref> {
     })
 }
 
+/// Parse a single verse without assuming a book, chapter, or verse number.
+pub fn parse_verse_ref(input: &str, books: &[Book]) -> Option<Ref> {
+    let (book, numbers) = split_book_and_nums(input.trim());
+    let (chapter, verse) = numbers.trim_start_matches('.').split_once([':', '.'])?;
+    let chapter = chapter.trim().parse::<u8>().ok().filter(|&n| n > 0)?;
+    let verse = verse.trim().parse::<u8>().ok().filter(|&n| n > 0)?;
+    Some(Ref {
+        book: match_book(book, books)?,
+        chapter,
+        verse,
+    })
+}
+
 fn split_book_and_nums(input: &str) -> (&str, &str) {
     let bytes = input.as_bytes();
     let mut i = bytes.len();
@@ -412,6 +425,30 @@ mod tests {
     fn one_john_not_john() {
         let b = books();
         assert_eq!(parse_ref("1 John 1:1", &b, cur()).unwrap().book, 62);
+    }
+
+    #[test]
+    fn parses_only_explicit_single_verses() {
+        let books = books();
+        assert_eq!(
+            parse_verse_ref(" 1 John 3:16 ", &books),
+            Some(Ref {
+                book: 62,
+                chapter: 3,
+                verse: 16,
+            })
+        );
+        assert_eq!(
+            parse_verse_ref("Jn. 3.16", &books),
+            Some(Ref {
+                book: 43,
+                chapter: 3,
+                verse: 16,
+            })
+        );
+        for input in ["3:16", "John 3", "John 0:16", "John 3:0", "John 3:16–18"] {
+            assert_eq!(parse_verse_ref(input, &books), None, "{input}");
+        }
     }
 
     #[test]
