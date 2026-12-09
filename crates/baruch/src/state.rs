@@ -4,14 +4,14 @@ use crate::config;
 use crate::highlight::HighlightQuery;
 use crate::history::History;
 use crate::layout::{self, ChapterLayout, LayoutOpts};
-use crate::nav::{self, Ref, VerseRange};
+use crate::nav::{self, Ref, ReferenceLookup, VerseRange};
 use crate::updater::{self, CheckOutcome, ReleaseInfo, UpdateStatus};
 use crate::user_db::{self, Bookmark, ExportKinds, Note, VerseMarks};
 use crate::workspace::TabKind;
 use baruch_db::{
     self as db, Baseline, Book, BookCount, ChapterCount, ClickedDict, DictEntry, DictHit,
     DictModule, LibraryHit, MatchMode, Occurrence, SearchCursor, SearchScope, StrongDef, Verse,
-    VerseFilter, WordGroup, WordOpts, WordRow, WordStats, WordTarget,
+    VerseFilter, VerseIndex, WordGroup, WordOpts, WordRow, WordStats, WordTarget,
 };
 use rune::{TextEdit, Tx};
 use rusqlite::Connection;
@@ -330,6 +330,14 @@ impl Tab {
             TabKind::Blank => "New Tab".into(),
         }
     }
+
+    fn pane_mut(&mut self, is_guest: bool) -> Option<&mut Tab> {
+        if is_guest {
+            self.guest.as_deref_mut()
+        } else {
+            Some(self)
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -443,6 +451,7 @@ pub struct AppState {
     pub user_db: Option<Rc<Connection>>,
     pub db_error: Option<String>,
     pub books: Vec<Book>,
+    verse_index: VerseIndex,
     pub dict_modules: Vec<DictModule>,
     pub config: config::State,
     pub tabs: Vec<Tab>,
@@ -485,29 +494,31 @@ pub struct AppState {
 impl AppState {
     pub fn init() -> Self {
         let cfg = config::load_state();
-        let (db, db_error, books, dict_modules) = match config::locate_database() {
-            Ok(path) => match db::open(&path) {
-                Ok(conn) => {
-                    let books = db::books(&conn).unwrap_or_default();
-                    let mut mods = db::dictionary_modules(&conn).unwrap_or_default();
-                    let lex = db::lexicon_modules(&conn).unwrap_or_default();
-                    for l in lex {
-                        if !mods.iter().any(|m| m.id == l.id) {
-                            mods.push(l);
-                        }
+        let library = config::locate_database().and_then(|path| {
+            let conn = db::open(&path).map_err(|e| e.to_string())?;
+            let verse_index = db::verse_index(&conn).map_err(|e| e.to_string())?;
+            Ok((conn, verse_index))
+        });
+        let (db, db_error, books, verse_index, dict_modules) = match library {
+            Ok((conn, verse_index)) => {
+                let books = db::books(&conn).unwrap_or_default();
+                let mut mods = db::dictionary_modules(&conn).unwrap_or_default();
+                let lex = db::lexicon_modules(&conn).unwrap_or_default();
+                for l in lex {
+                    if !mods.iter().any(|m| m.id == l.id) {
+                        mods.push(l);
                     }
-                    if !mods.iter().any(|m| m.id == db::STRONGS_MODULE) {
-                        mods.push(db::DictModule {
-                            id: db::STRONGS_MODULE.to_string(),
-                            title: "Strong's Concordance".to_string(),
-                            kind: "lexicon".to_string(),
-                        });
-                    }
-                    (Some(Rc::new(conn)), None, books, mods)
                 }
-                Err(e) => (None, Some(e.to_string()), Vec::new(), Vec::new()),
-            },
-            Err(e) => (None, Some(e), Vec::new(), Vec::new()),
+                if !mods.iter().any(|m| m.id == db::STRONGS_MODULE) {
+                    mods.push(db::DictModule {
+                        id: db::STRONGS_MODULE.to_string(),
+                        title: "Strong's Concordance".to_string(),
+                        kind: "lexicon".to_string(),
+                    });
+                }
+                (Some(Rc::new(conn)), None, books, verse_index, mods)
+            }
+            Err(e) => (None, Some(e), Vec::new(), VerseIndex::new(), Vec::new()),
         };
 
         let user_db = user_db::open_default().ok().map(Rc::new);
@@ -535,6 +546,7 @@ impl AppState {
             user_db,
             db_error,
             books,
+            verse_index,
             dict_modules,
             config: cfg,
             tabs: vec![first_tab],
@@ -692,12 +704,16 @@ impl AppState {
     }
 
     pub fn current_tab(&self) -> &Tab {
-        &self.tabs[self.active_tab.min(self.tabs.len().saturating_sub(1))]
+        &self.tabs[self.active_tab_index()]
     }
 
     pub fn current_tab_mut(&mut self) -> &mut Tab {
-        let idx = self.active_tab.min(self.tabs.len().saturating_sub(1));
+        let idx = self.active_tab_index();
         &mut self.tabs[idx]
+    }
+
+    fn active_tab_index(&self) -> usize {
+        self.active_tab.min(self.tabs.len().saturating_sub(1))
     }
 
     pub fn active_ref(&self) -> Ref {
@@ -707,6 +723,13 @@ impl AppState {
             chapter: self.config.chapter.max(1),
             verse: self.config.verse.max(1),
         })
+    }
+
+    pub fn references(&self) -> ReferenceLookup<'_> {
+        ReferenceLookup {
+            books: &self.books,
+            verses: &self.verse_index,
+        }
     }
 
     /// The pane whose passage the user is interacting with: the side pane when
@@ -801,14 +824,16 @@ impl AppState {
     }
 
     pub fn ensure_active_loaded(&mut self) {
-        let idx = self.active_tab.min(self.tabs.len().saturating_sub(1));
-        self.load_tab_at(idx);
+        self.load_tab_at(self.active_tab_index());
     }
 
     fn load_tab_at(&mut self, idx: usize) {
         let Some(db) = self.db.clone() else { return };
         let user_db = self.user_db.clone();
-        let books = self.books.clone();
+        let references = ReferenceLookup {
+            books: &self.books,
+            verses: &self.verse_index,
+        };
         let opts = LayoutOpts {
             interlinear: self.config.interlinear,
             paragraphs: self.config.paragraphs,
@@ -825,7 +850,7 @@ impl AppState {
                 tab,
                 &db,
                 user_db.as_deref(),
-                &books,
+                references,
                 opts,
                 continuous,
                 &default_module,
@@ -835,7 +860,7 @@ impl AppState {
                     guest,
                     &db,
                     user_db.as_deref(),
-                    &books,
+                    references,
                     opts,
                     continuous,
                     &default_module,
@@ -845,12 +870,7 @@ impl AppState {
     }
 
     pub fn pane_mut(&mut self, is_guest: bool) -> Option<&mut Tab> {
-        let tab = self.current_tab_mut();
-        if is_guest {
-            tab.guest.as_deref_mut()
-        } else {
-            Some(tab)
-        }
+        self.current_tab_mut().pane_mut(is_guest)
     }
 
     pub fn update_verse_highlights(&mut self, now: f64, tx: &mut Tx) -> bool {
@@ -869,12 +889,16 @@ impl AppState {
     pub fn extend_reel(&mut self, is_guest: bool, forward: bool) -> bool {
         let Some(db) = self.db.clone() else { return false };
         let user_db = self.user_db.clone();
-        let books = self.books.clone();
+        let references = ReferenceLookup {
+            books: &self.books,
+            verses: &self.verse_index,
+        };
         let opts = LayoutOpts {
             interlinear: self.config.interlinear,
             paragraphs: self.config.paragraphs,
         };
-        let Some(tab) = self.pane_mut(is_guest) else { return false };
+        let idx = self.active_tab_index();
+        let Some(tab) = self.tabs[idx].pane_mut(is_guest) else { return false };
         let end = if forward { tab.reel.last() } else { tab.reel.first() };
         let Some(end) = end else { return false };
         let end = Ref {
@@ -883,16 +907,16 @@ impl AppState {
             verse: 1,
         };
         let step = if forward {
-            nav::next_chapter(&db, &books, end)
+            nav::next_chapter(&db, references.books, end)
         } else {
-            nav::prev_chapter(&db, &books, end)
+            nav::prev_chapter(&db, references.books, end)
         };
         let Ok(to) = step else { return false };
         // The reel stays within one book.
         if to.book != end.book || to.chapter == end.chapter {
             return false;
         }
-        let ch = load_chapter(&db, user_db.as_deref(), &books, opts, to.book, to.chapter);
+        let ch = load_chapter(&db, user_db.as_deref(), references, opts, to.book, to.chapter);
         if forward {
             tab.reel.push(ch);
         } else {
@@ -1341,20 +1365,17 @@ impl AppState {
         }
         let Some(db) = self.db.clone() else { return };
         let user_db = self.user_db.clone();
-        let books = self.books.clone();
+        let references = ReferenceLookup {
+            books: &self.books,
+            verses: &self.verse_index,
+        };
         let cur_ref = self.active_ref();
 
-        let tab = if for_guest {
-            match self.current_tab_mut().guest.as_deref_mut() {
-                Some(g) => g,
-                None => return,
-            }
-        } else {
-            self.current_tab_mut()
-        };
+        let idx = self.active_tab_index();
+        let Some(tab) = self.tabs[idx].pane_mut(for_guest) else { return };
 
         let raw = tab.search.query.text.trim().to_string();
-        tab.search.goto_ref = nav::parse_ref(&raw, &books, cur_ref);
+        tab.search.goto_ref = nav::parse_ref(&raw, references, cur_ref);
         tab.search.hits.clear();
         tab.search.cursor = None;
         tab.search.highlight = HighlightQuery::default();
@@ -1371,19 +1392,11 @@ impl AppState {
         }
 
         // Check for book-scoped query like "John/light"
-        let (query_text, forced_book) = if let Some((lhs, rhs)) = raw.split_once('/') {
-            if let Some(r) = nav::parse_ref(&format!("{} 1:1", lhs.trim()), &books, cur_ref) {
-                (rhs.trim().to_string(), Some(r.book))
-            } else {
-                (raw.clone(), None)
-            }
-        } else {
-            (raw.clone(), None)
-        };
+        let (query_text, forced_book) = scoped_search_query(&raw, references.books, cur_ref.book);
 
         // Check for Strong's code query like "H430" or "G2316" in KJV scope
         if tab.search.scope == SearchScope::Kjv {
-            if let Some((num, lang)) = db::parse_strongs_code(&query_text) {
+            if let Some((num, lang)) = db::parse_strongs_code(query_text) {
                 let code = format!("{lang}{num}");
                 let window = strongs_window(forced_book, tab.search.book_chip, None);
                 if let Ok((occs, listed, by_book)) = db::strongs_page(&db, &code, window) {
@@ -1402,7 +1415,7 @@ impl AppState {
         if tab.search.scope == SearchScope::Notes {
             if let Some(udb) = &user_db {
                 if let Some(compiled) =
-                    db::compile_query_with_case(&query_text, tab.search.mode, tab.search.match_case)
+                    db::compile_query_with_case(query_text, tab.search.mode, tab.search.match_case)
                 {
                     let page = user_db::search_notes(
                         udb,
@@ -1429,7 +1442,7 @@ impl AppState {
                                 kind: db::LibraryKind::Note,
                                 module: "Notes".into(),
                                 title: nav::format_ref(
-                                    &books,
+                                    references.books,
                                     Ref {
                                         book: n.book,
                                         chapter: n.chapter,
@@ -1450,12 +1463,12 @@ impl AppState {
         }
 
         let Some(compiled) =
-            db::compile_query_with_case(&query_text, tab.search.mode, tab.search.match_case)
+            db::compile_query_with_case(query_text, tab.search.mode, tab.search.match_case)
         else {
             return;
         };
         tab.search.highlight =
-            HighlightQuery::new(&query_text, tab.search.mode, tab.search.match_case);
+            HighlightQuery::new(query_text, tab.search.mode, tab.search.match_case);
         let mut filter = VerseFilter::default();
         if let Some(b) = forced_book {
             filter.book = Some(b);
@@ -1480,26 +1493,11 @@ impl AppState {
 
     pub fn load_more_search(&mut self, for_guest: bool) {
         let Some(db) = self.db.clone() else { return };
-        let cur_ref = self.active_ref();
-        let books = self.books.clone();
-        let tab = if for_guest {
-            match self.current_tab_mut().guest.as_deref_mut() {
-                Some(g) => g,
-                None => return,
-            }
-        } else {
-            self.current_tab_mut()
-        };
-        let raw = tab.search.query.text.trim().to_string();
-        let (query_text, forced_book) = if let Some((lhs, rhs)) = raw.split_once('/') {
-            if let Some(r) = nav::parse_ref(&format!("{} 1:1", lhs.trim()), &books, cur_ref) {
-                (rhs.trim().to_string(), Some(r.book))
-            } else {
-                (raw, None)
-            }
-        } else {
-            (raw, None)
-        };
+        let current_book = self.active_ref().book;
+        let idx = self.active_tab_index();
+        let Some(tab) = self.tabs[idx].pane_mut(for_guest) else { return };
+        let (query_text, forced_book) =
+            scoped_search_query(tab.search.query.text.trim(), &self.books, current_book);
         if let Some(code) = tab.search.strongs_code.clone() {
             let Some(last) = tab.search.strongs_hits.last() else {
                 return;
@@ -1515,7 +1513,7 @@ impl AppState {
             return;
         };
         let Some(compiled) =
-            db::compile_query_with_case(&query_text, tab.search.mode, tab.search.match_case)
+            db::compile_query_with_case(query_text, tab.search.mode, tab.search.match_case)
         else {
             return;
         };
@@ -2401,6 +2399,24 @@ fn strongs_window(
     }
 }
 
+fn scoped_search_query<'a>(
+    raw: &'a str,
+    books: &[Book],
+    current_book: u8,
+) -> (&'a str, Option<u8>) {
+    if let Some((book, query)) = raw.split_once('/') {
+        let book = if book.trim().is_empty() {
+            Some(current_book)
+        } else {
+            nav::match_book(book, books)
+        };
+        if let Some(book) = book {
+            return (query.trim(), Some(book));
+        }
+    }
+    (raw, None)
+}
+
 fn highlight_query_in_tab(tab: &mut Tab, highlight: &HighlightQuery) {
     let Some(ch) = &tab.chapter else { return };
     let text = &ch.layout.text;
@@ -2419,7 +2435,7 @@ fn highlight_query_in_tab(tab: &mut Tab, highlight: &HighlightQuery) {
 fn load_chapter(
     db: &Connection,
     user_db: Option<&Connection>,
-    books: &[Book],
+    references: ReferenceLookup<'_>,
     opts: LayoutOpts,
     book: u8,
     chapter: u8,
@@ -2432,7 +2448,7 @@ fn load_chapter(
     let mhc_verses =
         db::chapter_resource_verses(db, MHC_MODULE, book, chapter).unwrap_or_default();
     let ch_layout =
-        layout::layout_chapter(&verses, books, &tsk_refs, &mhc_verses, &words, &[], opts);
+        layout::layout_chapter(&verses, references, &tsk_refs, &mhc_verses, &words, &[], opts);
     let marks = user_db
         .and_then(|udb| user_db::chapter_marks(udb, book, chapter).ok())
         .unwrap_or_default();
@@ -2453,11 +2469,12 @@ fn load_single_tab(
     tab: &mut Tab,
     db: &Connection,
     user_db: Option<&Connection>,
-    books: &[Book],
+    references: ReferenceLookup<'_>,
     opts: LayoutOpts,
     continuous: bool,
     default_module: &str,
 ) {
+    let books = references.books;
     match &tab.kind {
         TabKind::Passage { at } => {
             let at = *at;
@@ -2468,13 +2485,13 @@ fn load_single_tab(
                 tab.reel.clear();
                 if !tab.chapter.as_ref().is_some_and(fits) {
                     tab.chapter =
-                        Some(load_chapter(db, user_db, books, opts, at.book, at.chapter));
+                        Some(load_chapter(db, user_db, references, opts, at.book, at.chapter));
                 }
                 return;
             }
             for c in &mut tab.reel {
                 if !c.has_opts(opts) {
-                    *c = load_chapter(db, user_db, books, opts, c.book, c.chapter);
+                    *c = load_chapter(db, user_db, references, opts, c.book, c.chapter);
                 }
             }
             if let Some(c) = tab.reel.iter().find(|c| fits(c)) {
@@ -2484,7 +2501,7 @@ fn load_single_tab(
             } else {
                 let c = match tab.chapter.take() {
                     Some(c) if fits(&c) => c,
-                    _ => load_chapter(db, user_db, books, opts, at.book, at.chapter),
+                    _ => load_chapter(db, user_db, references, opts, at.book, at.chapter),
                 };
                 tab.reel = vec![c.clone()];
                 tab.reel_gen += 1;

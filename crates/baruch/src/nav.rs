@@ -1,4 +1,4 @@
-use baruch_db::{self, Book};
+use baruch_db::{self, Book, VerseIndex};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ref {
@@ -7,27 +7,47 @@ pub struct Ref {
     pub verse: u8,
 }
 
-/// Parse "John 3:16", "Jn 3:16", "Genesis 1", "3:16" (current book), or "1".
-pub fn parse_ref(input: &str, books: &[Book], current: Ref) -> Option<Ref> {
+#[derive(Clone, Copy)]
+pub struct ReferenceLookup<'a> {
+    pub books: &'a [Book],
+    pub verses: &'a VerseIndex,
+}
+
+impl ReferenceLookup<'_> {
+    pub fn contains(self, at: Ref) -> bool {
+        self.verses.contains(&(at.book, at.chapter, at.verse))
+    }
+}
+
+pub fn is_line_break(c: char) -> bool {
+    matches!(
+        c,
+        '\n' | '\r' | '\u{000b}' | '\u{000c}' | '\u{0085}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+/// Parse an existing reference such as "John 3:16", "Jn 3:16", "Genesis 1", or "3:16".
+pub fn parse_ref(input: &str, references: ReferenceLookup<'_>, current: Ref) -> Option<Ref> {
     let input = input.trim();
-    if input.is_empty() {
+    if input.is_empty() || input.contains(is_line_break) {
         return None;
     }
 
     let (book_part, rest) = split_book_and_nums(input);
-    let (chapter, verse) = parse_chapter_verse(rest, current)?;
+    let (chapter, verse) = parse_chapter_verse(rest)?;
 
     let book = if book_part.is_empty() {
         current.book
     } else {
-        match_book(book_part, books)?
+        match_book(book_part, references.books)?
     };
 
-    Some(Ref {
+    let at = Ref {
         book,
-        chapter: chapter.max(1),
-        verse: verse.max(1),
-    })
+        chapter,
+        verse,
+    };
+    references.contains(at).then_some(at)
 }
 
 fn split_book_and_nums(input: &str) -> (&str, &str) {
@@ -47,7 +67,7 @@ fn split_book_and_nums(input: &str) -> (&str, &str) {
     (book, nums)
 }
 
-fn parse_chapter_verse(rest: &str, current: Ref) -> Option<(u8, u8)> {
+fn parse_chapter_verse(rest: &str) -> Option<(u8, u8)> {
     let rest = rest.trim();
     if rest.is_empty() {
         return Some((1, 1));
@@ -61,10 +81,7 @@ fn parse_chapter_verse(rest: &str, current: Ref) -> Option<(u8, u8)> {
     match parts.as_slice() {
         [c] => Some((c.parse().ok()?, 1)),
         [c, v] => Some((c.parse().ok()?, v.parse().ok()?)),
-        _ => {
-            let _ = current;
-            None
-        }
+        _ => None,
     }
 }
 
@@ -84,7 +101,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("re", "revelation"),
 ];
 
-fn match_book(query: &str, books: &[Book]) -> Option<u8> {
+pub fn match_book(query: &str, books: &[Book]) -> Option<u8> {
     let q = normalize(query);
     if q.is_empty() {
         return None;
@@ -340,27 +357,100 @@ pub fn prev_chapter(
 }
 
 #[cfg(test)]
+pub fn test_references() -> ReferenceLookup<'static> {
+    static BIBLE: std::sync::OnceLock<(Vec<Book>, VerseIndex)> = std::sync::OnceLock::new();
+    let (books, verses) = BIBLE.get_or_init(|| {
+        let books = [
+            (1, "Ge", "Genesis"),
+            (2, "Ex", "Exodus"),
+            (3, "Le", "Leviticus"),
+            (4, "Nu", "Numbers"),
+            (5, "De", "Deuteronomy"),
+            (6, "Jos", "Joshua"),
+            (9, "1Sa", "1 Samuel"),
+            (10, "2Sa", "2 Samuel"),
+            (11, "1Ki", "1 Kings"),
+            (13, "1Ch", "1 Chronicles"),
+            (14, "2Ch", "2 Chronicles"),
+            (18, "Job", "Job"),
+            (19, "Ps", "Psalms"),
+            (20, "Pr", "Proverbs"),
+            (23, "Isa", "Isaiah"),
+            (35, "Hab", "Habakkuk"),
+            (40, "Mt", "Matthew"),
+            (41, "Mr", "Mark"),
+            (43, "Joh", "John"),
+            (44, "Ac", "Acts"),
+            (45, "Ro", "Romans"),
+            (46, "1Co", "1 Corinthians"),
+            (50, "Php", "Philippians"),
+            (52, "1Th", "1 Thessalonians"),
+            (58, "Heb", "Hebrews"),
+            (61, "2Pe", "2 Peter"),
+            (62, "1Jo", "1 John"),
+            (63, "2Jo", "2 John"),
+            (64, "3Jo", "3 John"),
+        ]
+        .into_iter()
+        .map(|(id, abbrev, name)| Book {
+            id,
+            abbrev: abbrev.into(),
+            name: name.into(),
+        })
+        .collect();
+        // Only the chapters cited by the parser and layout fixtures.
+        let chapters: &[(u8, &[(u8, u8)])] = &[
+            (1, &[(1, 31), (2, 25), (3, 24), (4, 26)]),
+            (2, &[(20, 26), (21, 36), (31, 18)]),
+            (3, &[(4, 35), (6, 30)]),
+            (5, &[(4, 49)]),
+            (9, &[(2, 36), (16, 23), (24, 22), (26, 25)]),
+            (10, &[(1, 27)]),
+            (11, &[(3, 28)]),
+            (13, &[(16, 43)]),
+            (14, &[(22, 12)]),
+            (18, &[(1, 22), (26, 14), (31, 40)]),
+            (19, &[(17, 15), (34, 22), (39, 13), (104, 35), (119, 176)]),
+            (20, &[(3, 35), (8, 36), (16, 33)]),
+            (23, &[(45, 25)]),
+            (35, &[(3, 19)]),
+            (40, &[(2, 23), (5, 48), (6, 34), (16, 28), (23, 39), (24, 51), (26, 75)]),
+            (41, &[(13, 37)]),
+            (
+                43,
+                &[
+                    (1, 51), (2, 25), (3, 36), (5, 47), (6, 71), (7, 53), (8, 59), (9, 41),
+                    (10, 42), (11, 57), (12, 50), (14, 31), (15, 27), (20, 31), (21, 25),
+                ],
+            ),
+            (44, &[(2, 47)]),
+            (45, &[(13, 14)]),
+            (46, &[(3, 23)]),
+            (50, &[(1, 30)]),
+            (52, &[(4, 18)]),
+            (58, &[(1, 14)]),
+            (61, &[(1, 21)]),
+            (62, &[(1, 10), (5, 21)]),
+            (63, &[(1, 13)]),
+            (64, &[(1, 14)]),
+        ];
+        let mut verses = VerseIndex::new();
+        for &(book, chapters) in chapters {
+            for &(chapter, last) in chapters {
+                verses.extend((1..=last).map(|verse| (book, chapter, verse)));
+            }
+        }
+        (books, verses)
+    });
+    ReferenceLookup { books, verses }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn books() -> Vec<Book> {
-        vec![
-            Book {
-                id: 1,
-                abbrev: "Ge".into(),
-                name: "Genesis".into(),
-            },
-            Book {
-                id: 43,
-                abbrev: "Joh".into(),
-                name: "John".into(),
-            },
-            Book {
-                id: 62,
-                abbrev: "1Jo".into(),
-                name: "1 John".into(),
-            },
-        ]
+    fn books() -> &'static [Book] {
+        test_references().books
     }
 
     fn cur() -> Ref {
@@ -373,9 +463,9 @@ mod tests {
 
     #[test]
     fn parses_full_and_abbrev() {
-        let b = books();
+        let refs = test_references();
         assert_eq!(
-            parse_ref("John 3:16", &b, cur()).unwrap(),
+            parse_ref("John 3:16", refs, cur()).unwrap(),
             Ref {
                 book: 43,
                 chapter: 3,
@@ -383,7 +473,7 @@ mod tests {
             }
         );
         assert_eq!(
-            parse_ref("jn 3:16", &b, cur()).unwrap(),
+            parse_ref("jn 3:16", refs, cur()).unwrap(),
             Ref {
                 book: 43,
                 chapter: 3,
@@ -391,7 +481,7 @@ mod tests {
             }
         );
         assert_eq!(
-            parse_ref("Genesis 1", &b, cur()).unwrap(),
+            parse_ref("Genesis 1", refs, cur()).unwrap(),
             Ref {
                 book: 1,
                 chapter: 1,
@@ -399,7 +489,7 @@ mod tests {
             }
         );
         assert_eq!(
-            parse_ref("3:16", &b, cur()).unwrap(),
+            parse_ref("3:16", refs, cur()).unwrap(),
             Ref {
                 book: 1,
                 chapter: 3,
@@ -410,8 +500,18 @@ mod tests {
 
     #[test]
     fn one_john_not_john() {
-        let b = books();
-        assert_eq!(parse_ref("1 John 1:1", &b, cur()).unwrap().book, 62);
+        let at = parse_ref("1 John 1:1", test_references(), cur());
+        assert_eq!(at, Some(r(62, 1, 1)));
+    }
+
+    #[test]
+    fn rejects_nonexistent_and_multiline_references() {
+        let refs = test_references();
+        let john = r(43, 1, 1);
+        for input in ["John 39", "21:26", "John 0:1", "John 1:0", "John\n21"] {
+            assert_eq!(parse_ref(input, refs, john), None, "{input:?}");
+        }
+        assert_eq!(parse_ref("21:25", refs, john), Some(r(43, 21, 25)));
     }
 
     #[test]
@@ -419,7 +519,7 @@ mod tests {
         let b = books();
         assert_eq!(
             format_ref(
-                &b,
+                b,
                 Ref {
                     book: 43,
                     chapter: 3,
@@ -458,7 +558,7 @@ mod tests {
         let b = books();
         let last_ch = |_| 21;
         let last_v = |_, _| 25;
-        let f = |from, to| format_range(&b, VerseRange { from, to }, last_ch, last_v);
+        let f = |from, to| format_range(b, VerseRange { from, to }, last_ch, last_v);
         assert_eq!(f(r(43, 15, 1), r(43, 15, END)), "John 15");
         assert_eq!(f(r(43, 13, 1), r(43, 17, 25)), "John 13–17");
         assert_eq!(f(r(43, 1, 1), r(43, END, END)), "John");

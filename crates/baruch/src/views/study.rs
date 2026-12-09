@@ -129,7 +129,7 @@ fn render_commentary_sections(
                     .child(rich_text::render_cited_text(
                         &format!("{prefix}-body-{}-{idx}", tab.id),
                         body,
-                        &s.books,
+                        s.references(),
                         s.config.font_size,
                         palette,
                         true,

@@ -172,7 +172,7 @@ pub fn render_library(
             .child(rich_text::render_cited_text(
                 &format!("lib-body-{}-{}", tab.id, lib.entry_index.unwrap_or(0)),
                 &body_text,
-                &s.books,
+                s.references(),
                 s.config.font_size,
                 palette,
                 true,

@@ -4,10 +4,10 @@
 
 use crate::highlight::HighlightQuery;
 use crate::layout::{self, ChapterLayout};
+use crate::nav::ReferenceLookup;
 use crate::theme::Palette;
 use crate::tsk_parse;
 use crate::user_db::VerseMarks;
-use baruch_db::Book;
 use rune::tok::{Family, TextStyle};
 use rune::{Color, Direction, El, Link, LinkPaint, PointerPress, Span, TextHighlight, Tx, text};
 use std::collections::HashMap;
@@ -313,7 +313,7 @@ pub fn verse_highlight_key(text_key: &str, verse: u8) -> String {
 pub fn render_cited_text<S: 'static>(
     key: &str,
     body: &str,
-    books: &[Book],
+    references: ReferenceLookup<'_>,
     font_size: i32,
     palette: &Palette,
     serif: bool,
@@ -321,7 +321,7 @@ pub fn render_cited_text<S: 'static>(
     on_cite_secondary: impl Fn(&mut S, &str, PointerPress, &mut Tx) + 'static,
 ) -> El {
     let map = char_to_byte_map(body);
-    let citations = tsk_parse::citations(body, books);
+    let citations = tsk_parse::citations(body, references);
     let mut spans = Vec::with_capacity(citations.len());
     let mut links = Vec::with_capacity(citations.len());
 
