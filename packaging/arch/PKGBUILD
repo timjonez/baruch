@@ -1,6 +1,6 @@
 # Maintainer: Tim Jones <timjonez@protonmail.com>
 pkgname=baruch
-pkgver=0.3.2
+pkgver=0.3.3
 pkgrel=1
 pkgdesc='Offline King James Bible study app with commentary, lexicons, and notes'
 arch=('x86_64' 'aarch64')
