@@ -1,0 +1,70 @@
+# Maintainer: Tim Jones <timjonez@protonmail.com>
+pkgname=baruch
+pkgver=0.3.2
+pkgrel=1
+pkgdesc='Offline King James Bible study app with commentary, lexicons, and notes'
+arch=('x86_64' 'aarch64')
+url='https://github.com/timjonez/baruch'
+license=('MIT' 'OFL-1.1' 'CC-BY-4.0')
+depends=(
+  'fontconfig'
+  'gcc-libs'
+  'glibc'
+  'hicolor-icon-theme'
+  'libx11'
+  'libxcb'
+  'libxcursor'
+  'libxi'
+  'libxkbcommon'
+  'libxkbcommon-x11'
+  'libxrandr'
+  'vulkan-icd-loader'
+  'wayland'
+)
+makedepends=(
+  'cargo'
+  'git'
+  'pkgconf'
+)
+optdepends=(
+  'vulkan-driver: GPU-accelerated rendering'
+  'xdg-desktop-portal: native file export dialog'
+  'xdg-utils: open release and external links in the browser'
+)
+options=('!lto' '!debug')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  export BARUCH_PACKAGED=arch
+  cargo build --frozen --release -p baruch
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  local app_id=io.github.timjonez.baruch
+
+  install -Dm755 target/release/baruch "$pkgdir/usr/bin/baruch"
+  install -Dm644 data/baruch.sqlite.gz "$pkgdir/usr/share/baruch/baruch.sqlite.gz"
+  install -Dm644 "assets/$app_id.desktop" "$pkgdir/usr/share/applications/$app_id.desktop"
+  for size in 256x256 512x512; do
+    install -Dm644 "assets/icons/hicolor/$size/apps/$app_id.png" \
+      "$pkgdir/usr/share/icons/hicolor/$size/apps/$app_id.png"
+  done
+  install -Dm644 "assets/icons/hicolor/scalable/apps/$app_id-symbolic.svg" \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/$app_id-symbolic.svg"
+
+  install -Dm644 packaging/debian/copyright "$pkgdir/usr/share/licenses/$pkgname/copyright"
+  install -Dm644 crates/baruch/fonts/Literata-OFL.txt \
+    "$pkgdir/usr/share/licenses/$pkgname/Literata-OFL.txt"
+  install -Dm644 data/README.md "$pkgdir/usr/share/doc/$pkgname/data-sources.md"
+}

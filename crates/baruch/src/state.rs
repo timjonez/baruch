@@ -621,7 +621,7 @@ impl AppState {
                 "column_width",
                 if self.config.column_width > 0 { "custom" } else { "auto" }.into(),
             ),
-            ("install", if updater::PACKAGED { "deb" } else { "standalone" }.into()),
+            ("install", updater::install_kind().into()),
             ("has_bookmarks", (!self.bookmarks_cache.is_empty()).into()),
             ("has_notes", (!self.notes_cache.is_empty()).into()),
         ];
