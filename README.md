@@ -6,7 +6,7 @@
 
 An offline Bible study app for the King James Version—pairing Scripture with commentary, cross-references, Hebrew and Greek lexicons, word study, and personal notes.
 
-Built in Rust with [Rune](https://github.com/anomalyco/rune) for macOS, Windows, and Linux. The entire reference library ships in a single SQLite database, so everything runs locally with no internet connection.
+Built in Rust with [Rune](https://github.com/anomalyco/rune) for macOS, Windows, and Linux. The entire reference library ships in a single SQLite database, so everything runs locally with no internet connection. (Update checks and opt-in [usage stats](#usage-stats) are the only network use.)
 
 ## Built-in library
 
@@ -92,6 +92,17 @@ Baruch checks GitHub Releases on launch and shows a banner when a newer version 
 - **Releasing:** Bump `version` in `Cargo.toml`, commit, and push a tag (e.g. `git tag v0.2.0 && git push origin v0.2.0`). `.github/workflows/release.yml` builds Linux, macOS, and Windows binaries plus the Windows installer (`packaging/windows/baruch.iss`), attaches `baruch.sqlite.gz` when changed, generates `SHA256SUMS.txt`, and publishes the release.
 - Set `BARUCH_NO_AUTO_UPDATE=1` to disable launch checks.
 
+## Usage stats
+
+On first launch, release builds ask whether to share anonymous usage stats. Nothing is sent unless you say yes, and you can change your answer anytime with **Share Anonymous Usage Stats** in the main menu. Stats go to [Aptabase](https://aptabase.com), an open-source analytics service that doesn't use device IDs, and include:
+
+- **Each launch:** app version, OS name and version, CPU architecture, locale, Linux desktop, install type (`.deb` or standalone), and display settings (layout, continuous scrolling, text size, theme, custom column width, and whether you have any bookmarks or notes).
+- **Features used:** search (scope and match mode only), word lookups, cross-references, opened views (commentary, Treasury, library work, word study, and so on), bookmarks, highlights, notes, copy, export, Go To, help, and settings changes. Each is counted once per launch.
+
+Stats never include what you read, search for, or write, or your bookmarked, highlighted, or noted verses. Each launch gets a new random session ID, so launches can't be linked. Set `BARUCH_NO_ANALYTICS=1` or `DO_NOT_TRACK=1` to turn stats off and skip the question.
+
+Builds from source never send anything: stats are compiled in only when `BARUCH_APTABASE_KEY` (an Aptabase app key) is set at build time. The release workflow reads it from the repository secret of the same name. For a self-hosted Aptabase, also set `BARUCH_APTABASE_HOST`.
+
 ## Files
 
 | Path | Contents |
@@ -101,3 +112,4 @@ Baruch checks GitHub Releases on launch and shows a banner when a newer version 
 | `~/.config/baruch/state.toml` | Last position, font size, layout, and preferences |
 | `BARUCH_THEME` | Optional path to an Omarchy-style `colors.toml` |
 | `BARUCH_NO_AUTO_UPDATE` | Set to `1` to disable launch update checks |
+| `BARUCH_NO_ANALYTICS` | Set to `1` to disable usage stats (so does `DO_NOT_TRACK=1`) |

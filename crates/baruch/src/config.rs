@@ -38,6 +38,9 @@ pub struct State {
     /// Shared by a chapter, commentary, the Treasury, a library article, and a note.
     #[serde(default)]
     pub column_width: i32,
+    /// Anonymous usage stats consent. `None` until the first-launch prompt is answered.
+    #[serde(default)]
+    pub analytics: Option<bool>,
 }
 
 fn default_font_size() -> i32 {
@@ -62,6 +65,7 @@ impl Default for State {
             search_match_case: false,
             search_words: 0,
             column_width: 0,
+            analytics: None,
         }
     }
 }
@@ -90,6 +94,7 @@ impl State {
             search_match_case: false,
             search_words: 0,
             column_width: 0,
+            analytics: None,
         }
     }
 }
@@ -327,6 +332,19 @@ mod tests {
         assert_eq!(s.font_size, layout::DEFAULT_FONT);
         assert_eq!(s.column_width, 0);
         assert!(!s.search_match_case);
+        assert_eq!(s.analytics, None);
+    }
+
+    #[test]
+    fn analytics_consent_round_trips_in_state() {
+        for consent in [Some(true), Some(false), None] {
+            let state = State {
+                analytics: consent,
+                ..State::default()
+            };
+            let restored: State = toml::from_str(&toml::to_string(&state).unwrap()).unwrap();
+            assert_eq!(restored.analytics, consent);
+        }
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub mod search;
 pub mod study;
 pub mod word_study;
 
+use crate::analytics;
 use crate::icons;
 use crate::state::{AppState, Overlay, Tab};
 use crate::theme::Palette;
@@ -74,6 +75,7 @@ pub fn toggle_button(label: impl Into<String>, on: bool, kit: &Kit) -> Button {
 
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let palette = Palette::resolve(cx.system_dark(), s.theme_override);
+    analytics::observe_theme(palette.dark);
     let kit = palette.to_kit_scaled(s.ui_scale());
 
     if let Some(err) = &s.db_error {

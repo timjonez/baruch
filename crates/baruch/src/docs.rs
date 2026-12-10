@@ -247,6 +247,10 @@ pub const SECTIONS: &[DocSection] = &[
                 title: "Local storage",
                 body: "Bookmarks, notes, and highlights are stored separately from the shipped Bible database in your local user data directory. Preferences (position, text size, column width, layout) save automatically.",
             },
+            DocBlock::Feature {
+                title: "Anonymous usage stats",
+                body: "If you agree on first launch, Baruch sends anonymous stats: the app version, your operating system, display settings, and which features get used. It never sends what you read, search for, or write, and nothing identifies you. Turn it off anytime with Share Anonymous Usage Stats in the main menu.",
+            },
         ],
     },
 ];

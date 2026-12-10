@@ -1,5 +1,6 @@
 //! Application state and domain actions for the Rune Bible reader.
 
+use crate::analytics::{self, track, track_with};
 use crate::config;
 use crate::highlight::HighlightQuery;
 use crate::history::History;
@@ -384,6 +385,8 @@ pub enum Overlay {
         input: TextEdit,
     },
     ShortcutsDialog,
+    /// First-launch question: share anonymous usage stats?
+    AnalyticsConsent,
     AboutDialog {
         section: usize,
     },
@@ -542,9 +545,50 @@ impl AppState {
             app_handle: None,
             strongs_counts: HashMap::new(),
         };
+        if analytics::available() && app.config.analytics.is_none() {
+            app.overlay = Overlay::AnalyticsConsent;
+        }
         app.reload_marks_lists();
         app.ensure_active_loaded();
         app
+    }
+
+    /// Record the user's answer to sharing usage stats and start or stop sending.
+    pub fn set_analytics(&mut self, on: bool) {
+        if matches!(self.overlay, Overlay::AnalyticsConsent) {
+            self.overlay = Overlay::None;
+        }
+        self.config.analytics = Some(on);
+        self.persist_config();
+        self.start_analytics();
+    }
+
+    /// Begin (or stop) sending according to the saved consent.
+    pub fn start_analytics(&self) {
+        let launch = self.analytics_launch_props();
+        analytics::set_enabled(self.config.analytics == Some(true), move || launch);
+    }
+
+    /// Settings snapshot sent with the launch event. No reading position or content.
+    fn analytics_launch_props(&self) -> analytics::Props {
+        let mut props: analytics::Props = vec![
+            ("layout", if self.config.paragraphs { "paragraphs" } else { "verses" }.into()),
+            ("continuous", self.config.continuous.into()),
+            ("font_size", self.config.font_size.into()),
+            (
+                "column_width",
+                if self.config.column_width > 0 { "custom" } else { "auto" }.into(),
+            ),
+            ("install", if updater::PACKAGED { "deb" } else { "standalone" }.into()),
+            ("has_bookmarks", (!self.bookmarks_cache.is_empty()).into()),
+            ("has_notes", (!self.notes_cache.is_empty()).into()),
+        ];
+        if cfg!(target_os = "linux") {
+            if let Ok(desktop) = std::env::var("XDG_CURRENT_DESKTOP") {
+                props.push(("desktop", desktop.chars().take(40).collect::<String>().into()));
+            }
+        }
+        props
     }
 
     /// Unique KJV verses tagged with `code`, counted once per code.
@@ -736,6 +780,7 @@ impl AppState {
 
     /// Open the Go To dialog with an empty, focused input (Ctrl+L and the launcher).
     pub fn open_goto(&mut self) {
+        track("goto_opened");
         let mut input = TextEdit::new("");
         input.focused = true;
         self.overlay = Overlay::GotoDialog { input };
@@ -746,6 +791,10 @@ impl AppState {
     }
 
     pub fn close_overlay(&mut self) {
+        // Dismissing the consent question without answering counts as no.
+        if matches!(self.overlay, Overlay::AnalyticsConsent) {
+            self.set_analytics(false);
+        }
         self.overlay = Overlay::None;
         self.resource_menu = None;
         self.app_menu_library_open = false;
@@ -940,6 +989,7 @@ impl AppState {
     }
 
     pub fn toggle_continuous(&mut self) {
+        track_setting("continuous");
         self.config.continuous = !self.config.continuous;
         self.ensure_active_loaded();
         self.persist_config();
@@ -1137,6 +1187,7 @@ impl AppState {
     pub fn new_tab(&mut self, kind: TabKind) {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
+        track_view(&kind, "tab");
         let mut tab = Tab::new(id, kind);
         if let Some(m) = self.dict_modules.first() {
             tab.library.module = m.id.clone();
@@ -1150,6 +1201,7 @@ impl AppState {
     pub fn open_in_current_or_new_tab(&mut self, kind: TabKind) {
         if self.current_tab().kind.is_blank() {
             let id = self.current_tab().id;
+            track_view(&kind, "tab");
             let mut tab = Tab::new(id, kind);
             if let Some(m) = self.dict_modules.first() {
                 tab.library.module = m.id.clone();
@@ -1191,6 +1243,7 @@ impl AppState {
     pub fn open_beside(&mut self, kind: TabKind) {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
+        track_view(&kind, "beside");
         let mut guest = Tab::new(id, kind);
         if !matches!(guest.kind, TabKind::Library { ref module, .. } if !module.is_empty()) {
             if let Some(m) = self.dict_modules.first() {
@@ -1220,6 +1273,7 @@ impl AppState {
         let Some(guest) = self.current_tab_mut().guest.take() else {
             return;
         };
+        track("move_to_tab");
         self.current_tab_mut().highlight_ranges.clear();
         self.tabs.push(*guest);
         self.active_tab = self.tabs.len() - 1;
@@ -1323,6 +1377,13 @@ impl AppState {
             self.sync_search_highlights();
             return;
         }
+        track_with(
+            "search",
+            vec![
+                ("scope", tab.search.scope.label().into()),
+                ("mode", tab.search.mode.label().into()),
+            ],
+        );
 
         // Check for book-scoped query like "John/light"
         let (query_text, forced_book) = if let Some((lhs, rhs)) = raw.split_once('/') {
@@ -1339,6 +1400,7 @@ impl AppState {
         if tab.search.scope == SearchScope::Kjv {
             if let Some((num, lang)) = db::parse_strongs_code(&query_text) {
                 let code = format!("{lang}{num}");
+                track("strongs_search");
                 let total = db::strongs_occurrence_count(&db, &code).unwrap_or(0);
                 let occs = db::strongs_occurrences(&db, &code, 200).unwrap_or_default();
                 tab.search.strongs_code = Some(code);
@@ -1752,6 +1814,7 @@ impl AppState {
     }
 
     pub fn open_word_lookup(&mut self, word_idx: usize, rect: Option<[f32; 4]>) {
+        track("word_lookup");
         let Some(db) = self.db.clone() else { return };
         let (word_text, codes) = {
             let Some(ch) = &self.reading_pane().chapter else {
@@ -1884,6 +1947,7 @@ impl AppState {
     }
 
     pub fn open_tsk_popover(&mut self, tsk_idx: usize, rect: Option<[f32; 4]>) {
+        track("cross_reference");
         let Some(db) = self.db.clone() else { return };
         let (verse, letter, heading, dests) = {
             let Some(ch) = &self.reading_pane().chapter else {
@@ -1967,6 +2031,9 @@ impl AppState {
     pub fn toggle_bookmark(&mut self, at: Ref) {
         let Some(udb) = &self.user_db else { return };
         if let Ok(added) = user_db::toggle_bookmark(udb, at) {
+            if added {
+                track("bookmark_added");
+            }
             let label = nav::format_ref(&self.books, at);
             self.reload_marks_lists();
             self.invalidate_chapter_caches();
@@ -1982,6 +2049,9 @@ impl AppState {
     pub fn set_highlight(&mut self, at: Ref, color: Option<&str>) {
         let Some(udb) = &self.user_db else { return };
         let _ = user_db::set_highlight(udb, at, color);
+        if color.is_some() {
+            track_with("highlight", vec![("target", "verse".into())]);
+        }
         self.invalidate_chapter_caches();
         self.ensure_active_loaded();
         let label = nav::format_ref(&self.books, at);
@@ -2000,6 +2070,9 @@ impl AppState {
     ) {
         let Some(udb) = &self.user_db else { return };
         let _ = user_db::apply_highlights(udb, book, chapter, spans, color);
+        if color.is_some() {
+            track_with("highlight", vec![("target", "words".into())]);
+        }
         self.invalidate_chapter_caches();
         self.ensure_active_loaded();
         let label = nav::format_chapter(&self.books, book, chapter);
@@ -2040,6 +2113,7 @@ impl AppState {
             let _ = user_db::delete_note(&udb, at);
         } else {
             let _ = user_db::upsert_note(&udb, at, &text);
+            track("note_saved");
         }
         self.reload_marks_lists();
         self.invalidate_chapter_caches();
@@ -2049,16 +2123,19 @@ impl AppState {
     pub fn copy_verse_citation(&self, at: Ref) -> Option<String> {
         let db = self.db.as_ref()?;
         let verse = db::get_verse(db, at.book, at.chapter, at.verse).ok()?;
+        track("copy_citation");
         Some(layout::copy_verses(&self.books, &[verse]))
     }
 
     pub fn export_marks_markdown(&mut self) -> Option<String> {
         let db = self.db.as_ref()?;
         let udb = self.user_db.as_ref()?;
+        track("export_markdown");
         user_db::export_markdown(udb, db, &self.books).ok()
     }
 
     pub fn change_font_size(&mut self, larger: bool) {
+        track_setting("font_size");
         self.config.font_size = if larger {
             layout::larger_font(self.config.font_size)
         } else {
@@ -2068,6 +2145,7 @@ impl AppState {
     }
 
     pub fn toggle_paragraphs(&mut self) {
+        track_setting("paragraphs");
         self.config.paragraphs = !self.config.paragraphs;
         self.invalidate_chapter_caches();
         self.ensure_active_loaded();
@@ -2075,6 +2153,7 @@ impl AppState {
     }
 
     pub fn set_column_width(&mut self, px: i32) {
+        track_setting("column_width");
         self.config.column_width = if px <= 0 {
             0
         } else {
@@ -2262,6 +2341,32 @@ impl AppState {
 }
 
 /// How far below the top of a passage viewport `height` tall the verse being read sits.
+/// Count a view being opened, by kind and where it opened. A library view also
+/// reports which reference work (a module id such as `EASTON`).
+fn track_view(kind: &TabKind, placement: &'static str) {
+    let view = match kind {
+        TabKind::Passage { .. } => "passage",
+        TabKind::Mhc { .. } => "commentary",
+        TabKind::Tsk { .. } => "treasury",
+        TabKind::Library { .. } => "library",
+        TabKind::Bookmarks => "bookmarks",
+        TabKind::Notes => "notes",
+        TabKind::Note { .. } => "note",
+        TabKind::Search => "search",
+        TabKind::WordStudy { .. } => "word_study",
+        TabKind::Blank => "blank",
+    };
+    let mut props: analytics::Props = vec![("view", view.into()), ("placement", placement.into())];
+    if let TabKind::Library { module, .. } = kind {
+        props.push(("module", module.clone().into()));
+    }
+    track_with("view_opened", props);
+}
+
+pub fn track_setting(setting: &'static str) {
+    track_with("setting_changed", vec![("setting", setting.into())]);
+}
+
 pub fn reading_line(height: f32) -> f32 {
     (height * 0.25).min(160.0)
 }
