@@ -5,20 +5,31 @@ use crate::config;
 use crate::highlight::HighlightQuery;
 use crate::history::History;
 use crate::layout::{self, ChapterLayout, LayoutOpts};
-use crate::nav::{self, Ref, VerseRange};
+use crate::nav::{self, Ref, ReferenceLookup, VerseRange};
 use crate::updater::{self, CheckOutcome, ReleaseInfo, UpdateStatus};
-use crate::user_db::{self, Bookmark, Note, VerseMarks};
+use crate::user_db::{self, Bookmark, ExportKinds, Note, VerseMarks};
 use crate::workspace::TabKind;
 use baruch_db::{
     self as db, Baseline, Book, BookCount, ChapterCount, ClickedDict, DictEntry, DictHit,
     DictModule, LibraryHit, MatchMode, Occurrence, SearchCursor, SearchScope, StrongDef, Verse,
-    VerseFilter, WordGroup, WordOpts, WordRow, WordStats, WordTarget,
+    VerseFilter, VerseIndex, WordGroup, WordOpts, WordRow, WordStats, WordTarget,
 };
 use rune::{TextEdit, Tx};
 use rusqlite::Connection;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
+
+/// Shows the save dialog and writes `markdown` to the chosen file. Returns the
+/// toast to show, or `None` when the user cancelled.
+fn save_export(dialog: rfd::FileDialog, markdown: &str) -> Option<String> {
+    let path = dialog.save_file()?;
+    Some(match std::fs::write(&path, markdown) {
+        Ok(()) => format!("Exported to {}", path.display()),
+        Err(err) => format!("Export failed: {err}"),
+    })
+}
 
 pub const MHC_MODULE: &str = "MHC";
 pub const TSK_MODULE: &str = "TSK";
@@ -74,6 +85,9 @@ pub struct SearchState {
 
 /// Pause after the last keystroke before a typed search runs.
 pub const SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
+
+/// Windows narrower than this, in logical pixels, open "beside" views as tabs.
+pub const NARROW_WINDOW_PX: f32 = 720.0;
 
 impl Default for SearchState {
     fn default() -> Self {
@@ -175,6 +189,12 @@ pub enum WsPickTarget {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RefPart {
+    Chapter,
+    Verse,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct VerseJump {
     pub at: Ref,
     pub highlight: bool,
@@ -213,6 +233,8 @@ pub struct Tab {
     pub library: LibraryState,
     pub word_study: WordStudyState,
     pub note_editor: TextEdit,
+    /// The verse chosen in this Bookmarks or Notes list.
+    pub mark_ref: Option<Ref>,
     pub highlight_ranges: Vec<(i32, i32)>,
     /// Reference chosen in a blank tab's Read pickers, waiting for the Open button.
     pub launch_ref: Option<Ref>,
@@ -245,6 +267,7 @@ impl Tab {
             library: LibraryState::default(),
             word_study: WordStudyState::default(),
             note_editor: TextEdit::new(""),
+            mark_ref: None,
             highlight_ranges: Vec::new(),
             launch_ref: None,
         }
@@ -317,6 +340,14 @@ impl Tab {
             TabKind::Blank => "New Tab".into(),
         }
     }
+
+    fn pane_mut(&mut self, is_guest: bool) -> Option<&mut Tab> {
+        if is_guest {
+            self.guest.as_deref_mut()
+        } else {
+            Some(self)
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -377,8 +408,9 @@ pub enum Overlay {
         filter: TextEdit,
         for_guest: bool,
     },
-    ChapterPicker {
-        book: u8,
+    RefNumberPicker {
+        part: RefPart,
+        at: Ref,
         for_guest: bool,
     },
     GotoDialog {
@@ -387,6 +419,9 @@ pub enum Overlay {
     ShortcutsDialog,
     /// First-launch question: share anonymous usage stats?
     AnalyticsConsent,
+    ExportDialog {
+        kinds: ExportKinds,
+    },
     AboutDialog {
         section: usize,
     },
@@ -407,6 +442,8 @@ pub enum Overlay {
         has_note: bool,
         highlight: Option<String>,
         highlight_spans: Vec<(u8, i32, i32)>,
+        /// Whether the selection overlaps an existing highlight (i.e. Clear would do something).
+        selection_highlighted: bool,
         pos: [f32; 2],
     },
     CiteMenu {
@@ -427,6 +464,7 @@ pub struct AppState {
     pub user_db: Option<Rc<Connection>>,
     pub db_error: Option<String>,
     pub books: Vec<Book>,
+    verse_index: VerseIndex,
     pub dict_modules: Vec<DictModule>,
     pub config: config::State,
     pub tabs: Vec<Tab>,
@@ -456,7 +494,8 @@ pub struct AppState {
     pub toast: Option<String>,
     pub bookmarks_cache: Vec<Bookmark>,
     pub notes_cache: Vec<Note>,
-    pub window_width: f32,
+    /// Logical width of the main window, recorded by each view build.
+    pub window_width: Cell<f32>,
     pub window_height: f32,
     pub update_status: UpdateStatus,
     pub app_handle: Option<rune::AppHandle<AppState>>,
@@ -468,29 +507,31 @@ pub struct AppState {
 impl AppState {
     pub fn init() -> Self {
         let cfg = config::load_state();
-        let (db, db_error, books, dict_modules) = match config::locate_database() {
-            Ok(path) => match db::open(&path) {
-                Ok(conn) => {
-                    let books = db::books(&conn).unwrap_or_default();
-                    let mut mods = db::dictionary_modules(&conn).unwrap_or_default();
-                    let lex = db::lexicon_modules(&conn).unwrap_or_default();
-                    for l in lex {
-                        if !mods.iter().any(|m| m.id == l.id) {
-                            mods.push(l);
-                        }
+        let library = config::locate_database().and_then(|path| {
+            let conn = db::open(&path).map_err(|e| e.to_string())?;
+            let verse_index = db::verse_index(&conn).map_err(|e| e.to_string())?;
+            Ok((conn, verse_index))
+        });
+        let (db, db_error, books, verse_index, dict_modules) = match library {
+            Ok((conn, verse_index)) => {
+                let books = db::books(&conn).unwrap_or_default();
+                let mut mods = db::dictionary_modules(&conn).unwrap_or_default();
+                let lex = db::lexicon_modules(&conn).unwrap_or_default();
+                for l in lex {
+                    if !mods.iter().any(|m| m.id == l.id) {
+                        mods.push(l);
                     }
-                    if !mods.iter().any(|m| m.id == db::STRONGS_MODULE) {
-                        mods.push(db::DictModule {
-                            id: db::STRONGS_MODULE.to_string(),
-                            title: "Strong's Concordance".to_string(),
-                            kind: "lexicon".to_string(),
-                        });
-                    }
-                    (Some(Rc::new(conn)), None, books, mods)
                 }
-                Err(e) => (None, Some(e.to_string()), Vec::new(), Vec::new()),
-            },
-            Err(e) => (None, Some(e), Vec::new(), Vec::new()),
+                if !mods.iter().any(|m| m.id == db::STRONGS_MODULE) {
+                    mods.push(db::DictModule {
+                        id: db::STRONGS_MODULE.to_string(),
+                        title: "Strong's Concordance".to_string(),
+                        kind: "lexicon".to_string(),
+                    });
+                }
+                (Some(Rc::new(conn)), None, books, verse_index, mods)
+            }
+            Err(e) => (None, Some(e), Vec::new(), VerseIndex::new(), Vec::new()),
         };
 
         let user_db = user_db::open_default().ok().map(Rc::new);
@@ -518,6 +559,7 @@ impl AppState {
             user_db,
             db_error,
             books,
+            verse_index,
             dict_modules,
             config: cfg,
             tabs: vec![first_tab],
@@ -539,7 +581,7 @@ impl AppState {
             toast: None,
             bookmarks_cache: Vec::new(),
             notes_cache: Vec::new(),
-            window_width: 1280.0,
+            window_width: Cell::new(1280.0),
             window_height: 840.0,
             update_status: UpdateStatus::Idle,
             app_handle: None,
@@ -716,12 +758,16 @@ impl AppState {
     }
 
     pub fn current_tab(&self) -> &Tab {
-        &self.tabs[self.active_tab.min(self.tabs.len().saturating_sub(1))]
+        &self.tabs[self.active_tab_index()]
     }
 
     pub fn current_tab_mut(&mut self) -> &mut Tab {
-        let idx = self.active_tab.min(self.tabs.len().saturating_sub(1));
+        let idx = self.active_tab_index();
         &mut self.tabs[idx]
+    }
+
+    fn active_tab_index(&self) -> usize {
+        self.active_tab.min(self.tabs.len().saturating_sub(1))
     }
 
     pub fn active_ref(&self) -> Ref {
@@ -731,6 +777,13 @@ impl AppState {
             chapter: self.config.chapter.max(1),
             verse: self.config.verse.max(1),
         })
+    }
+
+    pub fn references(&self) -> ReferenceLookup<'_> {
+        ReferenceLookup {
+            books: &self.books,
+            verses: &self.verse_index,
+        }
     }
 
     /// The pane whose passage the user is interacting with: the side pane when
@@ -748,16 +801,36 @@ impl AppState {
         self.reading_pane().kind.at().unwrap_or_else(|| self.active_ref())
     }
 
-    /// Book/chapter picker choice. A blank tab stages it for the launcher's Open
-    /// button; any other pane navigates straight away.
-    pub fn pick_ref(&mut self, is_guest: bool, at: Ref) {
-        if !is_guest && self.current_tab().kind.is_blank() {
-            let at = self.clamp_ref(at);
-            self.current_tab_mut().launch_ref = Some(at);
-            self.close_overlay();
-        } else {
-            self.navigate_pane_with_highlight(is_guest, at, true, false);
+    /// The reference displayed in a pane's pickers, including a mark's staged verse.
+    pub fn picker_ref(&self, is_guest: bool) -> Ref {
+        match self.pane(is_guest) {
+            Some(tab) if matches!(tab.kind, TabKind::Bookmarks | TabKind::Notes) => tab
+                .mark_ref
+                .unwrap_or_else(|| self.clamp_ref(self.active_ref())),
+            pane => pane
+                .and_then(|tab| tab.kind.at())
+                .unwrap_or_else(|| self.active_ref()),
         }
+    }
+
+    /// The launcher and marks lists stage a choice for their action buttons.
+    /// Reading panes navigate as soon as a reference is picked.
+    pub fn pick_ref(&mut self, is_guest: bool, at: Ref) {
+        match self.pane(is_guest).map(|pane| &pane.kind) {
+            Some(TabKind::Blank) if !is_guest => {
+                let at = self.clamp_ref(at);
+                self.current_tab_mut().launch_ref = Some(at);
+            }
+            Some(TabKind::Bookmarks | TabKind::Notes) => {
+                let at = self.clamp_ref(at);
+                self.pane_mut(is_guest).unwrap().mark_ref = Some(at);
+            }
+            _ => {
+                self.navigate_pane_with_highlight(is_guest, at, true, false);
+                return;
+            }
+        }
+        self.close_overlay();
     }
 
     /// Open the blank tab's staged (or last-read) reference in this tab.
@@ -830,14 +903,16 @@ impl AppState {
     }
 
     pub fn ensure_active_loaded(&mut self) {
-        let idx = self.active_tab.min(self.tabs.len().saturating_sub(1));
-        self.load_tab_at(idx);
+        self.load_tab_at(self.active_tab_index());
     }
 
     fn load_tab_at(&mut self, idx: usize) {
         let Some(db) = self.db.clone() else { return };
         let user_db = self.user_db.clone();
-        let books = self.books.clone();
+        let references = ReferenceLookup {
+            books: &self.books,
+            verses: &self.verse_index,
+        };
         let opts = LayoutOpts {
             interlinear: self.config.interlinear,
             paragraphs: self.config.paragraphs,
@@ -854,7 +929,7 @@ impl AppState {
                 tab,
                 &db,
                 user_db.as_deref(),
-                &books,
+                references,
                 opts,
                 continuous,
                 &default_module,
@@ -864,7 +939,7 @@ impl AppState {
                     guest,
                     &db,
                     user_db.as_deref(),
-                    &books,
+                    references,
                     opts,
                     continuous,
                     &default_module,
@@ -873,13 +948,17 @@ impl AppState {
         }
     }
 
-    pub fn pane_mut(&mut self, is_guest: bool) -> Option<&mut Tab> {
-        let tab = self.current_tab_mut();
+    fn pane(&self, is_guest: bool) -> Option<&Tab> {
+        let tab = self.current_tab();
         if is_guest {
-            tab.guest.as_deref_mut()
+            tab.guest.as_deref()
         } else {
             Some(tab)
         }
+    }
+
+    pub fn pane_mut(&mut self, is_guest: bool) -> Option<&mut Tab> {
+        self.current_tab_mut().pane_mut(is_guest)
     }
 
     pub fn update_verse_highlights(&mut self, now: f64, tx: &mut Tx) -> bool {
@@ -898,12 +977,16 @@ impl AppState {
     pub fn extend_reel(&mut self, is_guest: bool, forward: bool) -> bool {
         let Some(db) = self.db.clone() else { return false };
         let user_db = self.user_db.clone();
-        let books = self.books.clone();
+        let references = ReferenceLookup {
+            books: &self.books,
+            verses: &self.verse_index,
+        };
         let opts = LayoutOpts {
             interlinear: self.config.interlinear,
             paragraphs: self.config.paragraphs,
         };
-        let Some(tab) = self.pane_mut(is_guest) else { return false };
+        let idx = self.active_tab_index();
+        let Some(tab) = self.tabs[idx].pane_mut(is_guest) else { return false };
         let end = if forward { tab.reel.last() } else { tab.reel.first() };
         let Some(end) = end else { return false };
         let end = Ref {
@@ -912,16 +995,16 @@ impl AppState {
             verse: 1,
         };
         let step = if forward {
-            nav::next_chapter(&db, &books, end)
+            nav::next_chapter(&db, references.books, end)
         } else {
-            nav::prev_chapter(&db, &books, end)
+            nav::prev_chapter(&db, references.books, end)
         };
         let Ok(to) = step else { return false };
         // The reel stays within one book.
         if to.book != end.book || to.chapter == end.chapter {
             return false;
         }
-        let ch = load_chapter(&db, user_db.as_deref(), &books, opts, to.book, to.chapter);
+        let ch = load_chapter(&db, user_db.as_deref(), references, opts, to.book, to.chapter);
         if forward {
             tab.reel.push(ch);
         } else {
@@ -971,7 +1054,7 @@ impl AppState {
                 | Overlay::TskPopover(_)
                 | Overlay::TranslatorNote { .. }
                 | Overlay::VerseMenu { .. }
-                | Overlay::ChapterPicker { .. }
+                | Overlay::RefNumberPicker { .. }
         ) {
             self.close_overlay();
         }
@@ -1239,7 +1322,24 @@ impl AppState {
         }
     }
 
-    /// Open a study view (or passage) in the side-by-side right pane of the current tab.
+    /// Too narrow for two panes side by side; "beside" opens a tab instead.
+    pub fn is_narrow(&self) -> bool {
+        self.window_width.get() < NARROW_WINDOW_PX
+    }
+
+    /// The view [`AppState::open_beside`] just opened: the side pane, or the
+    /// new tab in a narrow window.
+    fn opened_beside_mut(&mut self) -> &mut Tab {
+        let tab = self.current_tab_mut();
+        if tab.guest.is_some() {
+            tab.guest.as_deref_mut().unwrap()
+        } else {
+            tab
+        }
+    }
+
+    /// Open a study view (or passage) in the side-by-side right pane of the current
+    /// tab, or in a new tab when the window is too narrow to split.
     pub fn open_beside(&mut self, kind: TabKind) {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
@@ -1257,7 +1357,12 @@ impl AppState {
             _ => MatchMode::Phrase,
         };
         guest.search.match_case = self.config.search_match_case;
-        self.current_tab_mut().guest = Some(Box::new(guest));
+        if self.is_narrow() {
+            self.tabs.push(guest);
+            self.active_tab = self.tabs.len() - 1;
+        } else {
+            self.current_tab_mut().guest = Some(Box::new(guest));
+        }
         self.overlay = Overlay::None;
         self.ensure_active_loaded();
         self.sync_search_highlights();
@@ -1281,7 +1386,11 @@ impl AppState {
     }
 
     pub fn open_search_with_query(&mut self, query: &str, beside: bool) {
-        if beside && !self.current_tab().kind.is_blank() && !self.current_tab().kind.is_search() {
+        if beside
+            && !self.is_narrow()
+            && !self.current_tab().kind.is_blank()
+            && !self.current_tab().kind.is_search()
+        {
             let already_search = matches!(
                 self.current_tab().guest.as_deref().map(|g| &g.kind),
                 Some(TabKind::Search)
@@ -1349,20 +1458,17 @@ impl AppState {
         }
         let Some(db) = self.db.clone() else { return };
         let user_db = self.user_db.clone();
-        let books = self.books.clone();
+        let references = ReferenceLookup {
+            books: &self.books,
+            verses: &self.verse_index,
+        };
         let cur_ref = self.active_ref();
 
-        let tab = if for_guest {
-            match self.current_tab_mut().guest.as_deref_mut() {
-                Some(g) => g,
-                None => return,
-            }
-        } else {
-            self.current_tab_mut()
-        };
+        let idx = self.active_tab_index();
+        let Some(tab) = self.tabs[idx].pane_mut(for_guest) else { return };
 
         let raw = tab.search.query.text.trim().to_string();
-        tab.search.goto_ref = nav::parse_ref(&raw, &books, cur_ref);
+        tab.search.goto_ref = nav::parse_ref(&raw, references, cur_ref);
         tab.search.hits.clear();
         tab.search.cursor = None;
         tab.search.highlight = HighlightQuery::default();
@@ -1386,27 +1492,21 @@ impl AppState {
         );
 
         // Check for book-scoped query like "John/light"
-        let (query_text, forced_book) = if let Some((lhs, rhs)) = raw.split_once('/') {
-            if let Some(r) = nav::parse_ref(&format!("{} 1:1", lhs.trim()), &books, cur_ref) {
-                (rhs.trim().to_string(), Some(r.book))
-            } else {
-                (raw.clone(), None)
-            }
-        } else {
-            (raw.clone(), None)
-        };
+        let (query_text, forced_book) = scoped_search_query(&raw, references.books, cur_ref.book);
 
         // Check for Strong's code query like "H430" or "G2316" in KJV scope
         if tab.search.scope == SearchScope::Kjv {
-            if let Some((num, lang)) = db::parse_strongs_code(&query_text) {
+            if let Some((num, lang)) = db::parse_strongs_code(query_text) {
                 let code = format!("{lang}{num}");
                 track("strongs_search");
-                let total = db::strongs_occurrence_count(&db, &code).unwrap_or(0);
-                let occs = db::strongs_occurrences(&db, &code, 200).unwrap_or_default();
+                let window = strongs_window(forced_book, tab.search.book_chip, None);
+                if let Ok((occs, listed, by_book)) = db::strongs_page(&db, &code, window) {
+                    tab.search.total = by_book.iter().map(|b| b.count).sum();
+                    tab.search.strongs_total = listed as usize;
+                    tab.search.strongs_hits = occs;
+                    tab.search.by_book = by_book;
+                }
                 tab.search.strongs_code = Some(code);
-                tab.search.strongs_total = total;
-                tab.search.strongs_hits = occs;
-                tab.search.total = total as i64;
                 self.sync_search_highlights();
                 return;
             }
@@ -1416,7 +1516,7 @@ impl AppState {
         if tab.search.scope == SearchScope::Notes {
             if let Some(udb) = &user_db {
                 if let Some(compiled) =
-                    db::compile_query_with_case(&query_text, tab.search.mode, tab.search.match_case)
+                    db::compile_query_with_case(query_text, tab.search.mode, tab.search.match_case)
                 {
                     let page = user_db::search_notes(
                         udb,
@@ -1443,7 +1543,7 @@ impl AppState {
                                 kind: db::LibraryKind::Note,
                                 module: "Notes".into(),
                                 title: nav::format_ref(
-                                    &books,
+                                    references.books,
                                     Ref {
                                         book: n.book,
                                         chapter: n.chapter,
@@ -1464,12 +1564,12 @@ impl AppState {
         }
 
         let Some(compiled) =
-            db::compile_query_with_case(&query_text, tab.search.mode, tab.search.match_case)
+            db::compile_query_with_case(query_text, tab.search.mode, tab.search.match_case)
         else {
             return;
         };
         tab.search.highlight =
-            HighlightQuery::new(&query_text, tab.search.mode, tab.search.match_case);
+            HighlightQuery::new(query_text, tab.search.mode, tab.search.match_case);
         let mut filter = VerseFilter::default();
         if let Some(b) = forced_book {
             filter.book = Some(b);
@@ -1494,31 +1594,27 @@ impl AppState {
 
     pub fn load_more_search(&mut self, for_guest: bool) {
         let Some(db) = self.db.clone() else { return };
-        let cur_ref = self.active_ref();
-        let books = self.books.clone();
-        let tab = if for_guest {
-            match self.current_tab_mut().guest.as_deref_mut() {
-                Some(g) => g,
-                None => return,
+        let current_book = self.active_ref().book;
+        let idx = self.active_tab_index();
+        let Some(tab) = self.tabs[idx].pane_mut(for_guest) else { return };
+        let (query_text, forced_book) =
+            scoped_search_query(tab.search.query.text.trim(), &self.books, current_book);
+        if let Some(code) = tab.search.strongs_code.clone() {
+            let Some(last) = tab.search.strongs_hits.last() else {
+                return;
+            };
+            let after = Some((last.book, last.chapter, last.verse));
+            let window = strongs_window(forced_book, tab.search.book_chip, after);
+            if let Ok((occs, _, _)) = db::strongs_page(&db, &code, window) {
+                tab.search.strongs_hits.extend(occs);
             }
-        } else {
-            self.current_tab_mut()
-        };
+            return;
+        }
         let Some(cursor) = tab.search.cursor else {
             return;
         };
-        let raw = tab.search.query.text.trim().to_string();
-        let (query_text, forced_book) = if let Some((lhs, rhs)) = raw.split_once('/') {
-            if let Some(r) = nav::parse_ref(&format!("{} 1:1", lhs.trim()), &books, cur_ref) {
-                (rhs.trim().to_string(), Some(r.book))
-            } else {
-                (raw, None)
-            }
-        } else {
-            (raw, None)
-        };
         let Some(compiled) =
-            db::compile_query_with_case(&query_text, tab.search.mode, tab.search.match_case)
+            db::compile_query_with_case(query_text, tab.search.mode, tab.search.match_case)
         else {
             return;
         };
@@ -2005,7 +2101,7 @@ impl AppState {
             .as_ref()
             .map(|c| (c.mhc_verses.contains(&verse), c.tsk_verses.contains(&verse)))
             .unwrap_or((false, false));
-        let (bookmarked, has_note, highlight) = self
+        let (bookmarked, has_note, highlight, selection_highlighted) = self
             .user_db
             .as_ref()
             .map(|udb| {
@@ -2013,9 +2109,11 @@ impl AppState {
                     user_db::is_bookmarked(udb, at).unwrap_or(false),
                     user_db::get_note(udb, at).ok().flatten().is_some(),
                     user_db::get_highlight(udb, at).ok().flatten(),
+                    user_db::spans_overlap_highlight(udb, at.book, at.chapter, &highlight_spans)
+                        .unwrap_or(false),
                 )
             })
-            .unwrap_or((false, false, None));
+            .unwrap_or((false, false, None, false));
         self.overlay = Overlay::VerseMenu {
             at,
             has_mhc,
@@ -2024,6 +2122,7 @@ impl AppState {
             has_note,
             highlight,
             highlight_spans,
+            selection_highlighted,
             pos,
         };
     }
@@ -2031,19 +2130,32 @@ impl AppState {
     pub fn toggle_bookmark(&mut self, at: Ref) {
         let Some(udb) = &self.user_db else { return };
         if let Ok(added) = user_db::toggle_bookmark(udb, at) {
-            if added {
-                track("bookmark_added");
-            }
-            let label = nav::format_ref(&self.books, at);
-            self.reload_marks_lists();
-            self.invalidate_chapter_caches();
-            self.ensure_active_loaded();
-            self.set_toast(if added {
-                format!("Bookmarked {label}")
-            } else {
-                format!("Removed bookmark {label}")
-            });
+            self.bookmark_changed(at, added);
         }
+    }
+
+    pub fn add_bookmark(&mut self, at: Ref) {
+        let Some(udb) = &self.user_db else { return };
+        match user_db::add_bookmark(udb, at) {
+            Ok(true) => self.bookmark_changed(at, true),
+            Ok(false) => self.reload_marks_lists(),
+            Err(_) => self.set_toast("Could not add bookmark"),
+        }
+    }
+
+    fn bookmark_changed(&mut self, at: Ref, added: bool) {
+        if added {
+            track("bookmark_added");
+        }
+        let label = nav::format_ref(&self.books, at);
+        self.reload_marks_lists();
+        self.invalidate_chapter_caches();
+        self.ensure_active_loaded();
+        self.set_toast(if added {
+            format!("Bookmarked {label}")
+        } else {
+            format!("Removed bookmark {label}")
+        });
     }
 
     pub fn set_highlight(&mut self, at: Ref, color: Option<&str>) {
@@ -2089,10 +2201,9 @@ impl AppState {
             .and_then(|udb| user_db::get_note(udb, at).ok().flatten())
             .unwrap_or_default();
         self.open_beside(TabKind::Note { at });
-        if let Some(g) = &mut self.current_tab_mut().guest {
-            g.note_editor = TextEdit::new(existing);
-            g.note_editor.focused = true;
-        }
+        let note = self.opened_beside_mut();
+        note.note_editor = TextEdit::new(existing);
+        note.note_editor.focused = true;
     }
 
     pub fn save_active_note(&mut self, for_guest: bool) {
@@ -2127,11 +2238,47 @@ impl AppState {
         Some(layout::copy_verses(&self.books, &[verse]))
     }
 
-    pub fn export_marks_markdown(&mut self) -> Option<String> {
-        let db = self.db.as_ref()?;
-        let udb = self.user_db.as_ref()?;
+    pub fn open_export_dialog(&mut self) {
+        self.app_menu_library_open = false;
+        self.popover_size = None;
+        self.overlay = Overlay::ExportDialog {
+            kinds: ExportKinds::ALL,
+        };
+    }
+
+    /// Renders the selected marks as Markdown, then asks where to save them.
+    pub fn export_marks_to_file(&mut self, kinds: ExportKinds) {
+        self.close_overlay();
+        let markdown = match (self.db.as_ref(), self.user_db.as_ref()) {
+            (Some(db), Some(udb)) => user_db::export_markdown(udb, db, &self.books, kinds),
+            _ => return self.set_toast("Export failed: marks are unavailable"),
+        };
+        let markdown = match markdown {
+            Ok(md) => md,
+            Err(err) => return self.set_toast(format!("Export failed: {err}")),
+        };
         track("export_markdown");
-        user_db::export_markdown(udb, db, &self.books).ok()
+        let dialog = rfd::FileDialog::new()
+            .set_title("Export")
+            .set_file_name("baruch-export.md")
+            .add_filter("Markdown", &["md"]);
+        // macOS file panels must run on the main thread; elsewhere a worker
+        // thread keeps the window responsive while the dialog is open.
+        if cfg!(target_os = "macos") {
+            let outcome = save_export(dialog, &markdown);
+            if let Some(msg) = outcome {
+                self.set_toast(msg);
+            }
+            return;
+        }
+        let Some(handle) = self.app_handle.clone() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            if let Some(msg) = save_export(dialog, &markdown) {
+                handle.update(move |s, _| s.set_toast(msg));
+            }
+        });
     }
 
     pub fn change_font_size(&mut self, larger: bool) {
@@ -2387,6 +2534,46 @@ fn query_library_hits(db: &Connection, module: &str, q: &str) -> Vec<DictHit> {
 
 /// Mark `highlight`'s matches in `tab`'s chapter as char ranges, as the layout's
 /// spans use. An empty query clears them.
+/// Verses per page of a Strong's code search.
+pub const STRONGS_PAGE: usize = 200;
+
+/// A Strong's search page: `John/G3962` limits the whole search to John, while
+/// a book chip only narrows the list (the chip row still counts every book).
+fn strongs_window(
+    forced_book: Option<u8>,
+    chip: Option<u8>,
+    after: Option<(u8, u8, u8)>,
+) -> db::StrongsWindow {
+    let (book_min, book_max) = forced_book.map_or((1, 66), |b| (b, b));
+    db::StrongsWindow {
+        book_min,
+        book_max,
+        book: chip.filter(|b| (book_min..=book_max).contains(b)),
+        chapter: None,
+        after,
+        limit: STRONGS_PAGE,
+        match_case: false,
+    }
+}
+
+fn scoped_search_query<'a>(
+    raw: &'a str,
+    books: &[Book],
+    current_book: u8,
+) -> (&'a str, Option<u8>) {
+    if let Some((book, query)) = raw.split_once('/') {
+        let book = if book.trim().is_empty() {
+            Some(current_book)
+        } else {
+            nav::match_book(book, books)
+        };
+        if let Some(book) = book {
+            return (query.trim(), Some(book));
+        }
+    }
+    (raw, None)
+}
+
 fn highlight_query_in_tab(tab: &mut Tab, highlight: &HighlightQuery) {
     let Some(ch) = &tab.chapter else { return };
     let text = &ch.layout.text;
@@ -2405,7 +2592,7 @@ fn highlight_query_in_tab(tab: &mut Tab, highlight: &HighlightQuery) {
 fn load_chapter(
     db: &Connection,
     user_db: Option<&Connection>,
-    books: &[Book],
+    references: ReferenceLookup<'_>,
     opts: LayoutOpts,
     book: u8,
     chapter: u8,
@@ -2418,7 +2605,7 @@ fn load_chapter(
     let mhc_verses =
         db::chapter_resource_verses(db, MHC_MODULE, book, chapter).unwrap_or_default();
     let ch_layout =
-        layout::layout_chapter(&verses, books, &tsk_refs, &mhc_verses, &words, &[], opts);
+        layout::layout_chapter(&verses, references, &tsk_refs, &mhc_verses, &words, &[], opts);
     let marks = user_db
         .and_then(|udb| user_db::chapter_marks(udb, book, chapter).ok())
         .unwrap_or_default();
@@ -2439,11 +2626,12 @@ fn load_single_tab(
     tab: &mut Tab,
     db: &Connection,
     user_db: Option<&Connection>,
-    books: &[Book],
+    references: ReferenceLookup<'_>,
     opts: LayoutOpts,
     continuous: bool,
     default_module: &str,
 ) {
+    let books = references.books;
     match &tab.kind {
         TabKind::Passage { at } => {
             let at = *at;
@@ -2454,13 +2642,13 @@ fn load_single_tab(
                 tab.reel.clear();
                 if !tab.chapter.as_ref().is_some_and(fits) {
                     tab.chapter =
-                        Some(load_chapter(db, user_db, books, opts, at.book, at.chapter));
+                        Some(load_chapter(db, user_db, references, opts, at.book, at.chapter));
                 }
                 return;
             }
             for c in &mut tab.reel {
                 if !c.has_opts(opts) {
-                    *c = load_chapter(db, user_db, books, opts, c.book, c.chapter);
+                    *c = load_chapter(db, user_db, references, opts, c.book, c.chapter);
                 }
             }
             if let Some(c) = tab.reel.iter().find(|c| fits(c)) {
@@ -2470,7 +2658,7 @@ fn load_single_tab(
             } else {
                 let c = match tab.chapter.take() {
                     Some(c) if fits(&c) => c,
-                    _ => load_chapter(db, user_db, books, opts, at.book, at.chapter),
+                    _ => load_chapter(db, user_db, references, opts, at.book, at.chapter),
                 };
                 tab.reel = vec![c.clone()];
                 tab.reel_gen += 1;

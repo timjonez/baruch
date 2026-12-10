@@ -3,6 +3,7 @@ mod search;
 mod words;
 
 use rusqlite::{Connection, OptionalExtension};
+use std::collections::HashSet;
 use std::path::Path;
 use thiserror::Error;
 
@@ -230,6 +231,17 @@ pub fn books(conn: &Connection) -> Result<Vec<Book>, DbError> {
 
 pub fn verse_count(conn: &Connection) -> Result<i64, DbError> {
     Ok(conn.query_row("SELECT COUNT(*) FROM verses", [], |row| row.get(0))?)
+}
+
+/// Actual (book, chapter, verse) keys for validating references without querying per link.
+pub type VerseIndex = HashSet<(u8, u8, u8)>;
+
+pub fn verse_index(conn: &Connection) -> Result<VerseIndex, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT book, chapter, verse FROM verses WHERE book > 0 AND chapter > 0 AND verse > 0",
+    )?;
+    let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 pub fn chapter(conn: &Connection, book: u8, chapter: u8) -> Result<Vec<Verse>, DbError> {
@@ -977,6 +989,22 @@ mod tests {
         assert!(vs[0].para_break);
         assert_eq!(max_chapter(&conn, 1).unwrap(), 2);
         assert_eq!(max_verse(&conn, 1, 1).unwrap(), 2);
+    }
+
+    #[test]
+    fn verse_index_includes_only_existing_verse_numbers() {
+        let conn = open_memory().unwrap();
+        seed(&conn);
+        conn.execute_batch(
+            "UPDATE verses SET verse = 3 WHERE book = 1 AND chapter = 1 AND verse = 2;
+             INSERT INTO verses (book, chapter, verse, text) VALUES (1, 1, 0, 'Heading');",
+        )
+        .unwrap();
+        let index = verse_index(&conn).unwrap();
+        assert_eq!(
+            index,
+            [(1, 1, 1), (1, 1, 3), (1, 2, 1), (2, 1, 1)].into_iter().collect()
+        );
     }
 
     #[test]

@@ -7,17 +7,19 @@ use crate::nav::{self, Ref, VerseRange};
 use crate::rich_text;
 use crate::shortcuts;
 use crate::state::{
-    self, AppState, Overlay, ResourceMenu, TskPopoverState, WordLookupState, WordSourceKind, WordSourceTab,
-    WsPickTarget,
+    self, AppState, Overlay, RefPart, ResourceMenu, TskPopoverState, WordLookupState,
+    WordSourceKind, WordSourceTab, WsPickTarget,
 };
 use crate::theme::Palette;
 use crate::updater::{self, UpdateStatus};
-use crate::user_db;
+use crate::user_db::{self, ExportKinds};
 use crate::views::{eyebrow, h_rule, ui_text, v_rule};
 use crate::workspace::TabKind;
 use baruch_db as db;
 use rune::{Color, Cursor, El, Phase, PointerPress, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, TextInput};
+use rune_kit::{
+    Button, ButtonVariant, Checkbox, ControlSize, IconButton, IconButtonVariant, Kit, TextInput,
+};
 
 /// Compute clamped `(x, y)` for a floating callout anchored to `rect` + user drag offset.
 fn anchored_pos(
@@ -27,8 +29,7 @@ fn anchored_pos(
     card_w: f32,
     card_h: f32,
 ) -> (f32, f32) {
-    let win_w = win_size.0.max(800.0);
-    let win_h = win_size.1.max(600.0);
+    let (win_w, win_h) = win_size;
     let (base_x, base_y) = if let Some([rx, ry, _rw, rh]) = rect {
         let below = ry + rh + 8.0;
         let y = if below + card_h <= win_h - 12.0 {
@@ -197,6 +198,7 @@ pub fn render_overlay(
             has_note,
             highlight,
             highlight_spans,
+            selection_highlighted,
             pos,
         } => {
             let vm_w = (300.0 * s.ui_scale()).max(300.0);
@@ -211,6 +213,7 @@ pub fn render_overlay(
                 *has_note,
                 highlight.as_deref(),
                 highlight_spans,
+                *selection_highlighted,
                 w,
                 h,
                 palette,
@@ -252,24 +255,10 @@ pub fn render_overlay(
                 false,
             )
         }
-        Overlay::ChapterPicker { book, for_guest } => {
-            let def_w = (120.0 * s.ui_scale()).max(120.0);
-            let max_ch = s
-                .db
-                .as_deref()
-                .and_then(|conn| db::max_chapter(conn, *book).ok())
-                .unwrap_or(1)
-                .max(1);
-            let row_h = (28.0 * s.ui_scale()).round();
-            let def_h = (f32::from(max_ch) * row_h + 16.0).min(340.0).max(140.0);
-            let (w, h) = popup_size(s, def_w, def_h, 100.0, 140.0, win_size);
-            let (x, y) = anchored_pos(s, win_size, picker_anchor, w, h);
-            let card = render_chapter_picker(s, *book, *for_guest, w, h, palette, kit);
-            (
-                resizable_popup(card, w, h, 100.0, 140.0, win_size, true).absolute(x, y),
-                false,
-            )
-        }
+        Overlay::RefNumberPicker { part, at, for_guest } => (
+            render_ref_number_picker(s, *part, *at, *for_guest, palette, kit, win_size, picker_anchor),
+            false,
+        ),
         Overlay::GotoDialog { input } => {
             let (w, h) = popup_size(s, 420.0, 200.0, 320.0, 180.0, win_size);
             let card = render_goto_dialog(s, input, w, h, palette, kit);
@@ -290,6 +279,14 @@ pub fn render_overlay(
             let def_w = (440.0 * s.ui_scale()).min(win_size.0 - 32.0).max(340.0);
             let card = render_analytics_consent(s, def_w, palette, kit);
             (card, true)
+        }
+        Overlay::ExportDialog { kinds } => {
+            let (w, h) = popup_size(s, 380.0, 260.0, 300.0, 240.0, win_size);
+            let card = render_export_dialog(s, *kinds, w, h, palette, kit);
+            (
+                resizable_popup(card, w, h, 300.0, 240.0, win_size, false),
+                true,
+            )
         }
         Overlay::AboutDialog { section } => {
             let def_w = (760.0 * s.ui_scale()).min(win_size.0 - 32.0).max(480.0);
@@ -456,14 +453,7 @@ fn render_book_picker(
     palette: &Palette,
     kit: &Kit,
 ) -> El {
-    let cur_book = if for_guest {
-        match s.current_tab().guest.as_deref().and_then(|g| g.kind.at()) {
-            Some(at) => at.book,
-            None => s.active_ref().book,
-        }
-    } else {
-        s.active_ref().book
-    };
+    let cur_book = s.picker_ref(for_guest).book;
     let q = filter.text.trim().to_lowercase();
     let input = TextInput::new(filter)
         .placeholder("Filter books…")
@@ -558,34 +548,37 @@ fn render_book_picker(
         .child(list)
 }
 
-fn render_chapter_picker(
+fn render_ref_number_picker(
     s: &AppState,
-    book: u8,
+    part: RefPart,
+    at: Ref,
     for_guest: bool,
-    width: f32,
-    height: f32,
     palette: &Palette,
     kit: &Kit,
+    win_size: (f32, f32),
+    anchor: Option<[f32; 4]>,
 ) -> El {
-    let cur_ch = if for_guest {
-        match s.current_tab().guest.as_deref().and_then(|g| g.kind.at()) {
-            Some(at) if at.book == book => at.chapter,
-            _ => 0,
-        }
-    } else if s.active_ref().book == book {
-        s.active_ref().chapter
-    } else {
-        0
+    let (dialog_key, list_key, current) = match part {
+        RefPart::Chapter => ("chapter-picker-dialog", "chapter-picker-list", at.chapter),
+        RefPart::Verse => ("verse-picker-dialog", "verse-picker-list", at.verse),
     };
-    let max_ch = s
+    let max = s
         .db
         .as_deref()
-        .and_then(|conn| db::max_chapter(conn, book).ok())
+        .and_then(|conn| match part {
+            RefPart::Chapter => db::max_chapter(conn, at.book).ok(),
+            RefPart::Verse => db::max_verse(conn, at.book, at.chapter).ok(),
+        })
         .unwrap_or(1)
         .max(1);
+    let def_w = (120.0 * s.ui_scale()).max(120.0);
+    let row_h = (28.0 * s.ui_scale()).round();
+    let def_h = (f32::from(max) * row_h + 16.0).clamp(140.0, 340.0);
+    let (w, h) = popup_size(s, def_w, def_h, 100.0, 140.0, win_size);
+    let (x, y) = anchored_pos(s, win_size, anchor, w, h);
 
     let mut list = col()
-        .key("chapter-picker-list")
+        .key(list_key)
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -593,11 +586,21 @@ fn render_chapter_picker(
         .padding(6.0)
         .scroll(ScrollSpec::default());
 
-    for c in 1..=max_ch {
-        let active = c == cur_ch;
+    for number in 1..=max {
+        let active = number == current;
+        let (key, next) = match part {
+            RefPart::Chapter => (
+                format!("pick-ch-{}-{number}", at.book),
+                Ref { chapter: number, verse: 1, ..at },
+            ),
+            RefPart::Verse => (
+                format!("pick-v-{}-{}-{number}", at.book, at.chapter),
+                Ref { verse: number, ..at },
+            ),
+        };
         list = list.child(
             row()
-                .key(format!("pick-ch-{book}-{c}"))
+                .key(key)
                 .w_full()
                 .px(10.0)
                 .py(5.0)
@@ -610,18 +613,9 @@ fn render_chapter_picker(
                     palette.elevated_color()
                 })
                 .hover_fill(palette.border_color())
-                .on_press(move |s: &mut AppState| {
-                    s.pick_ref(
-                        for_guest,
-                        Ref {
-                            book,
-                            chapter: c,
-                            verse: 1,
-                        },
-                    );
-                })
+                .on_press(move |s: &mut AppState| s.pick_ref(for_guest, next))
                 .child(
-                    text(c.to_string())
+                    text(number.to_string())
                         .font(ui_text(s, 13.0, if active { 600.0 } else { 450.0 }))
                         .color(if active {
                             palette.accent_color()
@@ -632,9 +626,8 @@ fn render_chapter_picker(
         );
     }
 
-    dialog_card("chapter-picker-dialog", width, height, palette, kit)
-        .h(height)
-        .child(list)
+    let card = dialog_card(dialog_key, w, h, palette, kit).h(h).child(list);
+    resizable_popup(card, w, h, 100.0, 140.0, win_size, true).absolute(x, y)
 }
 
 fn render_goto_dialog(
@@ -645,7 +638,7 @@ fn render_goto_dialog(
     palette: &Palette,
     kit: &Kit,
 ) -> El {
-    let parsed = nav::parse_ref(input.text.trim(), &s.books, s.active_ref());
+    let parsed = nav::parse_ref(&input.text, s.references(), s.active_ref());
     let hint = match parsed {
         Some(r) => format!("Jump to {}", nav::format_ref(&s.books, r)),
         None => "Try John 3:16, Ps 23, or 1 Cor 13:4".into(),
@@ -663,7 +656,7 @@ fn render_goto_dialog(
                 Overlay::GotoDialog { input } => input.text.trim().to_string(),
                 _ => return,
             };
-            if let Some(r) = nav::parse_ref(&q, &s.books, s.active_ref()) {
+            if let Some(r) = nav::parse_ref(&q, s.references(), s.active_ref()) {
                 s.navigate_to(r, true);
             }
         })
@@ -777,6 +770,93 @@ fn render_analytics_consent(s: &AppState, width: f32, palette: &Palette, kit: &K
                         .on_press(|s: &mut AppState| s.set_analytics(true))
                         .build(kit)
                         .key("analytics-accept"),
+                ),
+        )
+}
+
+fn render_export_dialog(
+    s: &AppState,
+    kinds: ExportKinds,
+    width: f32,
+    height: f32,
+    palette: &Palette,
+    kit: &Kit,
+) -> El {
+    fn kinds_mut(s: &mut AppState) -> Option<&mut ExportKinds> {
+        match &mut s.overlay {
+            Overlay::ExportDialog { kinds } => Some(kinds),
+            _ => None,
+        }
+    }
+    let option = |label: &str, checked: bool, toggle: fn(&mut ExportKinds)| {
+        Checkbox::new(checked)
+            .label(label)
+            .on_toggle(move |s: &mut AppState| {
+                if let Some(k) = kinds_mut(s) {
+                    toggle(k);
+                }
+            })
+            .build(kit)
+    };
+
+    dialog_card("export-dialog", width, height, palette, kit)
+        .padding(16.0)
+        .gap(12.0)
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .center_y()
+                .child(
+                    text("Export")
+                        .font(ui_text(s, 15.0, 600.0))
+                        .color(palette.fg()),
+                )
+                .child(
+                    IconButton::new(&icons::CLOSE)
+                        .variant(IconButtonVariant::GhostMuted)
+                        .control_size(ControlSize::Mini)
+                        .help("Close")
+                        .on_press(|s: &mut AppState| s.close_overlay())
+                        .build(kit),
+                ),
+        )
+        .child(
+            text("Choose what to include. You’ll pick where to save the Markdown file next.")
+                .w_full()
+                .wrap()
+                .font(ui_text(s, 12.5, 400.0))
+                .color(palette.muted_color()),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(8.0)
+                .child(option("Bookmarks", kinds.bookmarks, |k| k.bookmarks = !k.bookmarks))
+                .child(option("Notes", kinds.notes, |k| k.notes = !k.notes))
+                .child(option("Highlights", kinds.highlights, |k| {
+                    k.highlights = !k.highlights;
+                })),
+        )
+        .child(
+            row()
+                .w_full()
+                .justify_end()
+                .gap(8.0)
+                .child(
+                    Button::new("Cancel")
+                        .variant(ButtonVariant::Neutral)
+                        .control_size(ControlSize::Small)
+                        .on_press(|s: &mut AppState| s.close_overlay())
+                        .build(kit),
+                )
+                .child(
+                    Button::new("Save…")
+                        .variant(ButtonVariant::Contrast)
+                        .control_size(ControlSize::Small)
+                        .disabled(!kinds.any())
+                        .on_press(move |s: &mut AppState| s.export_marks_to_file(kinds))
+                        .build(kit),
                 ),
         )
 }
@@ -1229,7 +1309,7 @@ fn render_about_dialog(
 }
 
 /// Complete main menu matching the original app: Text Size, Paragraphs, Study panes,
-/// Marks, Export Markdown, Theme, and Keyboard Shortcuts.
+/// Marks, Export, Theme, and Keyboard Shortcuts.
 /// App menu study items open their own tab, leaving the current tab (and any
 /// split in it) as it is. Closes the menu and its Library submenu.
 fn open_menu_tab(s: &mut AppState, kind: TabKind) {
@@ -1371,17 +1451,8 @@ fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit
                 .on_press(|s: &mut AppState| open_menu_tab(s, TabKind::Notes)),
         )
         .child(
-            menu_item("menu-export-md", "Export Marks as Markdown").on_press_tx(
-                |s: &mut AppState, tx: &mut Tx| {
-                    if let Some(md) = s.export_marks_markdown() {
-                        tx.copy(md);
-                        s.set_toast("Copied Markdown to clipboard");
-                    } else {
-                        s.set_toast("No marks to export");
-                    }
-                    s.close_overlay();
-                },
-            ),
+            menu_item("menu-export", "Export…")
+                .on_press(|s: &mut AppState| s.open_export_dialog()),
         )
         .child(h_rule(palette))
         .child(
@@ -1651,7 +1722,7 @@ fn render_word_lookup(
                         card = card.child(rich_text::render_cited_text(
                             &format!("wl-strongs-def-{i}"),
                             &body_text,
-                            &s.books,
+                            s.references(),
                             s.config.font_size,
                             palette,
                             false,
@@ -1697,7 +1768,7 @@ fn render_word_lookup(
                             .child(rich_text::render_cited_text(
                                 &format!("wl-lex-{i}"),
                                 &entry.text,
-                                &s.books,
+                                s.references(),
                                 s.config.font_size,
                                 palette,
                                 false,
@@ -1747,7 +1818,7 @@ fn render_word_lookup(
                         .child(rich_text::render_cited_text(
                             &format!("wl-dict-body-{}", *active),
                             &entry.text,
-                            &s.books,
+                            s.references(),
                             s.config.font_size,
                             palette,
                             false,
@@ -1957,6 +2028,7 @@ fn render_verse_menu(
     has_note: bool,
     highlight: Option<&str>,
     highlight_spans: &[(u8, i32, i32)],
+    selection_highlighted: bool,
     width: f32,
     height: f32,
     palette: &Palette,
@@ -2000,7 +2072,14 @@ fn render_verse_menu(
                 }),
         );
     }
-    if highlight.is_some() || !sel_spans.is_empty() {
+    // Only offer Clear when it would remove something: the verse's highlight
+    // for a whole-verse menu, or a highlight under the selected words.
+    let can_clear = if sel_spans.is_empty() {
+        highlight.is_some()
+    } else {
+        selection_highlighted
+    };
+    if can_clear {
         let spans_for_clear = sel_spans.clone();
         swatches = swatches.child(
             Button::new("Clear")
@@ -2533,7 +2612,7 @@ pub fn split_see_also(definition: &str, default_lang: &str) -> (String, Vec<Stri
 }
 
 pub fn handle_cite_click(s: &mut AppState, id: &str, _tx: &mut Tx) {
-    if let Some(at) = parse_cite_id(id) {
+    if let Some(at) = parse_cite_id(id).filter(|&at| s.references().contains(at)) {
         if s.current_tab().kind.is_passage() {
             s.navigate_to(at, true);
         } else {
@@ -2543,7 +2622,7 @@ pub fn handle_cite_click(s: &mut AppState, id: &str, _tx: &mut Tx) {
 }
 
 pub fn handle_cite_secondary(s: &mut AppState, id: &str, press: PointerPress, _tx: &mut Tx) {
-    if let Some(at) = parse_cite_id(id) {
+    if let Some(at) = parse_cite_id(id).filter(|&at| s.references().contains(at)) {
         s.popover_drag = [0.0, 0.0];
         s.overlay = Overlay::CiteMenu {
             at,

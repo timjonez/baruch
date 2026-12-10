@@ -1,4 +1,4 @@
-use crate::nav::Ref;
+use crate::nav::{is_line_break, Ref, ReferenceLookup, VerseRange};
 use baruch_db::Book;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,15 +15,16 @@ pub struct Citation {
     pub at: Ref,
 }
 
-/// Every scripture citation in `text`, including a range as one link to its first verse.
+/// Scripture citations on a single source line, with ranges linked to their first verse.
 ///
 /// Accepts a full book name or abbreviation, an optional period (`Ps. 34:1`),
 /// `chapter:verse` or `chapter:verse–verse`, a chapter alone (`Ge 4`),
 /// and Thayer-style roman chapters (`Mt. ii. 4`), with later chapters and
 /// verses of the same book after a comma or semicolon (`xvi. 16`; `5, 23`).
-pub fn citations(text: &str, books: &[Book]) -> Vec<Citation> {
-    extract_refs(text, books)
+pub fn citations(text: &str, references: ReferenceLookup<'_>) -> Vec<Citation> {
+    extract_refs(text, references.books)
         .into_iter()
+        .filter(|found| found.exists_in(references))
         .filter_map(|found| {
             let end_byte = found.start + found.consumed;
             if !text.is_char_boundary(found.start) || !text.is_char_boundary(end_byte) {
@@ -31,15 +32,15 @@ pub fn citations(text: &str, books: &[Book]) -> Vec<Citation> {
             }
             let start = text[..found.start].chars().count() as i32;
             let end = start + text[found.start..end_byte].chars().count() as i32;
-            let at = *found.dests.first()?;
+            let at = found.range.from;
             Some(Citation { start, end, at })
         })
         .collect()
 }
 
 /// Pango markup with each citation wrapped in `bible:book/chapter/verse` links.
-pub fn markup_with_cites(text: &str, books: &[Book]) -> String {
-    let links = citations(text, books);
+pub fn markup_with_cites(text: &str, references: ReferenceLookup<'_>) -> String {
+    let links = citations(text, references);
     if links.is_empty() {
         return escape_markup(text);
     }
@@ -99,14 +100,15 @@ fn escape_markup(s: &str) -> String {
 }
 
 /// Parse TSK `* heading. refs` lines into phrase keys with destinations.
-pub fn parse_tsk_phrases(text: &str, books: &[Book]) -> Vec<TskPhrase> {
+pub fn parse_tsk_phrases(text: &str, references: ReferenceLookup<'_>) -> Vec<TskPhrase> {
     let mut out = Vec::new();
     for block in star_blocks(text) {
-        out.extend(parse_star_block(&block, books));
+        out.extend(parse_star_block(&block, references));
     }
     out
 }
 
+// Keep line breaks within a phrase block so they still delimit citations.
 fn star_blocks(text: &str) -> Vec<String> {
     let mut blocks = Vec::new();
     let mut current: Option<String> = None;
@@ -116,7 +118,7 @@ fn star_blocks(text: &str) -> Vec<String> {
             let rest = rest.trim_start();
             if rest.to_ascii_lowercase().starts_with("gr:") {
                 if let Some(cur) = current.as_mut() {
-                    cur.push(' ');
+                    cur.push('\n');
                     cur.push_str(trimmed);
                 }
                 continue;
@@ -127,7 +129,7 @@ fn star_blocks(text: &str) -> Vec<String> {
             current = Some(rest.to_string());
         } else if let Some(cur) = current.as_mut() {
             if !trimmed.is_empty() {
-                cur.push(' ');
+                cur.push('\n');
                 cur.push_str(trimmed);
             }
         }
@@ -141,11 +143,20 @@ fn star_blocks(text: &str) -> Vec<String> {
 struct FoundRef {
     start: usize,
     consumed: usize,
-    dests: Vec<Ref>,
+    range: VerseRange,
 }
 
-fn parse_star_block(block: &str, books: &[Book]) -> Vec<TskPhrase> {
-    let refs = extract_refs(block, books);
+impl FoundRef {
+    fn exists_in(&self, references: ReferenceLookup<'_>) -> bool {
+        let VerseRange { from, to } = self.range;
+        (from.chapter, from.verse) <= (to.chapter, to.verse)
+            && references.contains(from)
+            && references.contains(to)
+    }
+}
+
+fn parse_star_block(block: &str, references: ReferenceLookup<'_>) -> Vec<TskPhrase> {
+    let refs = extract_refs(block, references.books);
     let mut headings: Vec<(String, usize)> = Vec::new();
     let mut in_note = false;
     let mut pos = 0usize;
@@ -183,8 +194,8 @@ fn parse_star_block(block: &str, books: &[Book]) -> Vec<TskPhrase> {
             .unwrap_or(block.len());
         let dests: Vec<Ref> = refs
             .iter()
-            .filter(|r| r.start >= *hend && r.start < limit)
-            .flat_map(|r| r.dests.iter().copied())
+            .filter(|r| r.start >= *hend && r.start < limit && r.exists_in(references))
+            .flat_map(|r| dests_for(r.range, references))
             .collect();
         if dests.is_empty() {
             continue;
@@ -233,6 +244,7 @@ fn segment_starts_with_ref(block: &str, start: usize, refs: &[FoundRef]) -> bool
 fn extract_refs(text: &str, books: &[Book]) -> Vec<FoundRef> {
     let mut out = Vec::new();
     let mut i = 0;
+    let mut previous_end = 0;
     while i < text.len() {
         if text[i..].starts_with("*Gr:") || text[i..].starts_with("Gr:") {
             if let Some(rel) = text[i..].find('|') {
@@ -248,18 +260,20 @@ fn extract_refs(text: &str, books: &[Book]) -> Vec<FoundRef> {
         }
         if at_token_start(text, i) {
             if let Some((found, consumed)) = parse_cluster_at(&text[i..], books) {
-                let blocked = found
-                    .first()
-                    .is_some_and(|f| numbered_book_tail(text, i + f.start, &f.dests, books));
+                let blocked = found.first().is_some_and(|f| {
+                    numbered_book_tail(&text[previous_end..i], f.range.from, books)
+                });
                 if !blocked {
                     for f in found {
                         out.push(FoundRef {
                             start: i + f.start,
                             consumed: f.consumed,
-                            dests: f.dests,
+                            range: f.range,
                         });
                     }
                     i += consumed;
+                    // Numbers consumed by a citation cannot prefix the next book.
+                    previous_end = i;
                     continue;
                 }
             }
@@ -279,11 +293,8 @@ fn at_token_start(text: &str, i: usize) -> bool {
     !prev.is_alphanumeric()
 }
 
-fn numbered_book_tail(text: &str, i: usize, dests: &[Ref], books: &[Book]) -> bool {
-    let Some(first) = dests.first() else {
-        return false;
-    };
-    let Some(book) = books.iter().find(|b| b.id == first.book) else {
+fn numbered_book_tail(prefix: &str, at: Ref, books: &[Book]) -> bool {
+    let Some(book) = books.iter().find(|b| b.id == at.book) else {
         return false;
     };
     if book
@@ -295,23 +306,21 @@ fn numbered_book_tail(text: &str, i: usize, dests: &[Ref], books: &[Book]) -> bo
     {
         return false;
     }
-    let prefix = &text[..i];
-    if !prefix
-        .chars()
-        .last()
-        .map(|c| c.is_whitespace())
-        .unwrap_or(false)
-    {
+    let trimmed = prefix.trim_end_matches(is_inline_space);
+    if trimmed.len() == prefix.len() {
         return false;
     }
-    let trimmed = prefix.trim_end();
     let Some(digit) = trimmed.chars().last() else {
         return false;
     };
     if !matches!(digit, '1' | '2' | '3') {
         return false;
     }
-    if trimmed.chars().nth_back(1) == Some(':') {
+    if trimmed
+        .chars()
+        .nth_back(1)
+        .is_some_and(|c| c == ':' || c.is_alphanumeric())
+    {
         return false;
     }
     let candidate = format!("{digit} {}", book.name);
@@ -320,43 +329,26 @@ fn numbered_book_tail(text: &str, i: usize, dests: &[Ref], books: &[Book]) -> bo
         .any(|b| b.name.eq_ignore_ascii_case(&candidate))
 }
 
-fn parse_dest_at(s: &str, books: &[Book]) -> Option<(Vec<Ref>, usize)> {
+fn parse_dest_at(s: &str, books: &[Book]) -> Option<(VerseRange, usize)> {
     let (book, name_len) = match_book_prefix(s, books)?;
-    let after_name = &s[name_len..];
-    let ws: usize = after_name
-        .chars()
-        .take_while(|c| c.is_whitespace())
-        .map(|c| c.len_utf8())
-        .sum();
-    if ws == 0 {
+    let nums_at = skip_ws(s, name_len);
+    if nums_at == name_len {
         return None;
     }
-    let nums = &after_name[ws..];
-    let (chapter, verse, end_verse, nums_len) = parse_chap_verse(nums)?;
-    let dests = dests_for(book, chapter, verse, end_verse);
-    Some((dests, name_len + ws + nums_len))
+    let (range, nums_len) = parse_chap_verse(&s[nums_at..], book.id)?;
+    Some((range, nums_at + nums_len))
 }
 
 fn parse_cluster_at(s: &str, books: &[Book]) -> Option<(Vec<FoundRef>, usize)> {
-    let (dests, consumed) = parse_dest_at(s, books)?;
-    let first = *dests.first()?;
-    let Some(book) = books.iter().find(|b| b.id == first.book) else {
-        return Some((
-            vec![FoundRef {
-                start: 0,
-                consumed,
-                dests,
-            }],
-            consumed,
-        ));
-    };
+    let (range, consumed) = parse_dest_at(s, books)?;
     let mut refs = vec![FoundRef {
         start: 0,
         consumed,
-        dests,
+        range,
     }];
     let mut pos = consumed;
-    let mut last_chapter = first.chapter;
+    let book = range.from.book;
+    let mut last_chapter = range.to.chapter;
     while let Some(gap) = skip_cluster_gap(&s[pos..]) {
         let at = pos + gap;
         if at >= s.len() {
@@ -365,58 +357,36 @@ fn parse_cluster_at(s: &str, books: &[Book]) -> Option<(Vec<FoundRef>, usize)> {
         if parse_dest_at(&s[at..], books).is_some() {
             break;
         }
-        let Some((more, nlen, chapter)) =
-            parse_same_book_ref(&s[at..], book, last_chapter)
-        else {
+        let rest = &s[at..];
+        let next = if looks_like_new_chapter(rest) {
+            parse_chap_verse(rest, book)
+        } else {
+            parse_verse_and_range(rest, book, last_chapter)
+        };
+        let Some((range, nlen)) = next else {
             break;
         };
         refs.push(FoundRef {
             start: at,
             consumed: nlen,
-            dests: more,
+            range,
         });
         pos = at + nlen;
-        last_chapter = chapter;
+        last_chapter = range.to.chapter;
     }
     Some((refs, pos))
 }
 
-fn parse_same_book_ref(
-    s: &str,
-    book: &Book,
-    last_chapter: u8,
-) -> Option<(Vec<Ref>, usize, u8)> {
-    if looks_like_new_chapter(s) {
-        let (chapter, verse, end_verse, nums_len) = parse_chap_verse(s)?;
-        let dests = dests_for(book, chapter, verse, end_verse);
-        return Some((dests, nums_len, chapter));
-    }
-    let (verse, end_verse, nums_len) = parse_verse_and_range(s)?;
-    let dests = dests_for(book, last_chapter, verse, end_verse);
-    Some((dests, nums_len, last_chapter))
-}
-
-fn dests_for(
-    book: &Book,
-    chapter: u8,
-    verse: u8,
-    end_verse: Option<u8>,
-) -> Vec<Ref> {
-    let at = Ref {
-        book: book.id,
-        chapter: chapter.max(1),
-        verse: verse.max(1),
+fn dests_for(range: VerseRange, references: ReferenceLookup<'_>) -> impl Iterator<Item = Ref> + '_ {
+    let VerseRange { from, to } = range;
+    let last = if from.chapter == to.chapter {
+        to.verse.min(from.verse.saturating_add(40))
+    } else {
+        from.verse
     };
-    let mut dests = vec![at];
-    if let Some(ev) = end_verse {
-        if ev > at.verse {
-            let last = ev.min(at.verse.saturating_add(40));
-            for v in at.verse + 1..=last {
-                dests.push(Ref { verse: v, ..at });
-            }
-        }
-    }
-    dests
+    (from.verse..=last)
+        .map(move |verse| Ref { verse, ..from })
+        .filter(move |&at| references.contains(at))
 }
 
 fn looks_like_new_chapter(s: &str) -> bool {
@@ -470,9 +440,13 @@ fn skip_ws(s: &str, i: usize) -> usize {
     }
     i + s[i..]
         .chars()
-        .take_while(|c| c.is_whitespace())
+        .take_while(|&c| is_inline_space(c))
         .map(|c| c.len_utf8())
         .sum::<usize>()
+}
+
+fn is_inline_space(c: char) -> bool {
+    c.is_whitespace() && !is_line_break(c)
 }
 
 fn skip_ws_and_short_parens(s: &str, mut i: usize) -> usize {
@@ -498,7 +472,7 @@ fn skip_one_short_paren(s: &str, i: usize) -> usize {
         && inner.chars().all(|c| {
             c.is_ascii_digit()
                 || roman_value(c).is_some()
-                || c.is_whitespace()
+                || is_inline_space(c)
                 || matches!(c, '.' | ',' | ';' | '-' | '–' | '—')
         })
     {
@@ -689,21 +663,22 @@ fn consider_token<'a>(
     }
 }
 
-fn parse_chap_verse(s: &str) -> Option<(u8, u8, Option<u8>, usize)> {
-    let (chapter, mut i, roman) = parse_chapter_number(s)?;
-    let rest = &s[i..];
-    let colon = rest.starts_with(':');
-    let dotted = verse_dot(rest);
-    if colon || dotted {
-        i += 1;
-        i = skip_ws_and_short_parens(s, i);
-        let (verse, end_verse, vlen) = parse_verse_and_range(&s[i..])?;
-        i += vlen;
-        Some((chapter, verse, end_verse, i))
+fn parse_chap_verse(s: &str, book: u8) -> Option<(VerseRange, usize)> {
+    let (chapter, len, roman) = parse_chapter_number(s)?;
+    let rest = &s[len..];
+    if rest.starts_with(':') || verse_dot(rest) {
+        let verse_at = skip_ws_and_short_parens(s, len + 1);
+        let (range, verse_len) = parse_verse_and_range(&s[verse_at..], book, chapter)?;
+        Some((range, verse_at + verse_len))
     } else if roman {
         None
     } else {
-        Some((chapter, 1, None, i))
+        let from = Ref {
+            book,
+            chapter,
+            verse: 1,
+        };
+        parse_range(s, len, from, true)
     }
 }
 
@@ -739,37 +714,61 @@ fn parse_ascii_u8(s: &str) -> Option<(u8, usize)> {
     Some((n, i))
 }
 
-fn parse_verse_and_range(s: &str) -> Option<(u8, Option<u8>, usize)> {
-    let (verse, mut i) = parse_ascii_u8(s)?;
-    let mut end_verse = None;
-    if i < s.len() {
-        let rest = &s[i..];
-        let dash = if rest.starts_with('–') || rest.starts_with('—') || rest.starts_with('-') {
-            rest.chars().next().map(|c| c.len_utf8())
-        } else {
-            None
-        };
-        if let Some(dash_len) = dash {
-            let after = &rest[dash_len..];
-            let mut j = 0;
-            while j < after.len() && after.as_bytes()[j].is_ascii_digit() {
-                j += 1;
-            }
-            if j > 0 {
-                if after.as_bytes().get(j) == Some(&b':') {
-                    let mut k = j + 1;
-                    while k < after.len() && after.as_bytes()[k].is_ascii_digit() {
-                        k += 1;
-                    }
-                    i += dash_len + k;
-                } else {
-                    end_verse = after[..j].parse().ok();
-                    i += dash_len + j;
-                }
-            }
-        }
+fn parse_verse_and_range(s: &str, book: u8, chapter: u8) -> Option<(VerseRange, usize)> {
+    let (verse, len) = parse_ascii_u8(s)?;
+    let from = Ref {
+        book,
+        chapter,
+        verse,
+    };
+    parse_range(s, len, from, false)
+}
+
+fn parse_range(
+    s: &str,
+    start_len: usize,
+    from: Ref,
+    chapter_only: bool,
+) -> Option<(VerseRange, usize)> {
+    let single = VerseRange { from, to: from };
+    let Some(end) = s[start_len..].strip_prefix(['-', '–', '—']) else {
+        return Some((single, start_len));
+    };
+    if !end.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        return Some((single, start_len));
     }
-    Some((verse, end_verse, i))
+
+    let (number, len) = parse_ascii_u8(end)?;
+    let next = s.len() - end.len() + len;
+    let (to, consumed) = if s[next..].starts_with(':') {
+        let verse_at = skip_ws(s, next + 1);
+        let (verse, len) = parse_ascii_u8(&s[verse_at..])?;
+        (
+            Ref {
+                chapter: number,
+                verse,
+                ..from
+            },
+            verse_at + len,
+        )
+    } else if chapter_only {
+        (
+            Ref {
+                chapter: number,
+                ..from
+            },
+            next,
+        )
+    } else {
+        (
+            Ref {
+                verse: number,
+                ..from
+            },
+            next,
+        )
+    };
+    Some((VerseRange { from, to }, consumed))
 }
 
 fn roman_value(c: char) -> Option<u16> {
@@ -816,36 +815,10 @@ fn parse_roman(s: &str) -> Option<(u8, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::nav;
-
-    fn books() -> Vec<Book> {
-        [
-            (1, "Ge", "Genesis"),
-            (2, "Ex", "Exodus"),
-            (5, "De", "Deuteronomy"),
-            (9, "1Sa", "1 Samuel"),
-            (11, "1Ki", "1 Kings"),
-            (13, "1Ch", "1 Chronicles"),
-            (18, "Job", "Job"),
-            (19, "Ps", "Psalms"),
-            (20, "Pr", "Proverbs"),
-            (40, "Mt", "Matthew"),
-            (41, "Mr", "Mark"),
-            (43, "Joh", "John"),
-            (58, "Heb", "Hebrews"),
-            (62, "1Jo", "1 John"),
-        ]
-        .into_iter()
-        .map(|(id, abbrev, name)| Book {
-            id,
-            abbrev: abbrev.into(),
-            name: name.into(),
-        })
-        .collect()
-    }
+    use crate::nav::{self, test_references};
 
     fn headings(text: &str) -> Vec<String> {
-        parse_tsk_phrases(text, &books())
+        parse_tsk_phrases(text, test_references())
             .into_iter()
             .map(|p| p.heading)
             .collect()
@@ -858,7 +831,7 @@ God creates heaven and earth.
 
 * beginning. Proverbs 8:22–24 Proverbs 16:4 Mark 13:19 John 1:1–3 Hebrews 1:10 1 John 1:1
 * God. Exodus 20:11 Exodus 31:18 1 Chronicles 16:26";
-        let phrases = parse_tsk_phrases(text, &books());
+        let phrases = parse_tsk_phrases(text, test_references());
         let names: Vec<_> = phrases.iter().map(|p| p.heading.as_str()).collect();
         assert_eq!(names, ["beginning", "God"]);
         assert!(phrases[0].dests.contains(&Ref {
@@ -891,7 +864,7 @@ God creates heaven and earth.
     #[test]
     fn one_john_not_john() {
         let text = "* the beginning. John 1:2 1 John 1:1";
-        let phrases = parse_tsk_phrases(text, &books());
+        let phrases = parse_tsk_phrases(text, test_references());
         assert_eq!(phrases[0].heading, "the beginning");
         assert!(phrases[0].dests.contains(&Ref {
             book: 43,
@@ -911,24 +884,27 @@ God creates heaven and earth.
 
     #[test]
     fn aliases_and_same_book_verses_resolve() {
-        let found: Vec<Ref> = citations("See Matt. 5:44, 45; Prov 3:5 and Psalm 119:97.", &books())
-            .into_iter()
-            .map(|c| c.at)
-            .collect();
+        let found: Vec<Ref> = citations(
+            "See Matt. 5:44, 45; Prov 3:5 and Psalm 119:97.",
+            test_references(),
+        )
+        .into_iter()
+        .map(|c| c.at)
+        .collect();
         assert_eq!(found, [r(40, 5, 44), r(40, 5, 45), r(20, 3, 5), r(19, 119, 97)]);
     }
 
     #[test]
     fn ranges_expand_and_stop_forty_verses_on() {
-        let text = "* love. Psalms 119:97–99 Job 1:1–60";
-        let phrases = parse_tsk_phrases(text, &books());
+        let text = "* love. Proverbs 8:22–24 Psalms 119:1–60";
+        let phrases = parse_tsk_phrases(text, test_references());
         assert_eq!(phrases.len(), 1);
         let dests = &phrases[0].dests;
-        for want in [r(19, 119, 97), r(19, 119, 98), r(19, 119, 99)] {
-            assert!(dests.contains(&want), "missing {want:?} in {dests:?}");
-        }
-        let job: Vec<u8> = dests.iter().filter(|d| d.book == 18).map(|d| d.verse).collect();
-        assert_eq!(job, (1..=41).collect::<Vec<u8>>());
+        assert_eq!(&dests[..3], [r(20, 8, 22), r(20, 8, 23), r(20, 8, 24)]);
+        assert_eq!(
+            dests[3..],
+            (1..=41).map(|verse| r(19, 119, verse)).collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -940,7 +916,7 @@ God creates heaven and earth.
     #[test]
     fn grass_heb_then_fruit_with_refs() {
         let text = "* grass. Heb. tender grass. fruit. Genesis 1:29 Genesis 2:9";
-        let phrases = parse_tsk_phrases(text, &books());
+        let phrases = parse_tsk_phrases(text, test_references());
         assert_eq!(phrases.len(), 1);
         assert_eq!(phrases[0].heading, "fruit");
         assert!(phrases[0].dests.contains(&Ref {
@@ -953,7 +929,7 @@ God creates heaven and earth.
     #[test]
     fn heb_note_then_refs_keep_heading() {
         let text = "* to rule. Heb. for the rule, etc. Deuteronomy 4:19 Job 31:26";
-        let phrases = parse_tsk_phrases(text, &books());
+        let phrases = parse_tsk_phrases(text, test_references());
         assert_eq!(phrases.len(), 1);
         assert_eq!(phrases[0].heading, "to rule");
         assert!(phrases[0].dests.contains(&Ref {
@@ -974,7 +950,7 @@ God creates heaven and earth.
 * the Word was. John 10:30–33 2 Peter 1:1*Gr:| 1 John 5:7";
         let names = headings(text);
         assert_eq!(names, ["the beginning", "the Word", "with", "the Word was"]);
-        let phrases = parse_tsk_phrases(text, &books());
+        let phrases = parse_tsk_phrases(text, test_references());
         let last = phrases.last().unwrap();
         assert!(last.dests.contains(&Ref {
             book: 62,
@@ -992,11 +968,11 @@ God creates heaven and earth.
     #[test]
     fn or_note_without_refs_skipped() {
         let text = "* he made the stars also. Or, with the stars also.";
-        assert!(parse_tsk_phrases(text, &books()).is_empty());
+        assert!(parse_tsk_phrases(text, test_references()).is_empty());
     }
 
     fn cited(text: &str) -> Vec<(String, Ref)> {
-        citations(text, &books())
+        citations(text, test_references())
             .into_iter()
             .map(|link| {
                 let label: String = text
@@ -1046,7 +1022,7 @@ God creates heaven and earth.
     #[test]
     fn a_verse_range_is_one_link_to_its_first_verse() {
         let text = "John 1:1–3";
-        let links = citations(text, &books());
+        let links = citations(text, test_references());
         assert_eq!(links.len(), 1);
         assert_eq!(
             links[0].at,
@@ -1061,8 +1037,107 @@ God creates heaven and earth.
 
     #[test]
     fn prose_without_a_citation_has_no_link() {
-        assert!(citations("God creates heaven and earth.", &books()).is_empty());
-        assert!(citations("* firmament. Heb. expansion.", &books()).is_empty());
+        assert!(cited("God creates heaven and earth.").is_empty());
+        assert!(cited("* firmament. Heb. expansion.").is_empty());
+    }
+
+    #[test]
+    fn citations_do_not_cross_source_line_breaks() {
+        let text = "15 The testimony of John. \n39 The calling of Andrew, Peter, etc.\n\
+                    The testimony of Psalms.\r\n39 The next heading.\n\
+                    John 1:\n2 Another heading.\n\
+                    John 1:2,\n3 The next heading.\n1\nJohn 1:51";
+        assert_eq!(
+            cited(text),
+            [
+                ("John 1:2".into(), r(43, 1, 2)),
+                ("John 1:51".into(), r(43, 1, 51)),
+            ],
+        );
+        assert!(cited("Mt. ii.\n4 The fourth heading.").is_empty());
+    }
+
+    #[test]
+    fn nonexistent_references_and_range_endpoints_are_left_as_text() {
+        for text in [
+            "John 39",
+            "John 21:26",
+            "John 0:1",
+            "John 1:0",
+            "1 John 6",
+            "2 John 2",
+            "Jn. xxii. 1",
+            "Ps. xvii. (xviii.) 51",
+            "Job 1:1–60",
+            "Job 1:1–256",
+            "John 1:50–2:26",
+            "John 21:1–22:1",
+            "John 2:1–1:2",
+            "John 1:3–1",
+            "John 20–22",
+        ] {
+            assert!(cited(text).is_empty(), "linked {text:?}");
+        }
+        assert_eq!(
+            cited("John 1:50–2:25, 26; 3:16 John 20–21"),
+            [
+                ("John 1:50–2:25".into(), r(43, 1, 50)),
+                ("3:16".into(), r(43, 3, 16)),
+                ("John 20–21".into(), r(43, 20, 1)),
+            ],
+        );
+    }
+
+    #[test]
+    fn rejected_cluster_members_keep_the_context_for_valid_shorthand() {
+        assert_eq!(
+            cited("John 1:52, 51; 22:1, 2; 2:25, 26 John 21:25"),
+            [
+                ("51".into(), r(43, 1, 51)),
+                ("2:25".into(), r(43, 2, 25)),
+                ("John 21:25".into(), r(43, 21, 25)),
+            ],
+        );
+    }
+
+    #[test]
+    fn treasury_phrase_destinations_require_valid_same_line_references() {
+        let text = "* the words. John 39 Job 1:1–60 John 1:\n2 1 John 1:2";
+        assert_eq!(
+            parse_tsk_phrases(text, test_references()),
+            [TskPhrase {
+                heading: "the words".into(),
+                dests: vec![r(62, 1, 2)],
+            }],
+        );
+    }
+
+    #[test]
+    fn adjacent_citations_keep_their_own_book_numbers() {
+        let text = "John 8:12 John 9:5\nJohn 1:33 John 3:28\n\
+                    John 6:32 John 14:6\nJohn 7:12 John 12:46\n\
+                    John 10:30–33 John 20:28\nJohn 1: 2 John 1:3 1 John 1:1\n\
+                    John 3:2 – 3 John 1:1";
+        assert_eq!(
+            cited(text),
+            [
+                ("John 8:12".into(), r(43, 8, 12)),
+                ("John 9:5".into(), r(43, 9, 5)),
+                ("John 1:33".into(), r(43, 1, 33)),
+                ("John 3:28".into(), r(43, 3, 28)),
+                ("John 6:32".into(), r(43, 6, 32)),
+                ("John 14:6".into(), r(43, 14, 6)),
+                ("John 7:12".into(), r(43, 7, 12)),
+                ("John 12:46".into(), r(43, 12, 46)),
+                ("John 10:30–33".into(), r(43, 10, 30)),
+                ("John 20:28".into(), r(43, 20, 28)),
+                ("John 1: 2".into(), r(43, 1, 2)),
+                ("John 1:3".into(), r(43, 1, 3)),
+                ("1 John 1:1".into(), r(62, 1, 1)),
+                ("John 3:2".into(), r(43, 3, 2)),
+                ("3 John 1:1".into(), r(64, 1, 1)),
+            ],
+        );
     }
 
     #[test]
@@ -1076,7 +1151,7 @@ God creates heaven and earth.
         let mut found = Vec::new();
         for (i, (_, body)) in sections.iter().enumerate() {
             let body_at = stacked.heading_at[i] + stacked.heading_len[i] + 2;
-            for link in citations(body.trim(), &books()) {
+            for link in citations(body.trim(), test_references()) {
                 let start = (body_at + link.start) as usize;
                 let end = (body_at + link.end) as usize;
                 found.push(chars[start..end].iter().collect::<String>());
@@ -1180,7 +1255,7 @@ as Samuel, when he said, 1 Samuel 16:6. The name, Psalms 39:5.";
         let first = "See Proverbs 8:22.";
         let second = "See Exodus 20:11.";
         let stacked = nav::stack_sections(&[("Genesis 1:1", first), ("Genesis 1:2", second)]);
-        let found: Vec<String> = citations(&stacked.text, &books())
+        let found: Vec<String> = citations(&stacked.text, test_references())
             .into_iter()
             .map(|link| {
                 stacked
@@ -1204,7 +1279,7 @@ as Samuel, when he said, 1 Samuel 16:6. The name, Psalms 39:5.";
 
     #[test]
     fn markup_wraps_citations_and_escapes_the_rest() {
-        let markup = markup_with_cites("Cain <and> Ge 4 & Abel.", &books());
+        let markup = markup_with_cites("Cain <and> Ge 4 & Abel.", test_references());
         assert_eq!(
             markup,
             "Cain &lt;and&gt; <a href=\"bible:1/4/1\">Ge 4</a> &amp; Abel."
@@ -1219,47 +1294,6 @@ as Samuel, when he said, 1 Samuel 16:6. The name, Psalms 39:5.";
         );
     }
 
-    fn thayer_books() -> Vec<Book> {
-        let mut v = books();
-        v.extend(
-            [
-                (3, "Le", "Leviticus"),
-                (10, "2Sa", "2 Samuel"),
-                (14, "2Ch", "2 Chronicles"),
-                (23, "Isa", "Isaiah"),
-                (35, "Hab", "Habakkuk"),
-                (42, "Lu", "Luke"),
-                (44, "Ac", "Acts"),
-                (45, "Ro", "Romans"),
-                (46, "1Co", "1 Corinthians"),
-                (50, "Php", "Philippians"),
-                (52, "1Th", "1 Thessalonians"),
-                (63, "2Jo", "2 John"),
-            ]
-            .into_iter()
-            .map(|(id, abbrev, name)| Book {
-                id,
-                abbrev: abbrev.into(),
-                name: name.into(),
-            }),
-        );
-        v
-    }
-
-    fn thayer_cited(text: &str) -> Vec<(String, Ref)> {
-        citations(text, &thayer_books())
-            .into_iter()
-            .map(|link| {
-                let label: String = text
-                    .chars()
-                    .skip(link.start as usize)
-                    .take((link.end - link.start) as usize)
-                    .collect();
-                (label, link.at)
-            })
-            .collect()
-    }
-
     fn r(book: u8, chapter: u8, verse: u8) -> Ref {
         Ref {
             book,
@@ -1271,23 +1305,23 @@ as Samuel, when he said, 1 Samuel 16:6. The name, Psalms 39:5.";
     #[test]
     fn thayer_roman_chapter_and_arabic_verse() {
         assert_eq!(
-            thayer_cited("Lev. iv. 5"),
+            cited("Lev. iv. 5"),
             vec![("Lev. iv. 5".into(), r(3, 4, 5))]
         );
         assert_eq!(
-            thayer_cited("Mt. ii. 4"),
+            cited("Mt. ii. 4"),
             vec![("Mt. ii. 4".into(), r(40, 2, 4))]
         );
         assert_eq!(
-            thayer_cited("Hab. iii. 13"),
+            cited("Hab. iii. 13"),
             vec![("Hab. iii. 13".into(), r(35, 3, 13))]
         );
         assert_eq!(
-            thayer_cited("1 Jn. v. 1"),
+            cited("1 Jn. v. 1"),
             vec![("1 Jn. v. 1".into(), r(62, 5, 1))]
         );
         assert_eq!(
-            thayer_cited("Acts ii. 36"),
+            cited("Acts ii. 36"),
             vec![("Acts ii. 36".into(), r(44, 2, 36))]
         );
     }
@@ -1295,7 +1329,7 @@ as Samuel, when he said, 1 Samuel 16:6. The name, Psalms 39:5.";
     #[test]
     fn thayer_same_book_continues_after_semicolon_or_comma() {
         assert_eq!(
-            thayer_cited("Mt. ii. 4; xvi. 16; xxiii. 10; xxiv. 5, 23; xxvi. 63"),
+            cited("Mt. ii. 4; xvi. 16; xxiii. 10; xxiv. 5, 23; xxvi. 63"),
             vec![
                 ("Mt. ii. 4".into(), r(40, 2, 4)),
                 ("xvi. 16".into(), r(40, 16, 16)),
@@ -1306,14 +1340,14 @@ as Samuel, when he said, 1 Samuel 16:6. The name, Psalms 39:5.";
             ]
         );
         assert_eq!(
-            thayer_cited("Lev. iv. 5; vi. 22"),
+            cited("Lev. iv. 5; vi. 22"),
             vec![
                 ("Lev. iv. 5".into(), r(3, 4, 5)),
                 ("vi. 22".into(), r(3, 6, 22)),
             ]
         );
         assert_eq!(
-            thayer_cited("1 S. ii. 10, 35"),
+            cited("1 S. ii. 10, 35"),
             vec![
                 ("1 S. ii. 10".into(), r(9, 2, 10)),
                 ("35".into(), r(9, 2, 35)),
@@ -1324,53 +1358,53 @@ as Samuel, when he said, 1 Samuel 16:6. The name, Psalms 39:5.";
     #[test]
     fn thayer_skips_lxx_chapter_in_parentheses() {
         assert_eq!(
-            thayer_cited("Ps. civ. (cv.) 15"),
+            cited("Ps. civ. (cv.) 15"),
             vec![("Ps. civ. (cv.) 15".into(), r(19, 104, 15))]
         );
         assert_eq!(
-            thayer_cited("Ps. xvii. (xviii.) 51"),
-            vec![("Ps. xvii. (xviii.) 51".into(), r(19, 17, 51))]
+            cited("Ps. xvii. (xviii.) 15"),
+            vec![("Ps. xvii. (xviii.) 15".into(), r(19, 17, 15))]
         );
     }
 
     #[test]
     fn thayer_book_aliases_and_a_new_book_breaks_the_cluster() {
         assert_eq!(
-            thayer_cited("Is. xlv. 1"),
+            cited("Is. xlv. 1"),
             vec![("Is. xlv. 1".into(), r(23, 45, 1))]
         );
         assert_eq!(
-            thayer_cited("1 Co. iii. 11"),
+            cited("1 Co. iii. 11"),
             vec![("1 Co. iii. 11".into(), r(46, 3, 11))]
         );
         assert_eq!(
-            thayer_cited("1 Th. iv. 3"),
+            cited("1 Th. iv. 3"),
             vec![("1 Th. iv. 3".into(), r(52, 4, 3))]
         );
         assert_eq!(
-            thayer_cited("1 K. iii. 24"),
+            cited("1 K. iii. 24"),
             vec![("1 K. iii. 24".into(), r(11, 3, 24))]
         );
         assert_eq!(
-            thayer_cited("Jo. viii. 59"),
+            cited("Jo. viii. 59"),
             vec![("Jo. viii. 59".into(), r(43, 8, 59))]
         );
         assert_eq!(
-            thayer_cited("Jn. xv. 13; Ro. xiii. 10"),
+            cited("Jn. xv. 13; Ro. xiii. 10"),
             vec![
                 ("Jn. xv. 13".into(), r(43, 15, 13)),
                 ("Ro. xiii. 10".into(), r(45, 13, 10)),
             ]
         );
         assert_eq!(
-            thayer_cited("Hab. iii. 13; [2 Chr. xxii. 7]"),
+            cited("Hab. iii. 13; [2 Chr. xxii. 7]"),
             vec![
                 ("Hab. iii. 13".into(), r(35, 3, 13)),
                 ("2 Chr. xxii. 7".into(), r(14, 22, 7)),
             ]
         );
         assert_eq!(
-            thayer_cited("1 S. ii. 10, 35; [xxiv. 11; xxvi. 9]; 2 S. i. 14"),
+            cited("1 S. ii. 10, 35; [xxiv. 11; xxvi. 9]; 2 S. i. 14"),
             vec![
                 ("1 S. ii. 10".into(), r(9, 2, 10)),
                 ("35".into(), r(9, 2, 35)),
@@ -1384,18 +1418,18 @@ as Samuel, when he said, 1 Samuel 16:6. The name, Psalms 39:5.";
     #[test]
     fn thayer_range_and_apparatus_then_another_verse() {
         assert_eq!(
-            thayer_cited("Phil. i. 19–21"),
+            cited("Phil. i. 19–21"),
             vec![("Phil. i. 19–21".into(), r(50, 1, 19))]
         );
         assert_eq!(
-            thayer_cited("Acts ii. 30 Rec., 31"),
+            cited("Acts ii. 30 Rec., 31"),
             vec![
                 ("Acts ii. 30".into(), r(44, 2, 30)),
                 ("31".into(), r(44, 2, 31)),
             ]
         );
         assert_eq!(
-            thayer_cited("Mt. vi. 1 Rec., 2, 3"),
+            cited("Mt. vi. 1 Rec., 2, 3"),
             vec![
                 ("Mt. vi. 1".into(), r(40, 6, 1)),
                 ("2".into(), r(40, 6, 2)),
@@ -1406,8 +1440,8 @@ as Samuel, when he said, 1 Samuel 16:6. The name, Psalms 39:5.";
 
     #[test]
     fn roman_without_a_book_or_english_is_are_not_citations() {
-        assert!(thayer_cited("Keim ii. 549").is_empty());
-        assert!(thayer_cited("is 4 people here").is_empty());
-        assert!(thayer_cited("I. The birth of Cain.").is_empty());
+        assert!(cited("Keim ii. 549").is_empty());
+        assert!(cited("is 4 people here").is_empty());
+        assert!(cited("I. The birth of Cain.").is_empty());
     }
 }

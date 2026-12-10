@@ -5,7 +5,7 @@
 use crate::nav::{self, Ref, VerseRange, END};
 use crate::state::{self, AppState, Overlay, Tab, WordDetail, WordSortCol, WsPickTarget};
 use crate::theme::Palette;
-use crate::views::{dropdown_button, h_rule, toggle_button, ui_text};
+use crate::views::{center_column, dropdown_button, h_rule, toggle_button, ui_text};
 use baruch_db::{self as db, Baseline, WordGroup, WordRow};
 use rune::{El, ScrollSpec, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
@@ -260,15 +260,7 @@ pub fn render_word_study(
         if ws.sort_desc { ord.reverse() } else { ord }
     });
 
-    let mut table = col()
-        .key(format!("ws-table-{}", tab.id))
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .px(8.0)
-        .py(4.0)
-        .gap(2.0)
-        .scroll(ScrollSpec::default());
+    let mut table = col().w_full().px(8.0).py(4.0).gap(2.0);
 
     for (idx, r) in rows.iter().take(150).enumerate() {
         let row_key = r.key.clone();
@@ -345,18 +337,27 @@ pub fn render_word_study(
 
     let detail_panel = render_detail_panel(s, ws.detail.as_ref(), ws.opts.group, is_guest, palette, kit);
 
+    let max_w = (!is_guest).then(|| s.effective_column_width());
     col()
         .key(format!("ws-view-{}", tab.id))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(header)
+        .child(center_column(header, max_w))
         .child(h_rule(palette))
-        .child(table_hdr)
+        .child(center_column(table_hdr, max_w).fill(palette.header_color()))
         .child(h_rule(palette))
-        .child(table)
+        .child(
+            col()
+                .key(format!("ws-table-{}", tab.id))
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(center_column(table, max_w)),
+        )
         .child(h_rule(palette))
-        .child(detail_panel)
+        .child(center_column(detail_panel, max_w).fill(palette.header_color()))
 }
 
 fn render_detail_panel(

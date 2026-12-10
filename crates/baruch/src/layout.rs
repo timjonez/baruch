@@ -1,4 +1,4 @@
-use crate::nav::Ref;
+use crate::nav::{Ref, ReferenceLookup};
 use crate::tsk_parse::{self, TskPhrase};
 use baruch_db::{Book, Verse, VerseWord, Xref};
 
@@ -257,7 +257,7 @@ fn book_abbrev(books: &[Book], id: u8) -> &str {
 
 pub fn layout_chapter(
     verses: &[Verse],
-    books: &[Book],
+    references: ReferenceLookup<'_>,
     tsk_notes: &[(u8, &str)],
     mhc_starts: &[u8],
     words: &[VerseWord],
@@ -314,7 +314,7 @@ pub fn layout_chapter(
         let phrases = tsk_notes
             .iter()
             .find(|(verse, _)| *verse == v.verse)
-            .map(|(_, text)| tsk_parse::parse_tsk_phrases(text, books))
+            .map(|(_, text)| tsk_parse::parse_tsk_phrases(text, references))
             .unwrap_or_default();
         let (body, italics, word_spans, tsk_marks, tsk_inserts) =
             apply_tsk_marks(body, italics, word_spans, &phrases, v.verse);
@@ -1178,31 +1178,7 @@ pub fn column_margins(pane_px: i32, preferred_px: i32, column_resize: bool) -> (
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn books() -> Vec<Book> {
-        [
-            (1, "Ge", "Genesis"),
-            (2, "Ex", "Exodus"),
-            (4, "Nu", "Numbers"),
-            (5, "De", "Deuteronomy"),
-            (6, "Jos", "Joshua"),
-            (13, "1Ch", "1 Chronicles"),
-            (18, "Job", "Job"),
-            (19, "Ps", "Psalms"),
-            (20, "Pr", "Proverbs"),
-            (41, "Mr", "Mark"),
-            (43, "Joh", "John"),
-            (58, "Heb", "Hebrews"),
-            (62, "1Jo", "1 John"),
-        ]
-        .into_iter()
-        .map(|(id, abbrev, name)| Book {
-            id,
-            abbrev: abbrev.into(),
-            name: name.into(),
-        })
-        .collect()
-    }
+    use crate::nav::test_references;
 
     fn span_text(text: &str, span: Span) -> String {
         text.chars()
@@ -1282,7 +1258,7 @@ mod tests {
             verse(2, "Speak to the children", false),
             verse(7, "And they appointed Kedesh", true),
         ];
-        let layout = layout_chapter(&verses, &books(), &[], &[], &[], &[], verse_opts());
+        let layout = layout_chapter(&verses, test_references(), &[], &[], &[], &[], verse_opts());
         assert!(
             layout.text.contains("1 ¶ The LORD also spake"),
             "{}",
@@ -1317,7 +1293,7 @@ mod tests {
             verse(1, "The LORD also spake", false),
             verse(2, "Speak to the children", false),
         ];
-        let layout = layout_chapter(&verses, &books(), &[], &[], &[], &[], para_opts());
+        let layout = layout_chapter(&verses, test_references(), &[], &[], &[], &[], para_opts());
         assert!(
             layout
                 .text
@@ -1355,7 +1331,7 @@ mod tests {
             verse(2, "Speak to the children", false),
             verse(7, "And they appointed Kedesh", true),
         ];
-        let layout = layout_chapter(&verses, &books(), &[], &[], &[], &[], para_opts());
+        let layout = layout_chapter(&verses, test_references(), &[], &[], &[], &[], para_opts());
         assert!(
             layout
                 .text
@@ -1388,8 +1364,8 @@ mod tests {
             verse(1, "The LORD also spake", true),
             verse(2, "Speak to the children", false),
         ];
-        let para = layout_chapter(&verses, &books(), &[], &[], &[], &[], para_opts());
-        let verse_mode = layout_chapter(&verses, &books(), &[], &[], &[], &[], verse_opts());
+        let para = layout_chapter(&verses, test_references(), &[], &[], &[], &[], para_opts());
+        let verse_mode = layout_chapter(&verses, test_references(), &[], &[], &[], &[], verse_opts());
         assert!(!para.text.contains('¶'), "{}", para.text);
         assert!(
             verse_mode.text.contains("1 ¶ The LORD also spake"),
@@ -1452,7 +1428,7 @@ God creates heaven and earth.
 * beginning. Proverbs 8:22–24 Proverbs 16:4 Mark 13:19 John 1:1–3 Hebrews 1:10 1 John 1:1
 * God. Exodus 20:11 Exodus 31:18 1 Chronicles 16:26",
         )];
-        let layout = layout_chapter(&verses, &books(), &tsk, &[], &[], &[], verse_opts());
+        let layout = layout_chapter(&verses, test_references(), &tsk, &[], &[], &[], verse_opts());
         assert_eq!(layout.tsk.len(), 2, "{}", layout.text);
         assert_eq!(layout.tsk[0].heading, "beginning");
         assert_eq!(layout.tsk[1].heading, "God");
@@ -1495,7 +1471,7 @@ God creates heaven and earth.
             6u8,
             "* Let there. Genesis 1:14 Job 26:7\n* firmament. Heb. expansion.",
         )];
-        let layout = layout_chapter(&verses, &books(), &tsk, &[], &[], &[], verse_opts());
+        let layout = layout_chapter(&verses, test_references(), &tsk, &[], &[], &[], verse_opts());
         assert_eq!(layout.tsk.len(), 1, "{}", layout.text);
         assert_eq!(layout.tsk[0].heading, "Let there");
         assert_eq!(
@@ -1523,7 +1499,7 @@ God creates heaven and earth.
             11u8,
             "* grass. Heb. tender grass. fruit. Genesis 1:29 Genesis 2:9",
         )];
-        let layout = layout_chapter(&verses, &books(), &tsk, &[], &[], &[], verse_opts());
+        let layout = layout_chapter(&verses, test_references(), &tsk, &[], &[], &[], verse_opts());
         assert_eq!(layout.tsk.len(), 1, "{}", layout.text);
         assert_eq!(layout.tsk[0].heading, "fruit");
         assert_eq!(before(&layout.text, layout.tsk[0].span.start, 5), "fruit");
@@ -1538,7 +1514,7 @@ God creates heaven and earth.
     fn tsk_unmatched_heading_does_not_mark_verse_number() {
         let verses = vec![verse(1, "In the beginning God created", true)];
         let tsk = [(1u8, "* xyzzy. Genesis 1:1 Exodus 20:11")];
-        let layout = layout_chapter(&verses, &books(), &tsk, &[], &[], &[], verse_opts());
+        let layout = layout_chapter(&verses, test_references(), &tsk, &[], &[], &[], verse_opts());
         assert!(layout.tsk.is_empty(), "{}", layout.text);
         assert_eq!(span_text(&layout.text, layout.verse_nums[0]), "1");
         assert!(!layout.text.contains("20:11"), "{}", layout.text);
@@ -1554,7 +1530,7 @@ God creates heaven and earth.
                 verse: 1,
             })
             .collect();
-        let (text, links, hidden) = format_xref_line(&xrefs, &books());
+        let (text, links, hidden) = format_xref_line(&xrefs, test_references().books);
         assert!(text.contains("Ex"), "{text}");
         assert_eq!(hidden, 3);
         assert_eq!(links.len(), 5);
@@ -1573,7 +1549,7 @@ God creates heaven and earth.
                 verse: 1,
             })
             .collect();
-        let (text, links, hidden) = format_xref_line(&xrefs, &books());
+        let (text, links, hidden) = format_xref_line(&xrefs, test_references().books);
         assert_eq!(hidden, 0);
         assert_eq!(links.len(), 7);
         assert!(text.contains("27:1"), "{text}");
@@ -1587,7 +1563,7 @@ God creates heaven and earth.
             verse(2, "Speak to the children", false),
             verse(3, "Appoint cities", false),
         ];
-        let layout = layout_chapter(&verses, &books(), &[], &[2], &[], &[], verse_opts());
+        let layout = layout_chapter(&verses, test_references(), &[], &[2], &[], &[], verse_opts());
         assert!(
             !layout.mhc.iter().any(|m| m.verse == 1),
             "verse 1 is before the MHC start"
@@ -1616,13 +1592,13 @@ God creates heaven and earth.
             "MHC-only verses must not grow an apparatus line: {}",
             layout.text
         );
-        let none = layout_chapter(&verses, &books(), &[], &[], &[], &[], verse_opts());
+        let none = layout_chapter(&verses, test_references(), &[], &[], &[], &[], verse_opts());
         assert!(none.mhc.is_empty());
         assert!(!none.text.contains("MHC"));
         assert!(!none.text.contains('\u{2020}'));
 
         let tsk = [(2u8, "* Speak. Exodus 21:1")];
-        let with_tsk = layout_chapter(&verses, &books(), &tsk, &[2], &[], &[], verse_opts());
+        let with_tsk = layout_chapter(&verses, test_references(), &tsk, &[2], &[], &[], verse_opts());
         let mark = with_tsk.mhc.iter().find(|m| m.verse == 2).unwrap();
         assert_eq!(slice(&with_tsk.text, mark.span), "2");
         assert!(
@@ -1647,7 +1623,7 @@ God creates heaven and earth.
         assert_eq!(notes, vec!["the light from...: Heb. between the light"]);
 
         let verses = vec![verse(4, stored, true)];
-        let layout = layout_chapter(&verses, &books(), &[], &[], &[], &[], verse_opts());
+        let layout = layout_chapter(&verses, test_references(), &[], &[], &[], &[], verse_opts());
         assert!(
             !layout.text.contains('{'),
             "braces must not appear in the reader: {}",
@@ -1681,7 +1657,7 @@ God creates heaven and earth.
         let stored =
             "And God said, Let there be a firmament in the midst of the waters. {firmament: Heb. expansion}";
         let verses = vec![verse(6, stored, true)];
-        let layout = layout_chapter(&verses, &books(), &[], &[], &[], &[], verse_opts());
+        let layout = layout_chapter(&verses, test_references(), &[], &[], &[], &[], verse_opts());
         assert_eq!(layout.notes.len(), 1);
         assert_eq!(slice(&layout.text, layout.notes[0].span), "†");
         assert_eq!(layout.notes[0].text, "Heb. expansion");
@@ -1702,7 +1678,7 @@ God creates heaven and earth.
     fn unmatched_note_dagger_sits_at_end_of_body() {
         let stored = "In the beginning God created. {no-such-heading: Heb. foo}";
         let verses = vec![verse(1, stored, true)];
-        let layout = layout_chapter(&verses, &books(), &[], &[], &[], &[], verse_opts());
+        let layout = layout_chapter(&verses, test_references(), &[], &[], &[], &[], verse_opts());
         assert_eq!(layout.notes.len(), 1);
         assert_eq!(slice(&layout.text, layout.notes[0].span), "†");
         assert_eq!(layout.notes[0].text, "Heb. foo");
@@ -1732,7 +1708,7 @@ God creates heaven and earth.
         assert_eq!(notes, vec!["moving: or, creeping", "creature: Heb. soul"]);
 
         let verses = vec![verse(20, stored, true)];
-        let layout = layout_chapter(&verses, &books(), &[], &[], &[], &[], verse_opts());
+        let layout = layout_chapter(&verses, test_references(), &[], &[], &[], &[], verse_opts());
         assert_eq!(layout.notes.len(), 2, "{}", layout.text);
         assert_eq!(slice(&layout.text, layout.notes[0].span), "†");
         assert_eq!(slice(&layout.text, layout.notes[1].span), "†");
@@ -1754,7 +1730,7 @@ God creates heaven and earth.
         let verses = vec![verse(1, stored, true)];
         let layout = layout_chapter(
             &verses,
-            &books(),
+            test_references(),
             &[],
             &[],
             &[w],
@@ -1803,7 +1779,7 @@ God creates heaven and earth.
         let tsk = [(1u8, "* beginning. Proverbs 8:22\n* God. Exodus 20:11")];
         let layout = layout_chapter(
             &verses,
-            &books(),
+            test_references(),
             &tsk,
             &[],
             &[w],
@@ -1843,7 +1819,7 @@ God creates heaven and earth.
             verse(2, "Second verse", false),
             verse(3, "Third verse", false),
         ];
-        let layout = layout_chapter(&verses, &books(), &[], &[], &[], &[], verse_opts());
+        let layout = layout_chapter(&verses, test_references(), &[], &[], &[], &[], verse_opts());
         assert_eq!(layout.verse_start[0], (1, 0));
         assert_eq!(layout.verse_start[1].0, 2);
         assert_eq!(layout.verse_start[2].0, 3);
@@ -1869,7 +1845,7 @@ God creates heaven and earth.
             verse(2, "Second verse", false),
             verse(3, "Third verse", false),
         ];
-        let layout = layout_chapter(&verses, &books(), &[], &[], &[], &[], verse_opts());
+        let layout = layout_chapter(&verses, test_references(), &[], &[], &[], &[], verse_opts());
         let s2 = layout.verse_start[1].1;
         let s3 = layout.verse_start[2].1;
         let text_end = char_len(&layout.text);
@@ -1894,7 +1870,7 @@ God creates heaven and earth.
             verse(2, "Second verse", false),
             verse(3, "Third verse", false),
         ];
-        let layout = layout_chapter(&verses, &books(), &[], &[], &[], &[], verse_opts());
+        let layout = layout_chapter(&verses, test_references(), &[], &[], &[], &[], verse_opts());
         let span = verse_text_span(&layout, 2).unwrap();
         let text = span_text(&layout.text, span);
         assert!(
@@ -1918,7 +1894,7 @@ God creates heaven and earth.
             verse(1, "First verse", false),
             verse(2, "Second verse", false),
         ];
-        let layout = layout_chapter(&verses, &books(), &[], &[], &[], &[], para_opts());
+        let layout = layout_chapter(&verses, test_references(), &[], &[], &[], &[], para_opts());
         let first = verse_text_span(&layout, 1).unwrap();
         let first_text = span_text(&layout.text, first);
         assert!(first_text.contains("First verse"), "{first_text}");
@@ -1937,7 +1913,7 @@ God creates heaven and earth.
             verse(2, "Second verse", false),
             verse(3, "Third verse", false),
         ];
-        let layout = layout_chapter(&verses, &books(), &[], &[], &[], &[], verse_opts());
+        let layout = layout_chapter(&verses, test_references(), &[], &[], &[], &[], verse_opts());
         let body = layout.verse_body.iter().find(|(v, _)| *v == 2).unwrap().1;
         let start = body;
         let end = body + "Second".chars().count() as i32;
@@ -1957,7 +1933,7 @@ God creates heaven and earth.
             verse(1, "First verse", false),
             verse(2, "Second verse", false),
         ];
-        let layout = layout_chapter(&verses, &books(), &[], &[], &[], &[], para_opts());
+        let layout = layout_chapter(&verses, test_references(), &[], &[], &[], &[], para_opts());
         let v1_end = layout.verse_end.iter().find(|(v, _)| *v == 1).unwrap().1;
         let v2_body = layout.verse_body.iter().find(|(v, _)| *v == 2).unwrap().1;
         let start = v1_end - "verse".chars().count() as i32;
@@ -1977,7 +1953,7 @@ God creates heaven and earth.
             verse(2, "Second verse", false),
             verse(3, "Third verse", false),
         ];
-        let layout = layout_chapter(&verses, &books(), &[], &[], &[], &[], verse_opts());
+        let layout = layout_chapter(&verses, test_references(), &[], &[], &[], &[], verse_opts());
         let s1 = layout.verse_start[0].1;
         let s2 = layout.verse_start[1].1;
         let s3 = layout.verse_start[2].1;
@@ -2008,7 +1984,7 @@ God creates heaven and earth.
             verse(2, "Second verse", false),
             verse(3, "Third verse", false),
         ];
-        let layout = layout_chapter(&verses, &books(), &[], &[], &[], &[], verse_opts());
+        let layout = layout_chapter(&verses, test_references(), &[], &[], &[], &[], verse_opts());
         let s1 = layout.verse_start[0].1;
         let s2 = layout.verse_start[1].1;
         let s3 = layout.verse_start[2].1;
@@ -2033,7 +2009,7 @@ God creates heaven and earth.
             text: "In the [beginning] God created. {beginning: Heb. head}".into(),
             para_break: true,
         }];
-        let out = copy_verses(&books(), &verses);
+        let out = copy_verses(test_references().books, &verses);
         assert!(out.contains("In the beginning God created"), "{out}");
         assert!(!out.contains('['), "{out}");
         assert!(!out.contains('{'), "{out}");
@@ -2067,7 +2043,7 @@ God creates heaven and earth.
                 para_break: false,
             },
         ];
-        let out = copy_verses(&books(), &verses);
+        let out = copy_verses(test_references().books, &verses);
         assert!(out.contains("1 In the beginning God created"), "{out}");
         assert!(out.contains("2 And the earth was without form"), "{out}");
         assert!(out.contains("3 And God said, Let there be light"), "{out}");
@@ -2096,7 +2072,7 @@ God creates heaven and earth.
                 para_break: true,
             },
         ];
-        let out = copy_verses(&books(), &verses);
+        let out = copy_verses(test_references().books, &verses);
         assert!(out.contains("31 And God saw every thing"), "{out}");
         assert!(
             out.contains("1 Thus the heavens and the earth were finished"),
@@ -2114,7 +2090,7 @@ God creates heaven and earth.
         let verses = vec![verse(1, stored, true)];
         let layout = layout_chapter(
             &verses,
-            &books(),
+            test_references(),
             &[],
             &[],
             &[w],
@@ -2157,7 +2133,7 @@ God creates heaven and earth.
             word(1, 33, 58, "H1"),
             word(1, 59, 64, "H1004"),
         ];
-        let layout = layout_chapter(&verses, &books(), &[], &[], &words, &[], verse_opts());
+        let layout = layout_chapter(&verses, test_references(), &[], &[], &words, &[], verse_opts());
         let shown: Vec<(String, Vec<String>)> = layout
             .words
             .iter()

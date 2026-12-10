@@ -24,6 +24,15 @@ pub fn h_rule(palette: &Palette) -> El {
     el().w_full().h(1.0).fill(palette.border_color())
 }
 
+/// Caps `content` at `max_w` and centers it in the available width; `None` leaves it
+/// edge-to-edge. Tool views use this so a full tab keeps the reading column's measure.
+pub fn center_column(content: El, max_w: Option<f32>) -> El {
+    match max_w {
+        Some(w) => row().w_full().justify_center().child(content.max_w(w)),
+        None => content,
+    }
+}
+
 pub fn v_rule(palette: &Palette) -> El {
     el().w(1.0).h_full().fill(palette.border_color())
 }
@@ -83,6 +92,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
 
     let win_size = cx.window_size();
+    s.window_width.set(win_size.0);
     let header_h = (HEADER_HEIGHT * s.ui_scale()).round();
     cx.titlebar_height(header_h);
     let header = render_header_bar(s, header_h, cx.chrome_insets(), &palette, &kit);
@@ -117,11 +127,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             } else {
                 "book-picker-btn"
             }),
-            Overlay::ChapterPicker { for_guest, .. } => cx.window_layout(if *for_guest {
-                "chapter-picker-btn-guest"
-            } else {
-                "chapter-picker-btn"
-            }),
+            Overlay::RefNumberPicker { part, for_guest, .. } => {
+                cx.window_layout(passage::ref_number_picker_key(*part, *for_guest))
+            }
             Overlay::WordStudyRangePicker { target, for_guest } => {
                 cx.window_layout(word_study::ws_pick_btn_key(*target, *for_guest))
             }
@@ -466,8 +474,8 @@ fn render_tab_content(
             word_study::render_word_study(s, tab, *range, *follow, is_guest, palette, kit)
         }
         TabKind::Library { .. } => library::render_library(s, tab, is_guest, palette, kit),
-        TabKind::Bookmarks => marks::render_bookmarks(s, palette, kit),
-        TabKind::Notes => marks::render_notes(s, palette, kit),
+        TabKind::Bookmarks => marks::render_bookmarks(s, tab, is_guest, palette, kit),
+        TabKind::Notes => marks::render_notes(s, tab, is_guest, palette, kit),
         TabKind::Blank => launcher::render_blank_launcher(s, palette, kit),
     }
 }

@@ -226,7 +226,7 @@ pub const SECTIONS: &[DocSection] = &[
             },
             DocBlock::Feature {
                 title: "Browse & export as Markdown",
-                body: "Open Bookmarks or Notes from the main menu to review everything you’ve saved, or choose Export Marks as Markdown to copy them all to the clipboard.",
+                body: "Open Bookmarks or Notes from the main menu to review everything you’ve saved, or choose Export to save your bookmarks, notes, and highlights as a Markdown file.",
             },
         ],
     },

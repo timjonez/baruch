@@ -84,6 +84,40 @@ pub struct ExportEntry {
     pub note: Option<String>,
 }
 
+/// Which kinds of marks an export includes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExportKinds {
+    pub bookmarks: bool,
+    pub notes: bool,
+    pub highlights: bool,
+}
+
+impl ExportKinds {
+    pub const ALL: ExportKinds = ExportKinds {
+        bookmarks: true,
+        notes: true,
+        highlights: true,
+    };
+
+    pub fn any(self) -> bool {
+        self.bookmarks || self.notes || self.highlights
+    }
+}
+
+impl ExportEntry {
+    /// Drops the marks `kinds` excludes; `None` when nothing selected remains.
+    fn restrict(mut self, kinds: ExportKinds) -> Option<ExportEntry> {
+        self.bookmark &= kinds.bookmarks;
+        if !kinds.notes {
+            self.note = None;
+        }
+        if !kinds.highlights {
+            self.highlight = None;
+        }
+        (self.bookmark || self.note.is_some() || self.highlight.is_some()).then_some(self)
+    }
+}
+
 pub fn user_db_path_in(data_dir: &Path) -> PathBuf {
     data_dir.join(APP_DIR).join(USER_DB_NAME)
 }
@@ -246,6 +280,30 @@ fn delete_overlapping(conn: &Connection, at: Ref, start: i32, end: i32) -> rusql
     Ok(())
 }
 
+/// Whether any of `spans` overlaps a stored highlight, using the same rule
+/// `apply_highlights` uses to replace or clear them.
+pub fn spans_overlap_highlight(
+    conn: &Connection,
+    book: u8,
+    chapter: u8,
+    spans: &[(u8, i32, i32)],
+) -> rusqlite::Result<bool> {
+    let mut stmt = conn.prepare(
+        "SELECT 1 FROM highlights
+         WHERE book = ?1 AND chapter = ?2 AND verse = ?3
+           AND start < ?4
+           AND CASE WHEN end < 0 THEN 2147483647 ELSE end END > ?5
+         LIMIT 1",
+    )?;
+    for &(verse, start, end) in spans {
+        let params = rusqlite::params![book, chapter, verse, effective_end(end), start];
+        if stmt.exists(params)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub fn parse_color(s: &str) -> Option<&'static str> {
     let s = s.trim();
     HIGHLIGHT_COLORS
@@ -265,19 +323,23 @@ pub fn is_bookmarked(conn: &Connection, at: Ref) -> rusqlite::Result<bool> {
     Ok(found.is_some())
 }
 
+/// Save a bookmark if it does not already exist, returning whether it was added.
+pub fn add_bookmark(conn: &Connection, at: Ref) -> rusqlite::Result<bool> {
+    let inserted = conn.execute(
+        "INSERT INTO bookmarks (book, chapter, verse, created_at, label)
+         VALUES (?1, ?2, ?3, ?4, '')
+         ON CONFLICT(book, chapter, verse) DO NOTHING",
+        rusqlite::params![at.book, at.chapter, at.verse, now_unix()],
+    )?;
+    Ok(inserted > 0)
+}
+
 pub fn toggle_bookmark(conn: &Connection, at: Ref) -> rusqlite::Result<bool> {
     if is_bookmarked(conn, at)? {
-        conn.execute(
-            "DELETE FROM bookmarks WHERE book = ?1 AND chapter = ?2 AND verse = ?3",
-            [at.book, at.chapter, at.verse],
-        )?;
+        delete_bookmark(conn, at)?;
         Ok(false)
     } else {
-        conn.execute(
-            "INSERT INTO bookmarks (book, chapter, verse, created_at, label)
-             VALUES (?1, ?2, ?3, ?4, '')",
-            rusqlite::params![at.book, at.chapter, at.verse, now_unix()],
-        )?;
+        add_bookmark(conn, at)?;
         Ok(true)
     }
 }
@@ -707,8 +769,12 @@ pub fn export_markdown(
     user: &Connection,
     library: &Connection,
     books: &[Book],
+    kinds: ExportKinds,
 ) -> rusqlite::Result<String> {
-    let entries = export_entries(user)?;
+    let entries: Vec<ExportEntry> = export_entries(user)?
+        .into_iter()
+        .filter_map(|e| e.restrict(kinds))
+        .collect();
     Ok(render_export(&entries, library, books))
 }
 
@@ -941,6 +1007,27 @@ mod tests {
     }
 
     #[test]
+    fn spans_overlap_highlight_only_when_touching_a_stored_range() {
+        let conn = open_memory().unwrap();
+        assert!(!spans_overlap_highlight(&conn, 1, 1, &[(1, 0, 20)]).unwrap());
+        apply_highlights(&conn, 1, 1, &[(1, 10, 14)], Some("gold")).unwrap();
+        // Before, after, and touching-but-not-overlapping ranges don't count.
+        assert!(!spans_overlap_highlight(&conn, 1, 1, &[(1, 2, 6)]).unwrap());
+        assert!(!spans_overlap_highlight(&conn, 1, 1, &[(1, 14, 20)]).unwrap());
+        assert!(!spans_overlap_highlight(&conn, 1, 1, &[(1, 4, 10)]).unwrap());
+        // Other verses, chapters, and books don't count.
+        assert!(!spans_overlap_highlight(&conn, 1, 1, &[(2, 10, 14)]).unwrap());
+        assert!(!spans_overlap_highlight(&conn, 1, 2, &[(1, 10, 14)]).unwrap());
+        assert!(!spans_overlap_highlight(&conn, 2, 1, &[(1, 10, 14)]).unwrap());
+        // Any overlap counts, including via a later span or a whole-verse range.
+        assert!(spans_overlap_highlight(&conn, 1, 1, &[(1, 12, 13)]).unwrap());
+        assert!(spans_overlap_highlight(&conn, 1, 1, &[(2, 0, 5), (1, 13, 20)]).unwrap());
+        assert!(spans_overlap_highlight(&conn, 1, 1, &[(1, 0, WHOLE_VERSE)]).unwrap());
+        set_highlight(&conn, at(1, 1, 3), Some("blue")).unwrap();
+        assert!(spans_overlap_highlight(&conn, 1, 1, &[(3, 40, 45)]).unwrap());
+    }
+
+    #[test]
     fn migrates_v1_highlights_to_whole_verse_range() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
@@ -997,7 +1084,7 @@ mod tests {
         set_highlight(&user, at(1, 1, 1), Some("gold")).unwrap();
         upsert_note(&user, at(1, 1, 1), "My note text here.").unwrap();
         upsert_note(&user, at(2, 1, 1), "An Exodus note.").unwrap();
-        let md = export_markdown(&user, &library, &books).unwrap();
+        let md = export_markdown(&user, &library, &books, ExportKinds::ALL).unwrap();
         assert!(md.starts_with("# Baruch notes\n"));
         assert!(md.contains("## Genesis 1:1"));
         assert!(md.contains("**Highlight:** gold"));
@@ -1012,6 +1099,40 @@ mod tests {
         let genesis = md.find("## Genesis 1:1").unwrap();
         let exodus = md.find("## Exodus 1:1").unwrap();
         assert!(genesis < exodus);
+    }
+
+    #[test]
+    fn export_markdown_only_includes_selected_kinds() {
+        let library = seed_library();
+        let user = open_memory().unwrap();
+        let books = baruch_db::books(&library).unwrap();
+        toggle_bookmark(&user, at(1, 1, 1)).unwrap();
+        set_highlight(&user, at(1, 1, 2), Some("gold")).unwrap();
+        upsert_note(&user, at(1, 1, 1), "Genesis note.").unwrap();
+        upsert_note(&user, at(2, 1, 1), "Exodus note.").unwrap();
+        let kinds = ExportKinds {
+            bookmarks: false,
+            notes: true,
+            highlights: false,
+        };
+        let md = export_markdown(&user, &library, &books, kinds).unwrap();
+        assert!(md.contains("## Genesis 1:1"));
+        assert!(md.contains("Genesis note."));
+        assert!(md.contains("## Exodus 1:1"));
+        assert!(!md.contains("**Bookmark**"));
+        assert!(!md.contains("## Genesis 1:2"));
+        assert!(!md.contains("**Highlight:**"));
+
+        let kinds = ExportKinds {
+            bookmarks: true,
+            notes: false,
+            highlights: false,
+        };
+        let md = export_markdown(&user, &library, &books, kinds).unwrap();
+        assert!(md.contains("## Genesis 1:1"));
+        assert!(md.contains("**Bookmark**"));
+        assert!(!md.contains("Genesis note."));
+        assert!(!md.contains("## Exodus 1:1"));
     }
 
     #[test]

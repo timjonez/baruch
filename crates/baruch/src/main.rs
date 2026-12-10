@@ -40,7 +40,7 @@ fn on_key_capture(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.key == Key::Enter && ev.mods.shift {
         if let Overlay::GotoDialog { input } = &s.overlay {
             let q = input.text.trim().to_string();
-            if let Some(r) = nav::parse_ref(&q, &s.books, s.active_ref()) {
+            if let Some(r) = nav::parse_ref(&q, s.references(), s.active_ref()) {
                 s.open_beside(TabKind::Passage { at: r });
                 return true;
             }
@@ -621,6 +621,44 @@ mod headless_tests {
     }
 
     #[test]
+    fn chapter_steps_stay_put_in_continuous_reading() {
+        let mut rt = make_runtime();
+        rt.state.persist = false;
+        rt.update(|s, _| s.toggle_continuous());
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        let id = rt.state.current_tab().id;
+        let alt = |key| KeyEvent {
+            key,
+            mods: rune::Mods { alt: true, ..Default::default() },
+        };
+        // The step's chapter opens at the top of the pane even once the reel loads the
+        // chapter before it above.
+        let check = |rt: &mut Runtime<AppState>, want: u8| {
+            for _ in 0..6 {
+                rt.frame(1.0 / 60.0);
+            }
+            assert_eq!(rt.state.active_ref().chapter, want);
+            let tab = rt.state.current_tab();
+            assert!(tab.reel.iter().any(|c| c.chapter == want - 1), "chapter above not queued");
+            let view = rt
+                .presented(&format!("passage-scroll-{id}-{}", tab.reel_gen))
+                .expect("reel scroll")
+                .0;
+            let section = rt.presented(&format!("reel-{id}-43-{want}")).expect("section").0;
+            assert!((section[1] - view[1]).abs() < 60.0, "John {want} at {} under {}", section[1], view[1]);
+        };
+        for (key, want) in [(Key::Right, 4), (Key::Right, 5), (Key::Left, 4)] {
+            let ev = alt(key);
+            rt.update(move |s, tx| assert!(on_key_capture(s, &ev, tx)));
+            check(&mut rt, want);
+        }
+        rt.click("next-chapter");
+        check(&mut rt, 5);
+    }
+
+    #[test]
     fn exact_phrase_commentary_hits_show_and_highlight_the_phrase() {
         let mut rt = make_runtime();
         rt.state.open_in_current_or_new_tab(TabKind::Search);
@@ -741,6 +779,122 @@ mod headless_tests {
         rt.state.schedule_search(false, 20.0);
         assert_eq!(rt.state.current_tab().search.total, 0);
         assert!(rt.state.current_tab().search.due.is_none());
+    }
+
+    fn marks_list_state(kind: TabKind) -> AppState {
+        let mut state = AppState::init();
+        state.persist = false;
+        state.user_db = Some(std::rc::Rc::new(user_db::open_memory().unwrap()));
+        state.reload_marks_lists();
+        state.navigate_to(
+            Ref {
+                book: 43,
+                chapter: 3,
+                verse: 16,
+            },
+            false,
+        );
+        state.new_tab(kind);
+        state
+    }
+
+    /// Choose a verse with the Book, Chapter, and Verse dropdowns of the current tab.
+    fn pick_mark_reference(rt: &mut Runtime<AppState>, book_name: &str, at: Ref) {
+        let Ref { book, chapter, verse } = at;
+        pick_mark_book(rt, book_name);
+        rt.click("chapter-picker-btn");
+        rt.click(&format!("pick-ch-{book}-{chapter}"));
+        rt.click("verse-picker-btn");
+        click_in_list(rt, "verse-picker-list", &format!("pick-v-{book}-{chapter}-{verse}"));
+        assert!(matches!(rt.state.overlay, Overlay::None), "picker left open");
+        assert_eq!(rt.state.current_tab().mark_ref, Some(at));
+    }
+
+    /// Scroll a picker list until `row` is in view, then click it.
+    fn click_in_list(rt: &mut Runtime<AppState>, list: &str, row: &str) {
+        let top = rt.presented(list).expect("picker list").0[1];
+        let y = rt.presented(row).expect("picker row").0[1] - top - 40.0;
+        let list = list.to_owned();
+        rt.update(move |_, tx| tx.scroll_to_y(&list, y.max(0.0)));
+        for _ in 0..4 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.click(row);
+    }
+
+    /// Filter the Book dropdown and press Enter, as a user would for a long list.
+    fn pick_mark_book(rt: &mut Runtime<AppState>, name: &str) {
+        rt.click("book-picker-btn");
+        rt.ime(rune::Ime::Commit(name.into()));
+        rt.frame(0.0);
+        rt.key(KeyEvent::from(Key::Enter));
+        rt.frame(0.0);
+    }
+
+    #[test]
+    fn bookmarks_add_the_verse_chosen_in_the_dropdowns() {
+        let state = marks_list_state(TabKind::Bookmarks);
+        let submit = format!("marks-submit-{}", state.current_tab().id);
+        let mut rt = Runtime::new(state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        // Starts on the last verse read.
+        assert_eq!(rt.state.picker_ref(false), Ref { book: 43, chapter: 3, verse: 16 });
+        for (key, label) in [
+            ("book-picker-btn", "John"),
+            ("chapter-picker-btn", "3"),
+            ("verse-picker-btn", ":16"),
+        ] {
+            let el = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key));
+            let shown = el.and_then(|e| e.label.or(e.text)).unwrap_or_default();
+            assert!(shown.contains(label), "{key} shows {shown:?}");
+        }
+
+        // A new book starts at its first chapter and verse.
+        pick_mark_book(&mut rt, "Romans");
+        assert_eq!(rt.state.current_tab().mark_ref, Some(Ref { book: 45, chapter: 1, verse: 1 }));
+
+        let chosen = Ref { book: 45, chapter: 8, verse: 28 };
+        pick_mark_reference(&mut rt, "Romans", chosen);
+        // Picking stages the verse; it never moves the reading tab.
+        assert!(matches!(rt.state.tabs[0].kind, TabKind::Passage { at } if at.book == 43));
+        assert!(rt.state.bookmarks_cache.is_empty());
+
+        rt.click(&submit);
+        assert_eq!(rt.state.bookmarks_cache.len(), 1);
+        assert_eq!(rt.state.bookmarks_cache[0].at(), chosen);
+
+        // The saved verse can't be added twice.
+        rt.click(&submit);
+        assert_eq!(rt.state.bookmarks_cache.len(), 1);
+    }
+
+    #[test]
+    fn notes_save_on_the_chosen_verse_from_a_narrow_window() {
+        let mut state = marks_list_state(TabKind::Notes);
+        state.config.font_size = layout::MAX_FONT;
+        let id = state.current_tab().id;
+        let mut rt = Runtime::new(state, views::view, (340.0, 720.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+
+        let chosen = Ref { book: 22, chapter: 8, verse: 14 };
+        pick_mark_reference(&mut rt, "Song", chosen);
+        for key in [
+            "book-picker-btn".to_string(),
+            "chapter-picker-btn".to_string(),
+            "verse-picker-btn".to_string(),
+            format!("marks-submit-{id}"),
+        ] {
+            let [x, _, w, _] = rt.presented(&key).unwrap().0;
+            assert!(x >= 0.0 && x + w <= 340.0, "{key} spills out of the window");
+        }
+        rt.click(&format!("marks-submit-{id}"));
+        assert!(matches!(rt.state.current_tab().kind, TabKind::Note { at } if at == chosen));
+
+        rt.ime(rune::Ime::Commit("New study note".into()));
+        rt.frame(0.0);
+        assert_eq!(rt.state.notes_cache.len(), 1);
+        assert_eq!(rt.state.notes_cache[0].at(), chosen);
+        assert_eq!(rt.state.notes_cache[0].text, "New study note");
     }
 
     #[test]
@@ -874,6 +1028,35 @@ mod headless_tests {
     }
 
     #[test]
+    fn narrow_window_opens_beside_views_as_tabs() {
+        let rt = make_runtime();
+        let mut rt = Runtime::new(rt.state, views::view, (600.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.state.is_narrow());
+
+        let at = rt.state.active_ref();
+        rt.state.open_beside(TabKind::Mhc { at, follow: true });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.tabs.len(), 2);
+        assert!(rt.state.current_tab().kind.is_mhc());
+        assert!(rt.state.tabs.iter().all(|t| t.guest.is_none()));
+        assert!(rt.presented("workspace-split").is_none());
+
+        rt.state.switch_tab(0);
+        rt.state.open_search_with_query("light", true);
+        assert_eq!(rt.state.tabs.len(), 3);
+        assert!(rt.state.current_tab().kind.is_search());
+        assert_eq!(rt.state.current_tab().search.query.text, "light");
+
+        rt.state.switch_tab(0);
+        rt.state.open_note_for(at);
+        assert_eq!(rt.state.tabs.len(), 4);
+        assert!(rt.state.current_tab().kind.is_note());
+        assert!(rt.state.current_tab().note_editor.focused);
+        assert!(rt.state.tabs.iter().all(|t| t.guest.is_none()));
+    }
+
+    #[test]
     fn standalone_commentary_tab_navigates_with_pickers() {
         let mut rt = make_runtime();
         let at = Ref { book: 1, chapter: 1, verse: 1 };
@@ -947,6 +1130,24 @@ mod headless_tests {
             assert!(start < end, "empty span {start}..{end}");
             assert!(end - start < v_end - body, "span {start}..{end} covers all of verse {verse}");
         }
+
+        // Nothing is highlighted yet, so there's nothing to Clear.
+        let Overlay::VerseMenu { highlight_spans, selection_highlighted, .. } = &rt.state.overlay
+        else {
+            unreachable!()
+        };
+        assert!(!selection_highlighted, "fresh selection reported as highlighted");
+        let spans = highlight_spans.clone();
+
+        // Once those words are highlighted, the same selection can be cleared.
+        rt.state.set_highlight_spans(book, chapter, &spans, Some("gold"));
+        let verse = spans[0].0;
+        rt.state.open_verse_menu(verse, [0.0, 0.0], spans.clone());
+        let Overlay::VerseMenu { selection_highlighted, .. } = &rt.state.overlay else {
+            panic!("verse menu not reopened");
+        };
+        assert!(selection_highlighted, "highlighted selection not reported");
+        rt.state.set_highlight_spans(book, chapter, &spans, None);
     }
 
     #[test]
@@ -1002,6 +1203,76 @@ mod headless_tests {
         let mut rt3 = Runtime::new(rt2.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
         rt3.frame(0.0);
         assert!(rt3.presented("tsk-popover").is_some());
+    }
+
+    #[test]
+    fn treasury_links_real_citations_in_john_1() {
+        let mut state = AppState::init();
+        state.persist = false;
+        let at = Ref {
+            book: 43,
+            chapter: 1,
+            verse: 1,
+        };
+        state.navigate_to(at, false);
+        state.open_beside(TabKind::Tsk { at, follow: true });
+        let mut rt = Runtime::new(state, views::view, (1600.0, 1000.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+
+        assert!(rt.find("cite:43:39:1").is_none());
+        assert!(rt.find("cite:43:9:5").is_some());
+        assert!(rt.find("cite:43:11:25").is_some());
+        rt.click("cite:43:20:28");
+        assert_eq!(
+            rt.state.active_ref(),
+            Ref {
+                book: 43,
+                chapter: 20,
+                verse: 28,
+            },
+        );
+    }
+
+    #[test]
+    fn goto_and_search_do_not_offer_nonexistent_references() {
+        let mut state = AppState::init();
+        state.persist = false;
+        let at = state.active_ref();
+        let mut input = TextEdit::new("John 39");
+        input.focused = true;
+        state.overlay = Overlay::GotoDialog { input };
+        let mut rt = Runtime::new(state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Mods::default(),
+        });
+        assert_eq!(rt.state.active_ref(), at);
+        assert!(matches!(rt.state.overlay, Overlay::GotoDialog { .. }));
+        assert!(!on_key_capture(
+            &mut rt.state,
+            &KeyEvent {
+                key: Key::Enter,
+                mods: Mods {
+                    shift: true,
+                    ..Mods::default()
+                },
+            },
+            &mut Tx::default(),
+        ));
+        assert!(rt.state.current_tab().guest.is_none());
+
+        rt.state.open_search_with_query("John 21:26", false);
+        assert_eq!(rt.state.current_tab().search.goto_ref, None);
+        rt.state.open_search_with_query("John 21:25", false);
+        assert_eq!(
+            rt.state.current_tab().search.goto_ref,
+            Some(Ref {
+                book: 43,
+                chapter: 21,
+                verse: 25,
+            }),
+        );
     }
 
     #[test]
@@ -1155,6 +1426,27 @@ mod headless_tests {
         rt.state.open_search_with_query("H430", true);
         let guest = rt.state.current_tab().guest.as_ref().expect("strongs guest");
         assert!(guest.search.strongs_total > 0, "expected H430 occurrences");
+
+        // Strong's results break down by book and page past the first 200.
+        rt.state.open_search_with_query("G3962", true);
+        let st = &rt.state.current_tab().guest.as_ref().unwrap().search;
+        assert!(st.by_book.len() > 1, "expected per-book chips for G3962");
+        assert_eq!(st.total, st.strongs_total as i64);
+        assert!(st.strongs_total > state::STRONGS_PAGE, "G3962 exceeds one page");
+        assert_eq!(st.strongs_hits.len(), state::STRONGS_PAGE);
+        rt.state.load_more_search(true);
+        let st = &rt.state.current_tab().guest.as_ref().unwrap().search;
+        assert_eq!(st.strongs_hits.len(), st.strongs_total, "Show more loads the rest");
+        let keys: Vec<_> = st.strongs_hits.iter().map(|o| (o.book, o.chapter, o.verse)).collect();
+        assert!(keys.windows(2).all(|w| w[0] < w[1]), "pages are ordered without repeats");
+        let john = st.by_book.iter().find(|b| b.book == 43).expect("John chip").count;
+        let all = st.total;
+        rt.state.current_tab_mut().guest.as_deref_mut().unwrap().search.book_chip = Some(43);
+        rt.state.run_search(true);
+        let st = &rt.state.current_tab().guest.as_ref().unwrap().search;
+        assert_eq!(st.strongs_total as i64, john);
+        assert_eq!(st.total, all, "the All chip still counts every book");
+        assert!(st.strongs_hits.iter().all(|o| o.book == 43));
 
         let at = rt.state.active_ref();
         rt.state.open_beside(TabKind::WordStudy {

@@ -5,7 +5,7 @@
 use crate::icons;
 use crate::nav::{self, Ref};
 use crate::rich_text;
-use crate::state::{AppState, ChapterCache, Overlay, Tab, reading_line};
+use crate::state::{AppState, ChapterCache, Overlay, RefPart, Tab, reading_line};
 use crate::theme::Palette;
 use crate::views::{dropdown_button, eyebrow, guest_actions, h_rule, pane_bar_h, ui_text};
 use crate::workspace::TabKind;
@@ -250,6 +250,9 @@ fn verse_jump(tab: &Tab, at: Ref, continuous: bool, is_guest: bool, scroll_key: 
     };
     let anchor = rich_text::verse_anchor_key(&passage_text_key(tab.id, ch), at.verse);
     let tab_id = tab.id;
+    // The reel may grow a chapter above this one, so verse 1 lands on its own section
+    // rather than the top of the scroll.
+    let section = continuous.then(|| format!("reel-{tab_id}-{}-{}", at.book, at.chapter));
     Some(
         el().key(format!("verse-jump-{tab_id}"))
             .on_layout_tx(move |s: &mut AppState, _: [f32; 4], tx: &mut Tx| {
@@ -265,7 +268,10 @@ fn verse_jump(tab: &Tab, at: Ref, continuous: bool, is_guest: bool, scroll_key: 
                     pane.show_verse_highlight(at, tx);
                 }
                 if at.verse <= 1 {
-                    tx.scroll_to_instant(scroll_key.clone(), 0.0, 0.0);
+                    match &section {
+                        Some(section) => tx.scroll_key_to(section.clone(), 0.0),
+                        None => tx.scroll_to_instant(scroll_key.clone(), 0.0, 0.0),
+                    }
                     return;
                 }
                 // Just above the line so the verse straddles it and a continuous reel
@@ -336,9 +342,8 @@ fn chapter_body(
     })
 }
 
-/// Book and chapter dropdowns for a pane. On a passage they move the passage; on a
-/// blank tab they fill it (a book opens at chapter 1, a chapter opens in the shown
-/// book). Keys anchor the picker popovers, so only one set per pane is on screen.
+/// Book and chapter dropdowns shared by reading panes, the launcher, and marks lists.
+/// Keys anchor the picker popovers, so only one set per pane is on screen.
 pub fn book_chapter_pickers(
     s: &AppState,
     book_name: &str,
@@ -349,8 +354,6 @@ pub fn book_chapter_pickers(
 ) -> El {
     let book_open =
         matches!(s.overlay, Overlay::BookPicker { for_guest, .. } if for_guest == is_guest);
-    let chapter_open =
-        matches!(s.overlay, Overlay::ChapterPicker { for_guest, .. } if for_guest == is_guest);
     row()
         .gap(6.0)
         .center_y()
@@ -376,26 +379,49 @@ pub fn book_chapter_pickers(
                     "book-picker-btn"
                 }),
         )
-        .child(
-            dropdown_button(s, at.chapter.to_string(), chapter_open, size, kit)
-                .help("Chapter")
-                .on_press(move |s: &mut AppState| {
-                    if matches!(s.overlay, Overlay::ChapterPicker { .. }) {
-                        s.close_overlay();
-                    } else {
-                        s.overlay = Overlay::ChapterPicker {
-                            book: at.book,
-                            for_guest: is_guest,
-                        };
-                    }
-                })
-                .build(kit)
-                .key(if is_guest {
-                    "chapter-picker-btn-guest"
-                } else {
-                    "chapter-picker-btn"
-                }),
-        )
+        .child(ref_number_picker(s, RefPart::Chapter, at, is_guest, size, kit))
+}
+
+pub fn ref_number_picker_key(part: RefPart, is_guest: bool) -> &'static str {
+    match (part, is_guest) {
+        (RefPart::Chapter, false) => "chapter-picker-btn",
+        (RefPart::Chapter, true) => "chapter-picker-btn-guest",
+        (RefPart::Verse, false) => "verse-picker-btn",
+        (RefPart::Verse, true) => "verse-picker-btn-guest",
+    }
+}
+
+pub fn ref_number_picker(
+    s: &AppState,
+    part: RefPart,
+    at: Ref,
+    is_guest: bool,
+    size: ControlSize,
+    kit: &Kit,
+) -> El {
+    let (label, help) = match part {
+        RefPart::Chapter => (at.chapter.to_string(), "Chapter"),
+        RefPart::Verse => (format!(":{}", at.verse), "Verse"),
+    };
+    let open = matches!(
+        s.overlay,
+        Overlay::RefNumberPicker { part: current, for_guest, .. }
+            if current == part && for_guest == is_guest
+    );
+    dropdown_button(s, label, open, size, kit)
+        .help(help)
+        .on_press(move |s: &mut AppState| {
+            s.close_overlay();
+            if !open {
+                s.overlay = Overlay::RefNumberPicker {
+                    part,
+                    at,
+                    for_guest: is_guest,
+                };
+            }
+        })
+        .build(kit)
+        .key(ref_number_picker_key(part, is_guest))
 }
 
 /// Title for the top of a chapter: "Psalm 23" in the Psalms, otherwise "Chapter 3".
