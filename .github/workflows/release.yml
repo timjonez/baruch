@@ -123,9 +123,40 @@ jobs:
           name: deb
           path: dist/*.deb
 
+  arch:
+    name: Build .pkg.tar.zst (Arch / Omarchy)
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+    steps:
+      - name: Install build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            git rust pkgconf fontconfig \
+            libx11 libxcb libxcursor libxi libxkbcommon libxkbcommon-x11 libxrandr \
+            vulkan-icd-loader wayland hicolor-icon-theme
+
+      - uses: actions/checkout@v4
+
+      - name: Build package
+        env:
+          BARUCH_APTABASE_KEY: ${{ secrets.BARUCH_APTABASE_KEY }}
+        run: |
+          useradd -m builder
+          chown -R builder:builder .
+          PKG=$(su -s /bin/bash builder -c "packaging/arch/build-pkg.sh")
+          pacman -Qip "$PKG"
+          mkdir -p dist
+          mv "$PKG" dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch
+          path: dist/*.pkg.tar.zst
+
   release:
     name: Publish GitHub Release
-    needs: [build, deb]
+    needs: [build, deb, arch]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

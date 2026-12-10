@@ -55,6 +55,23 @@ sudo apt install build-essential pkg-config dpkg-dev libxkbcommon-dev libwayland
 packaging/debian/build-deb.sh   # writes target/debian/baruch_<version>_<arch>.deb
 ```
 
+## Install on Arch Linux or Omarchy
+
+Download `baruch-<version>-1-x86_64.pkg.tar.zst` from the [latest release](https://github.com/timjonez/baruch/releases/latest), then install it:
+
+```bash
+sudo pacman -U ./baruch-*.pkg.tar.zst
+```
+
+Baruch unpacks the library from `/usr/share/baruch/` to `~/.local/share/baruch/` on first launch and automatically picks up your active Omarchy theme (`$XDG_STATE_HOME/omarchy/current/theme/colors.toml`). When a new version is available, **Download Update** opens the release page so you can install the updated package the same way. Uninstall with `sudo pacman -R baruch`.
+
+To build the Arch package yourself from this checkout (or use `packaging/arch/PKGBUILD` with `makepkg -si` for a tagged release):
+
+```bash
+packaging/arch/build-pkg.sh   # writes target/arch/baruch-<version>-1-<arch>.pkg.tar.zst
+sudo pacman -U ./target/arch/baruch-*.pkg.tar.zst
+```
+
 ## Run from source
 
 ```bash
@@ -96,7 +113,7 @@ Baruch checks GitHub Releases on launch and shows a banner when a newer version 
 
 On first launch, release builds ask whether to share anonymous usage stats. Nothing is sent unless you say yes, and you can change your answer anytime with **Share Anonymous Usage Stats** in the main menu. Stats go to [Aptabase](https://aptabase.com), an open-source analytics service that doesn't use device IDs, and include:
 
-- **Each launch:** app version, OS name and version, CPU architecture, locale, Linux desktop, install type (`.deb` or standalone), and display settings (layout, continuous scrolling, text size, theme, custom column width, and whether you have any bookmarks or notes).
+- **Each launch:** app version, OS name and version, CPU architecture, locale, Linux desktop, install type (`.deb`, Arch package, or standalone), and display settings (layout, continuous scrolling, text size, theme, custom column width, and whether you have any bookmarks or notes).
 - **Features used:** search (scope and match mode only), word lookups, cross-references, opened views (commentary, Treasury, library work, word study, and so on), bookmarks, highlights, notes, copy, export, Go To, help, and settings changes. Each is counted once per launch.
 
 Stats never include what you read, search for, or write, or your bookmarked, highlighted, or noted verses. Each launch gets a new random session ID, so launches can't be linked. Set `BARUCH_NO_ANALYTICS=1` or `DO_NOT_TRACK=1` to turn stats off and skip the question.

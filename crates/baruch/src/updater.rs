@@ -15,9 +15,19 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-/// Set at build time (`BARUCH_PACKAGED=deb`) for distro packages: the system package
-/// manager owns the binary, so updates open the release page instead of self-replacing.
-pub const PACKAGED: bool = option_env!("BARUCH_PACKAGED").is_some();
+/// Set at build time (e.g. `BARUCH_PACKAGED=deb` or `BARUCH_PACKAGED=arch`) for
+/// distro packages: the system package manager owns the binary, so updates open
+/// the release page instead of self-replacing.
+pub const PACKAGE_KIND: Option<&str> = option_env!("BARUCH_PACKAGED");
+pub const PACKAGED: bool = PACKAGE_KIND.is_some();
+
+pub fn install_kind() -> &'static str {
+    match PACKAGE_KIND {
+        Some(kind) if !kind.is_empty() => kind,
+        Some(_) => "packaged",
+        None => "standalone",
+    }
+}
 pub const DEFAULT_REPO: &str = "timjonez/baruch";
 const CHECKSUMS_ASSET: &str = "SHA256SUMS.txt";
 const DB_ARCHIVE_ASSET: &str = "baruch.sqlite.gz";
