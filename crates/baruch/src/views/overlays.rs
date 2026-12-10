@@ -1,13 +1,14 @@
 //! Overlays, anchored movable callout popovers, dialogs, menus, and blank launcher.
 
+use crate::analytics;
 use crate::docs::{self, DocBlock};
 use crate::icons;
 use crate::nav::{self, Ref, VerseRange};
 use crate::rich_text;
 use crate::shortcuts;
 use crate::state::{
-    AppState, Overlay, RefPart, ResourceMenu, TskPopoverState, WordLookupState, WordSourceKind,
-    WordSourceTab, WsPickTarget,
+    self, AppState, Overlay, RefPart, ResourceMenu, TskPopoverState, WordLookupState,
+    WordSourceKind, WordSourceTab, WsPickTarget,
 };
 use crate::theme::Palette;
 use crate::updater::{self, UpdateStatus};
@@ -273,6 +274,11 @@ pub fn render_overlay(
                 resizable_popup(card, w, h, 360.0, 260.0, win_size, false),
                 true,
             )
+        }
+        Overlay::AnalyticsConsent => {
+            let def_w = (440.0 * s.ui_scale()).min(win_size.0 - 32.0).max(340.0);
+            let card = render_analytics_consent(s, def_w, palette, kit);
+            (card, true)
         }
         Overlay::ExportDialog { kinds } => {
             let (w, h) = popup_size(s, 380.0, 260.0, 300.0, 240.0, win_size);
@@ -714,6 +720,56 @@ fn render_goto_dialog(
                             }
                         })
                         .build(kit),
+                ),
+        )
+}
+
+fn render_analytics_consent(s: &AppState, width: f32, palette: &Palette, kit: &Kit) -> El {
+    let body = |t: &'static str, color: Color| {
+        text(t)
+            .w_full()
+            .wrap()
+            .font(ui_text(s, 13.0, 400.0).lh((19.0 * s.ui_scale()).round()))
+            .color(color)
+    };
+    dialog_card("analytics-consent-dialog", width, 480.0, palette, kit)
+        .padding(18.0)
+        .gap(12.0)
+        .child(
+            text("Help Improve Baruch?")
+                .font(ui_text(s, 15.0, 600.0))
+                .color(palette.fg()),
+        )
+        .child(body(
+            "Baruch can send anonymous usage stats: the app version, your operating system, \
+             and which features get used, such as search or word lookup.",
+            palette.fg(),
+        ))
+        .child(body(
+            "It never sends what you read, search for, or write, and nothing identifies you. \
+             You can change this anytime from the menu.",
+            palette.muted_color(),
+        ))
+        .child(
+            row()
+                .w_full()
+                .justify_end()
+                .gap(8.0)
+                .child(
+                    Button::new("No Thanks")
+                        .variant(ButtonVariant::Neutral)
+                        .control_size(ControlSize::Small)
+                        .on_press(|s: &mut AppState| s.set_analytics(false))
+                        .build(kit)
+                        .key("analytics-decline"),
+                )
+                .child(
+                    Button::new("Share Stats")
+                        .variant(ButtonVariant::Contrast)
+                        .control_size(ControlSize::Small)
+                        .on_press(|s: &mut AppState| s.set_analytics(true))
+                        .build(kit)
+                        .key("analytics-accept"),
                 ),
         )
 }
@@ -1409,6 +1465,7 @@ fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit
                 },
             )
             .on_press(move |s: &mut AppState| {
+                state::track_setting("theme");
                 s.theme_override = Some(!is_dark);
             }),
         )
@@ -1420,6 +1477,7 @@ fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit
         )
         .child(
             menu_item("menu-shortcuts", "Keyboard Shortcuts").on_press(|s: &mut AppState| {
+                analytics::track_with("help_opened", vec![("dialog", "shortcuts".into())]);
                 s.app_menu_library_open = false;
                 s.popover_size = None;
                 s.overlay = Overlay::ShortcutsDialog;
@@ -1427,12 +1485,28 @@ fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit
         )
         .child(
             menu_item("menu-about", "About & Guide").on_press(|s: &mut AppState| {
+                analytics::track_with("help_opened", vec![("dialog", "about".into())]);
                 s.app_menu_library_open = false;
                 s.popover_size = None;
                 s.overlay = Overlay::AboutDialog { section: 0 };
             }),
         )
-        .child(h_rule(palette))
+        .child(h_rule(palette));
+    let list = if analytics::available() {
+        let sharing = s.config.analytics == Some(true);
+        list.child(
+            menu_item_with(
+                "menu-toggle-analytics",
+                "Share Anonymous Usage Stats",
+                sharing.then_some(kit.glyph.check_small),
+            )
+            .help("App version, OS, and which features are used. Never what you read or write.")
+            .on_press(move |s: &mut AppState| s.set_analytics(!sharing)),
+        )
+    } else {
+        list
+    };
+    let list = list
         .child({
             let (update_label, version_tag) = match &s.update_status {
                 UpdateStatus::Available(rel) => (

@@ -1,6 +1,7 @@
 //! Cross-platform KJV Bible reader and study library built with Rune.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod analytics;
 mod config;
 mod docs;
 mod fonts;
@@ -105,6 +106,7 @@ fn on_key_capture(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.overlay = if matches!(s.overlay, Overlay::ShortcutsDialog) {
             Overlay::None
         } else {
+            analytics::track_with("help_opened", vec![("dialog", "shortcuts".into())]);
             Overlay::ShortcutsDialog
         };
         return true;
@@ -251,6 +253,11 @@ fn scene_about_dark(s: &mut AppState) {
     s.overlay = Overlay::AboutDialog { section: search_idx };
 }
 
+fn scene_analytics_consent(s: &mut AppState) {
+    scene_light(s);
+    s.overlay = Overlay::AnalyticsConsent;
+}
+
 fn scene_app_menu(s: &mut AppState) {
     scene_light(s);
     s.overlay = Overlay::AppMenu;
@@ -303,6 +310,7 @@ fn main() {
             ("about", scene_about),
             ("about-dark", scene_about_dark),
             ("app-menu", scene_app_menu),
+            ("analytics-consent", scene_analytics_consent),
             ("new-tab", scene_new_tab),
             ("new-tab-light", scene_new_tab_light),
         ],
@@ -322,6 +330,7 @@ fn main() {
         let store_handle = handle.clone();
         handle.update(move |s, _| {
             s.app_handle = Some(store_handle);
+            s.start_analytics();
         });
 
         let theme_handle = handle.clone();
@@ -376,6 +385,7 @@ mod headless_tests {
             ("word-study", scene_word_study),
             ("word-lookup", scene_word_lookup),
             ("shortcuts", scene_shortcuts),
+            ("analytics-consent", scene_analytics_consent),
             ("new-tab", scene_new_tab),
         ];
         for (name, scene) in spec_scenes {
@@ -1678,6 +1688,48 @@ mod headless_tests {
             },
             &mut tx
         ));
+        assert!(matches!(rt.state.overlay, Overlay::None));
+    }
+
+    #[test]
+    fn analytics_consent_dialog_records_the_answer() {
+        let mut rt = make_runtime();
+        rt.state.persist = false;
+        assert_eq!(rt.state.config.analytics, None);
+
+        rt.state.overlay = Overlay::AnalyticsConsent;
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        assert!(rt.presented("analytics-consent-dialog").is_some());
+        let (x, y) = rt.find("analytics-accept").expect("Share Stats button");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(2.0 / 60.0);
+        assert_eq!(rt.state.config.analytics, Some(true));
+        assert!(matches!(rt.state.overlay, Overlay::None));
+
+        rt.state.config.analytics = None;
+        rt.state.overlay = Overlay::AnalyticsConsent;
+        rt.invalidate();
+        rt.frame(3.0 / 60.0);
+        let (x, y) = rt.find("analytics-decline").expect("No Thanks button");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(4.0 / 60.0);
+        assert_eq!(rt.state.config.analytics, Some(false));
+
+        // Escape without answering counts as no.
+        rt.state.config.analytics = None;
+        rt.state.overlay = Overlay::AnalyticsConsent;
+        assert!(on_key_capture(
+            &mut rt.state,
+            &KeyEvent {
+                key: Key::Escape,
+                mods: Mods::default(),
+            },
+            &mut rune::Tx::default()
+        ));
+        assert_eq!(rt.state.config.analytics, Some(false));
         assert!(matches!(rt.state.overlay, Overlay::None));
     }
 }

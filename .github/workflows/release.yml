@@ -46,6 +46,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build release binary
+        env:
+          BARUCH_APTABASE_KEY: ${{ secrets.BARUCH_APTABASE_KEY }}
         run: cargo build --release -p baruch
 
       - name: Package binary (Unix)
@@ -108,6 +110,8 @@ jobs:
           key: deb
 
       - name: Build package
+        env:
+          BARUCH_APTABASE_KEY: ${{ secrets.BARUCH_APTABASE_KEY }}
         run: |
           DEB=$(packaging/debian/build-deb.sh)
           dpkg-deb --info "$DEB"
