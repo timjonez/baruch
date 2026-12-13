@@ -4,6 +4,8 @@
 
 # Baruch
 
+**[Website & Downloads →](https://timjonez.github.io/baruch/)**
+
 An offline Bible study app for the King James Version—pairing Scripture with commentary, cross-references, Hebrew and Greek lexicons, word study, and personal notes.
 
 Built in Rust with [Rune](https://github.com/anomalyco/rune) for macOS, Windows, and Linux. The entire reference library ships in a single SQLite database, so everything runs locally with no internet connection. (Update checks and opt-in [usage stats](#usage-stats) are the only network use.)
