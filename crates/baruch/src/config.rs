@@ -232,6 +232,11 @@ fn find_data_file(name: &str) -> Option<PathBuf> {
         }
         dir = current.parent().map(Path::to_path_buf);
     }
+    // macOS .app bundle: <App>.app/Contents/MacOS/baruch with <App>.app/Contents/Resources/<name>.
+    let resources = exe.parent()?.parent()?.join("Resources").join(name);
+    if resources.is_file() {
+        return Some(resources);
+    }
     // Installed layout: <prefix>/bin/baruch with <prefix>/share/baruch/<name>.
     let shared = exe.parent()?.parent()?.join("share").join(APP_DIR).join(name);
     shared.is_file().then_some(shared)
