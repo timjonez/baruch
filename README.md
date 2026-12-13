@@ -74,18 +74,15 @@ sudo pacman -U ./target/arch/baruch-*.pkg.tar.zst
 
 ## Install on macOS
 
-There is no `.app` bundle or `.dmg` installer yet, so on macOS you can either run the Apple Silicon release binary or build from source:
+Download `baruch-<version>-aarch64.dmg` from the [latest release](https://github.com/timjonez/baruch/releases/latest), open it, and drag **Baruch** to **Applications**. The `.app` bundle includes the library database and unpacks it to `~/Library/Application Support/baruch/` on first launch.
 
-1. Download `baruch-macos-aarch64.gz` from the [latest release](https://github.com/timjonez/baruch/releases/latest), along with `baruch.sqlite.gz` (from the same release, or from [`data/baruch.sqlite.gz`](data/baruch.sqlite.gz) if that release did not include a library update).
-2. Decompress the binary, make it executable, and keep `baruch.sqlite.gz` in the same folder (or unpack it to `~/Library/Application Support/baruch/baruch.sqlite`):
+Because the app is not notarized with an Apple Developer certificate yet, macOS Gatekeeper may block it on first launch—allow it in **System Settings → Privacy & Security** or run `xattr -cr /Applications/Baruch.app`.
+
+To build the `.app` and `.dmg` yourself on macOS (including Intel Macs):
 
 ```bash
-gunzip baruch-macos-aarch64.gz
-chmod +x baruch-macos-aarch64
-mv baruch-macos-aarch64 baruch
+packaging/macos/build-dmg.sh   # writes target/macos/Baruch.app and target/macos/baruch-<version>-<arch>.dmg
 ```
-
-Because the binary is not code-signed or notarized yet, macOS Gatekeeper may block it on first launch—allow it in **System Settings → Privacy & Security** or run `xattr -d com.apple.quarantine ./baruch`. On Intel Macs (`x86_64`), build [from source](#run-from-source) with `cargo run -p baruch` (or `cargo build --release -p baruch`).
 
 ## Run from source
 
@@ -121,7 +118,7 @@ Baruch checks GitHub Releases on launch and shows a banner when a newer version 
 
 - **Verified binary updates:** Downloads the platform archive (`baruch-<os>-<arch>.gz`), checks its SHA-256 against `SHA256SUMS.txt`, replaces the executable atomically, and restarts.
 - **Incremental library updates:** Downloads and stages a new `baruch.sqlite.gz` only when the library has changed.
-- **Releasing:** Bump `version` in `Cargo.toml`, commit, and push a tag (e.g. `git tag v0.2.0 && git push origin v0.2.0`). `.github/workflows/release.yml` builds Linux, macOS, and Windows binaries plus the Windows installer (`packaging/windows/baruch.iss`), attaches `baruch.sqlite.gz` when changed, generates `SHA256SUMS.txt`, and publishes the release.
+- **Releasing:** Bump `version` in `Cargo.toml`, commit, and push a tag (e.g. `git tag v0.2.0 && git push origin v0.2.0`). `.github/workflows/release.yml` builds Linux, macOS, and Windows binaries plus the macOS `.dmg` (`packaging/macos/build-dmg.sh`), Windows installer (`packaging/windows/baruch.iss`), `.deb`, and Arch package, attaches `baruch.sqlite.gz` when changed, generates `SHA256SUMS.txt`, and publishes the release.
 - Set `BARUCH_NO_AUTO_UPDATE=1` to disable launch checks.
 
 ## Usage stats

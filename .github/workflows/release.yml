@@ -56,6 +56,13 @@ jobs:
           mkdir -p dist
           gzip -9 -c "${{ matrix.bin }}" > "dist/${{ matrix.asset }}"
 
+      - name: Build .app and .dmg (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          DMG=$(packaging/macos/build-dmg.sh --no-build)
+          mkdir -p dist
+          cp "$DMG" dist/
+
       - name: Package binary (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
