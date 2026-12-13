@@ -72,6 +72,21 @@ packaging/arch/build-pkg.sh   # writes target/arch/baruch-<version>-1-<arch>.pkg
 sudo pacman -U ./target/arch/baruch-*.pkg.tar.zst
 ```
 
+## Install on macOS
+
+There is no `.app` bundle or `.dmg` installer yet, so on macOS you can either run the Apple Silicon release binary or build from source:
+
+1. Download `baruch-macos-aarch64.gz` from the [latest release](https://github.com/timjonez/baruch/releases/latest), along with `baruch.sqlite.gz` (from the same release, or from [`data/baruch.sqlite.gz`](data/baruch.sqlite.gz) if that release did not include a library update).
+2. Decompress the binary, make it executable, and keep `baruch.sqlite.gz` in the same folder (or unpack it to `~/Library/Application Support/baruch/baruch.sqlite`):
+
+```bash
+gunzip baruch-macos-aarch64.gz
+chmod +x baruch-macos-aarch64
+mv baruch-macos-aarch64 baruch
+```
+
+Because the binary is not code-signed or notarized yet, macOS Gatekeeper may block it on first launch—allow it in **System Settings → Privacy & Security** or run `xattr -d com.apple.quarantine ./baruch`. On Intel Macs (`x86_64`), build [from source](#run-from-source) with `cargo run -p baruch` (or `cargo build --release -p baruch`).
+
 ## Run from source
 
 ```bash
