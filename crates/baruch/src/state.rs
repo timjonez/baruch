@@ -200,6 +200,15 @@ pub struct VerseJump {
     pub highlight: bool,
 }
 
+/// Where continuous reading is: the reel chapter on the reading line and how far its
+/// section's top sits below the top of the viewport (negative once scrolled past).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ReelSpot {
+    pub book: u8,
+    pub chapter: u8,
+    pub dy: f32,
+}
+
 const VERSE_HIGHLIGHT_HOLD: Duration = Duration::from_millis(1500);
 const VERSE_HIGHLIGHT_FADE: Duration = Duration::from_millis(500);
 
@@ -223,6 +232,9 @@ pub struct Tab {
     /// Window top and height of the passage's scroll viewport, for finding which reel
     /// chapter is being read and where a jump lands its verse.
     pub reel_view: [f32; 2],
+    /// The reader's place in the reel, so a passage that leaves the screen (another tab,
+    /// a split opening) comes back where it was rather than at the top of the reel.
+    pub reel_spot: Option<ReelSpot>,
     /// Navigation waiting for its passage text to be laid out.
     pub verse_jump: Option<VerseJump>,
     /// Brief arrival cue, independent of search matches and saved highlights.
@@ -259,6 +271,7 @@ impl Tab {
             reel: Vec::new(),
             reel_gen: 0,
             reel_view: [0.0, 0.0],
+            reel_spot: None,
             verse_jump,
             verse_highlight: None,
             mhc: StudyCache::default(),
@@ -1026,6 +1039,7 @@ impl AppState {
         if line < rect[1] || line >= rect[1] + rect[3] {
             return false;
         }
+        tab.reel_spot = Some(ReelSpot { book, chapter, dy: rect[1] - top });
         self.enter_reel_chapter(is_guest, book, chapter)
     }
 
@@ -2656,6 +2670,7 @@ fn load_single_tab(
             };
             if !continuous {
                 tab.reel.clear();
+                tab.reel_spot = None;
                 if !tab.chapter.as_ref().is_some_and(fits) {
                     tab.chapter =
                         Some(load_chapter(db, user_db, references, opts, at.book, at.chapter));
@@ -2678,6 +2693,7 @@ fn load_single_tab(
                 };
                 tab.reel = vec![c.clone()];
                 tab.reel_gen += 1;
+                tab.reel_spot = None;
                 tab.chapter = Some(c);
             }
         }

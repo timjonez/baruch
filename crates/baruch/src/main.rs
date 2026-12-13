@@ -621,6 +621,74 @@ mod headless_tests {
     }
 
     #[test]
+    fn continuous_reading_keeps_its_place_across_tab_switches() {
+        let mut rt = make_runtime();
+        rt.state.persist = false;
+        rt.state.current_tab_mut().verse_jump = None;
+        rt.update(|s, _| s.toggle_continuous());
+        let settle = |rt: &mut Runtime<AppState>| {
+            for _ in 0..6 {
+                rt.frame(1.0 / 60.0);
+            }
+        };
+        settle(&mut rt);
+        let tab = rt.state.current_tab();
+        let id = tab.id;
+        let scroll_key = format!("passage-scroll-{id}-{}", tab.reel_gen);
+        let section = |rt: &Runtime<AppState>, ch: u8| {
+            rt.presented(&format!("reel-{id}-43-{ch}")).expect("reel section").0
+        };
+        // Where John 4 sits under the top of the passage viewport.
+        let john4_dy = |rt: &Runtime<AppState>| {
+            section(rt, 4)[1] - rt.presented(&scroll_key).expect("reel scroll").0[1]
+        };
+
+        // Read a little way into John 4.
+        let view = rt.presented(&scroll_key).unwrap().0;
+        let offset = view[1] + 28.0 - section(&rt, 2)[1];
+        let y = offset + section(&rt, 4)[1] - view[1] + 150.0;
+        let key = scroll_key.clone();
+        rt.update(move |_, tx| tx.scroll_to_y(&key, y));
+        settle(&mut rt);
+        assert_eq!(rt.state.active_ref().chapter, 4);
+        let reel: Vec<u8> = rt.state.current_tab().reel.iter().map(|c| c.chapter).collect();
+        let before = john4_dy(&rt);
+        assert!(before < -100.0, "John 4 top at {before}");
+
+        let back = |rt: &mut Runtime<AppState>, what: &str| {
+            let at = rt.state.active_ref();
+            assert_eq!((at.book, at.chapter), (43, 4), "{what}: passage moved");
+            let tab = rt.state.current_tab();
+            let now: Vec<u8> = tab.reel.iter().map(|c| c.chapter).collect();
+            assert_eq!(now, reel, "{what}: reel grew at the top");
+            assert_eq!(format!("passage-scroll-{id}-{}", tab.reel_gen), scroll_key);
+            let dy = john4_dy(rt);
+            assert!((dy - before).abs() < 2.0, "{what}: John 4 top at {dy}, was {before}");
+        };
+
+        // Away to another tab and back.
+        rt.update(|s, _| s.new_tab(TabKind::Blank));
+        settle(&mut rt);
+        rt.update(|s, _| s.switch_tab(0));
+        settle(&mut rt);
+        back(&mut rt, "tab switch");
+
+        // Closing the other tab returns here too.
+        rt.update(|s, _| s.switch_tab(1));
+        settle(&mut rt);
+        rt.update(|s, _| s.close_tab(1));
+        settle(&mut rt);
+        back(&mut rt, "tab close");
+
+        // A jump still starts the reel over at its chapter, with no place to return to.
+        rt.update(|s, _| s.navigate_to(Ref { book: 43, chapter: 10, verse: 1 }, true));
+        settle(&mut rt);
+        assert_eq!(rt.state.active_ref().chapter, 10);
+        let spot = rt.state.current_tab().reel_spot.expect("place on John 10");
+        assert_eq!(spot.chapter, 10);
+    }
+
+    #[test]
     fn chapter_steps_stay_put_in_continuous_reading() {
         let mut rt = make_runtime();
         rt.state.persist = false;
