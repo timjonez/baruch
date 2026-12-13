@@ -165,6 +165,13 @@ pub fn render_word_study(
                 .build(kit),
         )
         .child(
+            toggle_button("Match case", ws.opts.match_case, kit)
+                .on_press(move |s: &mut AppState| {
+                    s.update_word_study_opts(is_guest, |o| o.match_case = !o.match_case);
+                })
+                .build(kit),
+        )
+        .child(
             toggle_button("Hide common", ws.opts.hide_common, kit)
                 .on_press(move |s: &mut AppState| {
                     s.update_word_study_opts(is_guest, |o| o.hide_common = !o.hide_common);

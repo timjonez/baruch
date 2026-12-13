@@ -1727,11 +1727,8 @@ impl AppState {
         };
         let Some(row) = row_opt else { return };
 
-        let forms_vec: Vec<String> = if opts.group == WordGroup::Family {
-            db::family_forms(&db, &row.key).unwrap_or_else(|_| vec![row.key.clone()])
-        } else {
-            vec![row.key.clone()]
-        };
+        let forms_vec: Vec<String> =
+            db::row_forms(&db, &row.key, opts).unwrap_or_else(|_| vec![row.key.clone()]);
         let target = match opts.group {
             WordGroup::Strongs => WordTarget::Code(&row.key),
             WordGroup::Form | WordGroup::Family => WordTarget::Forms(&forms_vec),
@@ -1751,7 +1748,7 @@ impl AppState {
             codes.push((c.clone(), gloss, *cnt));
         }
         let renderings = if opts.group == WordGroup::Strongs {
-            db::code_renderings(&db, range.words(), &row.key).unwrap_or_default()
+            db::code_renderings(&db, range.words(), &row.key, opts.match_case).unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -1763,9 +1760,13 @@ impl AppState {
             } else {
                 forms_vec.clone()
             };
-            let hl_forms = db::highlight_forms(&db, &hl_tokens).unwrap_or_else(|_| {
-                hl_tokens.iter().map(|f| (f.clone(), db::FormAt::Anywhere)).collect()
-            });
+            let hl_forms =
+                db::highlight_forms(&db, &hl_tokens, opts.match_case).unwrap_or_else(|_| {
+                    hl_tokens
+                        .iter()
+                        .map(|f| (f.clone(), db::FormAt::Anywhere))
+                        .collect()
+                });
             self.highlight_query_in_passage(&HighlightQuery::word_forms(&hl_forms));
         }
 

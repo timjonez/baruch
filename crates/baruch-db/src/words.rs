@@ -191,11 +191,31 @@ pub enum FormAt {
 }
 
 /// Spellings to highlight for word-study forms, so the passage marks exactly
-/// the words counted under them. Matching is case-sensitive.
+/// the words counted under them. Matching is case-sensitive. Without
+/// `match_case`, a form also marks its other spelling (god marks God), but not
+/// a word printed in capitals (LORD).
 pub fn highlight_forms(
     conn: &Connection,
     forms: &[String],
+    match_case: bool,
 ) -> Result<Vec<(String, FormAt)>, DbError> {
+    if !match_case {
+        let mut out: Vec<(String, FormAt)> = Vec::new();
+        for form in forms {
+            let lower = fold_case(form);
+            let mut chars = lower.chars();
+            let capital: String = match chars.next() {
+                Some(h) => h.to_uppercase().chain(chars).collect(),
+                None => continue,
+            };
+            for f in [form.clone(), lower, capital] {
+                if !out.iter().any(|(o, _)| *o == f) {
+                    out.push((f, FormAt::Anywhere));
+                }
+            }
+        }
+        return Ok(out);
+    }
     let mut stmt = conn.prepare("SELECT n + supplied + title FROM word_terms WHERE form = ?1")?;
     let mut count = |t: &str| -> Result<i64, DbError> {
         Ok(stmt.query_row([t], |r| r.get(0)).optional()?.unwrap_or(0))
@@ -765,6 +785,9 @@ pub enum Baseline {
 pub struct WordOpts {
     pub group: WordGroup,
     pub hide_common: bool,
+    /// Keep God and god apart. Off folds them together; LORD and GOD, printed
+    /// in capitals, stay apart either way.
+    pub match_case: bool,
     /// Count `[supplied]` words.
     pub supplied: bool,
     /// Count Psalm titles and other verse headings.
@@ -777,6 +800,7 @@ impl Default for WordOpts {
         Self {
             group: WordGroup::Form,
             hide_common: true,
+            match_case: true,
             supplied: false,
             titles: true,
             baseline: Baseline::Book,
@@ -1041,10 +1065,7 @@ fn word_rows(
         if count == 0 {
             continue;
         }
-        let key = match opts.group {
-            WordGroup::Family => term.family.clone(),
-            _ => term.form.clone(),
-        };
+        let key = row_key(opts, &term.form, &term.family);
         let acc = groups.entry(key).or_insert_with(|| Acc {
             count: 0,
             baseline: 0,
@@ -1189,11 +1210,13 @@ fn code_pattern(code: &str) -> Option<String> {
 }
 
 /// English renderings of a Strong's code in the range: the tagged words,
-/// without brackets, most frequent first.
+/// without brackets, most frequent first. Without `match_case`, God and god
+/// are one rendering.
 pub fn code_renderings(
     conn: &Connection,
     range: WordRange,
     code: &str,
+    match_case: bool,
 ) -> Result<Vec<(String, i64)>, DbError> {
     let Some(pattern) = code_pattern(code) else {
         return Ok(Vec::new());
@@ -1223,6 +1246,7 @@ pub fn code_renderings(
             .iter()
             .filter(|t| t.start >= start && t.start < end)
             .map(|t| term_of(&t.surface, t.clause_start, &seen))
+            .map(|t| if match_case { t } else { fold_case(&t) })
             .collect();
         if phrase.is_empty() {
             continue;
@@ -1332,6 +1356,52 @@ pub fn family_forms(conn: &Connection, family: &str) -> Result<Vec<String>, DbEr
     let mut stmt = conn.prepare("SELECT form FROM word_terms WHERE family = ?1 ORDER BY form")?;
     let rows = stmt.query_map([family], |r| r.get(0))?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// A form with case folded away, as counted when Match case is off: God and
+/// god become god. Words printed in capitals (LORD, GOD) keep them.
+pub fn fold_case(term: &str) -> String {
+    let letters = term.chars().filter(|c| c.is_alphabetic()).count();
+    if letters >= 2 && !term.chars().any(char::is_lowercase) {
+        term.to_string()
+    } else {
+        term.to_lowercase()
+    }
+}
+
+/// The row a form is counted under for these options.
+fn row_key(opts: &WordOpts, form: &str, family: &str) -> String {
+    let key = match opts.group {
+        WordGroup::Family => family,
+        _ => form,
+    };
+    if opts.match_case {
+        key.to_string()
+    } else {
+        fold_case(key)
+    }
+}
+
+/// Every form counted under a Word or Family row, across the Bible, for its
+/// chart and highlighting. A Strong's row is its code.
+pub fn row_forms(conn: &Connection, key: &str, opts: WordOpts) -> Result<Vec<String>, DbError> {
+    match (opts.group, opts.match_case) {
+        (WordGroup::Strongs, _) | (WordGroup::Form, true) => Ok(vec![key.to_string()]),
+        (WordGroup::Family, true) => family_forms(conn, key),
+        (_, false) => {
+            let mut stmt = conn.prepare("SELECT form, family FROM word_terms ORDER BY form")?;
+            let rows =
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (form, family) = row?;
+                if row_key(&opts, &form, &family) == key {
+                    out.push(form);
+                }
+            }
+            Ok(out)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1486,7 +1556,7 @@ mod tests {
                 (1, 1, 1, 'In the beginning God created the heaven and the earth.', 1),
                 (1, 1, 2, 'And God said, Let there be light: and let the gods see it.', 0),
                 (1, 1, 3, 'God saw the light; And Laban said, Thy god is a god of stone.', 0),
-                (1, 1, 4, 'And the lord of the house said, Let me go.', 0);
+                (1, 1, 4, 'And the lord of the house said, Let me go to the LORD.', 0);
             "#,
         )
         .unwrap();
@@ -1536,7 +1606,7 @@ mod tests {
         let god = fam.rows.iter().find(|r| r.key == "God").unwrap();
         assert_eq!(god.forms, vec![("God".to_string(), 3)]);
 
-        let hl = highlight_forms(&conn, &["and".into(), "God".into(), "god".into()]).unwrap();
+        let hl = highlight_forms(&conn, &["and".into(), "God".into(), "god".into()], true).unwrap();
         assert_eq!(
             hl,
             vec![
@@ -1544,6 +1614,49 @@ mod tests {
                 ("And".to_string(), FormAt::ClauseStart),
                 ("God".to_string(), FormAt::Anywhere),
                 ("god".to_string(), FormAt::Anywhere),
+            ]
+        );
+
+        // Match case off: God and god are one word; LORD stays apart.
+        let folded = WordOpts {
+            match_case: false,
+            ..opts
+        };
+        let stats = word_stats(&conn, range, folded).unwrap();
+        let god = stats.rows.iter().find(|r| r.key == "god").unwrap();
+        assert_eq!(god.count, 5);
+        assert_eq!(
+            god.forms,
+            vec![("God".to_string(), 3), ("god".to_string(), 2)]
+        );
+        assert!(stats.rows.iter().all(|r| r.key != "God"));
+        assert_eq!(
+            stats.rows.iter().find(|r| r.key == "lord").map(|r| r.count),
+            Some(1)
+        );
+        assert!(stats.rows.iter().any(|r| r.key == "LORD"));
+        assert_eq!(row_forms(&conn, "god", folded).unwrap(), vec!["God", "god"]);
+        assert_eq!(row_forms(&conn, "God", opts).unwrap(), vec!["God"]);
+
+        let fam = WordOpts {
+            group: WordGroup::Family,
+            ..folded
+        };
+        let stats = word_stats(&conn, range, fam).unwrap();
+        let god = stats.rows.iter().find(|r| r.key == "god").unwrap();
+        assert_eq!(god.count, 6);
+        assert_eq!(
+            row_forms(&conn, "god", fam).unwrap(),
+            vec!["God", "god", "gods"]
+        );
+
+        let hl = highlight_forms(&conn, &["god".into(), "LORD".into()], false).unwrap();
+        assert_eq!(
+            hl,
+            vec![
+                ("god".to_string(), FormAt::Anywhere),
+                ("God".to_string(), FormAt::Anywhere),
+                ("LORD".to_string(), FormAt::Anywhere),
             ]
         );
     }
@@ -1659,7 +1772,7 @@ mod tests {
         let meno = stats.rows.iter().find(|r| r.key == "G3306").unwrap();
         assert_eq!(meno.count, 4);
         assert_eq!(meno.gloss, "menō");
-        let r = code_renderings(&conn, john((15, 1), (15, 255)), "G3306").unwrap();
+        let r = code_renderings(&conn, john((15, 1), (15, 255)), "G3306", true).unwrap();
         assert_eq!(
             r,
             vec![("abide".to_string(), 3), ("abideth".to_string(), 1)]
