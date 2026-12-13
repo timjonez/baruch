@@ -208,12 +208,21 @@ pub fn render_passage(
     } else {
         format!("passage-scroll-{}", tab.id)
     };
-    let scroll_area = col()
+    let tab_id = tab.id;
+    let mut scroll_area = col()
         .key(scroll_key.clone())
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .scroll(ScrollSpec::default())
+        .scroll(ScrollSpec::default());
+    if continuous {
+        // The viewport forgets its offset whenever it leaves the screen (another tab, a
+        // split opening or closing), so put the reader back on their chapter.
+        scroll_area = scroll_area.on_mount(move |s: &mut AppState, tx: &mut Tx| {
+            restore_reel_spot(s, is_guest, tab_id, tx);
+        });
+    }
+    let scroll_area = scroll_area
         .on_layout_tx(move |s: &mut AppState, rect: [f32; 4], tx: &mut Tx| {
             if let Some(pane) = s.pane_mut(is_guest) {
                 pane.reel_view = [rect[1], rect[3]];
@@ -234,6 +243,25 @@ pub fn render_passage(
         pane = pane.child(jump);
     }
     pane
+}
+
+/// Scrolls a remounted reel back to the reader's last place, unless a navigation is
+/// about to land its own verse.
+fn restore_reel_spot(s: &mut AppState, is_guest: bool, tab_id: u64, tx: &mut Tx) {
+    let Some(pane) = s.pane_mut(is_guest).filter(|p| p.id == tab_id) else {
+        tx.live_only();
+        return;
+    };
+    let spot = pane.reel_spot.filter(|spot| {
+        pane.verse_jump.is_none()
+            && pane.reel.iter().any(|c| (c.book, c.chapter) == (spot.book, spot.chapter))
+    });
+    let Some(spot) = spot else {
+        tx.live_only();
+        return;
+    };
+    tx.instant();
+    tx.scroll_key_to(format!("reel-{tab_id}-{}-{}", spot.book, spot.chapter), spot.dy);
 }
 
 /// Once a navigation's chapter is on screen, an empty element that scrolls the passage
