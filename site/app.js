@@ -85,7 +85,7 @@
     });
   });
 
-  // Lightbox for 3x2 feature screenshots
+  // Lightbox for feature screenshots
   const lightbox = document.getElementById("lightbox");
   const lightboxImg = document.getElementById("lightbox-img");
   const lightboxClose = document.getElementById("lightbox-close");
@@ -112,7 +112,6 @@
   const ua = (navigator.userAgent || "").toLowerCase();
   if (ua.includes("win")) activateOs("windows");
   else if (ua.includes("mac")) activateOs("macos");
-  else if (ua.includes("arch")) activateOs("arch");
   else if (ua.includes("linux")) activateOs("debian");
 
   // Enhance download links with latest GitHub Release metadata if reachable

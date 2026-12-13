@@ -5,14 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Baruch — Offline KJV Bible Study App</title>
   <meta name="description" content="An offline Bible study app for the King James Version—pairing Scripture with Matthew Henry's Commentary, Treasury of Scripture Knowledge, Hebrew and Greek lexicons, word study, and personal notes." />
+  <link rel="canonical" href="https://timjonez.github.io/baruch/" />
+  <meta property="og:url" content="https://timjonez.github.io/baruch/" />
   <meta property="og:title" content="Baruch — Offline KJV Bible Study App" />
-  <meta property="og:description" content="Built in Rust for macOS, Windows, and Linux. Entire reference library in a single local SQLite database." />
+  <meta property="og:description" content="Offline King James Version Bible study app with Matthew Henry's Commentary, Treasury cross-references, Hebrew and Greek lexicons, word study, and personal notes." />
   <meta property="og:type" content="website" />
-  <meta property="og:image" content="assets/after-light.png" />
+  <meta property="og:image" content="https://timjonez.github.io/baruch/assets/after-light.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Baruch — Offline KJV Bible Study App" />
+  <meta name="twitter:description" content="Offline King James Version Bible study app for macOS, Windows, and Linux." />
+  <meta name="twitter:image" content="https://timjonez.github.io/baruch/assets/after-light.png" />
   <link rel="icon" type="image/png" href="assets/baruch-256.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,500;0,7..72,600;1,7..72,400&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -50,42 +53,60 @@
   <main id="main">
     <section class="hero" id="top">
       <div class="container">
-        <div class="hero-editorial">
-          <p class="eyebrow">
-            <span class="badge" id="version-badge">v0.3.3</span>
-            <span>Native for macOS, Windows &amp; Linux</span>
-          </p>
-          <h1>
-            A quiet desk for<br />
-            <span class="italic-accent">serious Scripture study.</span>
-          </h1>
-          <p class="hero-lead">
-            Baruch pairs the 1769 King James Version with Matthew Henry’s Commentary,
-            the Treasury of Scripture Knowledge, Hebrew and Greek lexicons, word-frequency
-            analysis, and personal notes—all in one local SQLite database.
-          </p>
-          <div class="hero-cta">
-            <a class="btn btn-primary btn-lg" href="#download" id="hero-download-btn">
-              Download Baruch
-            </a>
-            <a class="btn btn-ghost btn-lg" href="https://github.com/timjonez/baruch" target="_blank" rel="noopener noreferrer">
-              Source on GitHub →
-            </a>
+        <div class="hero-grid">
+          <div class="hero-editorial">
+            <p class="eyebrow">
+              <span class="badge" id="version-badge">v0.3.3</span>
+              <span>Works fully offline · opt-in anonymous stats only</span>
+            </p>
+            <h1>
+              A quiet desk for<br />
+              <span class="italic-accent">serious Scripture study.</span>
+            </h1>
+            <p class="hero-lead">
+              Baruch pairs the 1769 King James Version with Matthew Henry’s Commentary,
+              the Treasury of Scripture Knowledge, Hebrew and Greek lexicons, word-frequency
+              analysis, and personal notes—all stored locally on your computer.
+            </p>
+            <div class="hero-cta">
+              <a class="btn btn-primary btn-lg" href="#download" id="hero-download-btn">
+                Download Baruch
+              </a>
+              <a class="btn btn-ghost btn-lg" href="https://github.com/timjonez/baruch" target="_blank" rel="noopener noreferrer">
+                Source on GitHub →
+              </a>
+            </div>
+            <dl class="hero-stats">
+              <div>
+                <dt>Platforms</dt>
+                <dd>Mac · Windows · Linux</dd>
+              </div>
+              <div>
+                <dt>Privacy</dt>
+                <dd>No account needed</dd>
+              </div>
+              <div>
+                <dt>Price</dt>
+                <dd>Free &amp; open source</dd>
+              </div>
+            </dl>
           </div>
-          <dl class="hero-stats">
-            <div>
-              <dt>Offline</dt>
-              <dd>100% local SQLite</dd>
-            </div>
-            <div>
-              <dt>Runtime</dt>
-              <dd>Native Rust + Rune</dd>
-            </div>
-            <div>
-              <dt>License</dt>
-              <dd>Open source (MIT)</dd>
-            </div>
-          </dl>
+
+          <div class="hero-media">
+            <button
+              type="button"
+              class="hero-shot-btn"
+              data-lightbox-src="assets/after-light.png"
+              data-lightbox-alt="Baruch reading John Chapter 3 in light mode with Literata typography, verse highlights, and cross-references"
+              aria-label="Enlarge Baruch reader screenshot"
+            >
+              <img
+                src="assets/after-light.png"
+                alt="Baruch reading John Chapter 3 in light mode with Literata typography, verse highlights, and cross-references"
+                loading="eager"
+              />
+            </button>
+          </div>
         </div>
       </div>
     </section>
@@ -103,7 +124,7 @@
         <div class="feature-shots-grid">
           <article class="shot-card">
             <button type="button" class="shot-thumb" data-lightbox-src="assets/after-light.png" data-lightbox-alt="Baruch reading John Chapter 3 in Paragraph Mode with highlights and cross-references" aria-label="Enlarge Paragraph Mode &amp; Highlights screenshot">
-              <img src="assets/after-light.png" alt="Baruch reading John Chapter 3 in Paragraph Mode with highlights and cross-references" loading="eager" />
+              <img src="assets/after-light.png" alt="Baruch reading John Chapter 3 in Paragraph Mode with highlights and cross-references" loading="lazy" />
             </button>
             <div class="shot-body">
               <h3>Paragraph Mode &amp; Highlights</h3>
@@ -112,8 +133,8 @@
           </article>
 
           <article class="shot-card">
-            <button type="button" class="shot-thumb" data-lightbox-src="assets/continuous-mode.png" data-lightbox-alt="Baruch in Continuous Mode showing 1 Corinthians 12 flowing across the chapter 13 break" aria-label="Enlarge Continuous Mode screenshot">
-              <img src="assets/continuous-mode.png" alt="Baruch in Continuous Mode showing 1 Corinthians 12 flowing across the chapter 13 break" loading="eager" />
+            <button type="button" class="shot-thumb" data-lightbox-src="assets/continuous-mode.webp" data-lightbox-alt="Baruch in Continuous Mode showing 1 Corinthians 12 flowing across the chapter 13 break" aria-label="Enlarge Continuous Mode screenshot">
+              <img src="assets/continuous-mode.webp" alt="Baruch in Continuous Mode showing 1 Corinthians 12 flowing across the chapter 13 break" loading="lazy" />
             </button>
             <div class="shot-body">
               <h3>Continuous Mode</h3>
@@ -122,8 +143,8 @@
           </article>
 
           <article class="shot-card">
-            <button type="button" class="shot-thumb" data-lightbox-src="assets/word-study.png" data-lightbox-alt="Baruch Word Study split view analyzing John 3 with word counts, rates per 1,000, distinctiveness, Strong's codes, and chapter bar chart" aria-label="Enlarge Word Study &amp; Range Analysis screenshot">
-              <img src="assets/word-study.png" alt="Baruch Word Study split view analyzing John 3 with word counts, rates per 1,000, distinctiveness, Strong's codes, and chapter bar chart" loading="lazy" />
+            <button type="button" class="shot-thumb" data-lightbox-src="assets/word-study.webp" data-lightbox-alt="Baruch Word Study split view analyzing John 3 with word counts, rates per 1,000, distinctiveness, Strong's codes, and chapter bar chart" aria-label="Enlarge Word Study &amp; Range Analysis screenshot">
+              <img src="assets/word-study.webp" alt="Baruch Word Study split view analyzing John 3 with word counts, rates per 1,000, distinctiveness, Strong's codes, and chapter bar chart" loading="lazy" />
             </button>
             <div class="shot-body">
               <h3>Word Study &amp; Range Analysis</h3>
@@ -132,14 +153,33 @@
           </article>
 
           <article class="shot-card">
-            <button type="button" class="shot-thumb" data-lightbox-src="assets/after-split-mhc.png" data-lightbox-alt="Baruch split view showing John Chapter 3 alongside Matthew Henry's Commentary" aria-label="Enlarge Split Commentary screenshot">
-              <img src="assets/after-split-mhc.png" alt="Baruch split view showing John Chapter 3 alongside Matthew Henry's Commentary" loading="lazy" />
+            <button type="button" class="shot-thumb" data-lightbox-src="assets/after-split-mhc.webp" data-lightbox-alt="Baruch split view showing John Chapter 3 alongside Matthew Henry's Commentary" aria-label="Enlarge Split Commentary screenshot">
+              <img src="assets/after-split-mhc.webp" alt="Baruch split view showing John Chapter 3 alongside Matthew Henry's Commentary" loading="lazy" />
             </button>
             <div class="shot-body">
               <h3>Split Commentary &amp; Follow</h3>
               <p>Open Matthew Henry’s Commentary or the full-chapter Treasury beside the passage, and toggle <strong>Follow</strong> to keep them synced as you turn chapters.</p>
             </div>
           </article>
+        </div>
+
+        <div class="feature-strip">
+          <div class="feature-strip-item">
+            <h3>Instant word lookup</h3>
+            <p>
+              Click any KJV word to inspect Strong’s definitions, Brown-Driver-Briggs (Hebrew) or
+              Thayer (Greek) lexicons, and matching dictionary entries in a movable popover—or click
+              <strong>See all</strong> to find every tagged verse.
+            </p>
+          </div>
+          <div class="feature-strip-item">
+            <h3>Full-library search</h3>
+            <p>
+              Search Scripture, commentary, dictionaries, topics, and personal notes at once with
+              book chips and targeted queries: <code>H430</code>, <code>John 3:16</code>,
+              <code>John/light</code>, and <code>Holy NEAR/3 One</code>.
+            </p>
+          </div>
         </div>
       </div>
     </section>
@@ -152,7 +192,7 @@
             <h2>One database.<br />An entire study shelf.</h2>
             <p class="section-desc">
               Every reference work ships bundled inside Baruch and unpacks locally on first launch.
-              No extra module downloads, no accounts, no internet required.
+              No extra module downloads, no accounts, and works fully offline.
             </p>
           </div>
 
@@ -217,9 +257,13 @@
           <p class="section-eyebrow">Install</p>
           <h2>Download Baruch <span id="download-version-label">v0.3.3</span></h2>
           <p class="section-desc">
-            Native GPU-accelerated rendering—no Electron, GTK, or browser runtime required.
+            Built in Rust with Rune for native GPU-accelerated rendering—no Electron, GTK, or browser runtime required.
           </p>
         </div>
+
+        <p class="mobile-desktop-note">
+          Baruch is a desktop application for macOS, Windows, and Linux—open this page on your computer to download.
+        </p>
 
         <div class="install-box">
           <div class="os-tabs" role="tablist" aria-label="Operating system">
@@ -235,7 +279,7 @@
               <div class="os-panel-head">
                 <div>
                   <h3>macOS (.dmg)</h3>
-                  <p>Apple Silicon bundle using Metal rendering. Unpacks the library to <code>~/Library/Application Support/baruch/</code> on first launch.</p>
+                  <p>Apple Silicon bundle using Metal rendering. Unpacks the library to <code>~/Library/Application Support/baruch/</code> on first launch. On an Intel Mac? Use <strong>From Source</strong> to compile locally.</p>
                 </div>
                 <a class="btn btn-primary" id="dl-macos" href="https://github.com/timjonez/baruch/releases/latest" target="_blank" rel="noopener noreferrer">
                   Download .dmg
