@@ -211,6 +211,12 @@ impl Palette {
         parse_hex(&self.accent, 0.45)
     }
 
+    /// Highlight behind text selected with the mouse. Rune's default (white at 20%) vanishes
+    /// on a light page, so tint with the accent as kit text fields do.
+    pub fn selection_color(&self) -> Color {
+        parse_hex(&self.accent, if self.dark { 0.36 } else { 0.30 })
+    }
+
     pub fn word_open_bg(&self) -> Color {
         parse_hex(&self.accent, 0.24)
     }
@@ -544,6 +550,31 @@ blue = "#1a1a1a"
         assert_eq!(palette.dim, "#808080");
         assert!(contrast(&palette.dim, &palette.background) >= MIN_INK);
         assert!(contrast(&palette.accent, &palette.background) >= MIN_INK);
+    }
+
+    /// Contrast between the page and the selection highlight laid over it (linear light).
+    fn selection_contrast(palette: &Palette) -> f32 {
+        let (bg, sel) = (palette.bg(), palette.selection_color());
+        let lum = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let over = |s: f32, b: f32| s * sel.a + b * (1.0 - sel.a);
+        let page = lum([bg.r, bg.g, bg.b]);
+        let painted = lum([over(sel.r, bg.r), over(sel.g, bg.g), over(sel.b, bg.b)]);
+        let (hi, lo) = if page > painted { (page, painted) } else { (painted, page) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn mouse_selection_shows_on_light_and_dark_pages() {
+        let palettes = [
+            default_light(),
+            default_dark(),
+            palette_from_toml(WHITE).unwrap(),
+            palette_from_toml(CATPPUCCIN).unwrap(),
+        ];
+        for palette in palettes {
+            let c = selection_contrast(&palette);
+            assert!(c >= 1.15, "selection barely visible on {} (contrast {c:.3})", palette.background);
+        }
     }
 
     #[test]

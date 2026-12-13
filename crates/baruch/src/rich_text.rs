@@ -50,6 +50,18 @@ pub fn serif_display(font_size: i32, scale: f32, weight: f32) -> TextStyle {
 }
 
 /// Map char indices (`0..=chars().count()`) to UTF-8 byte offsets in `s`.
+/// Selectable text whose selection paints in the theme's color rather than Rune's
+/// default, which is invisible on a light page.
+pub trait ThemedSelect {
+    fn themed_selectable(self, palette: &Palette) -> Self;
+}
+
+impl ThemedSelect for El {
+    fn themed_selectable(self, palette: &Palette) -> Self {
+        self.selectable(true).selection_color(palette.selection_color())
+    }
+}
+
 pub fn char_to_byte_map(s: &str) -> Vec<usize> {
     let mut map: Vec<usize> = s.char_indices().map(|(b, _)| b).collect();
     map.push(s.len());
@@ -272,7 +284,7 @@ pub fn render_chapter_text<S: 'static>(
         .wrap()
         .font(serif_style(font_size))
         .color(palette.fg())
-        .selectable(true)
+        .themed_selectable(palette)
         .spans(spans)
         .span_baseline_offsets(baseline_offsets)
         .on_link(on_link)
@@ -357,7 +369,7 @@ pub fn render_cited_text<S: 'static>(
         .wrap()
         .font(style)
         .color(palette.fg())
-        .selectable(true)
+        .themed_selectable(palette)
         .spans(spans)
         .on_link(on_cite)
         .on_link_secondary(on_cite_secondary);
