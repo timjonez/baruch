@@ -2581,8 +2581,20 @@ fn scoped_search_query<'a>(
 fn highlight_query_in_tab(tab: &mut Tab, highlight: &HighlightQuery) {
     let Some(ch) = &tab.chapter else { return };
     let text = &ch.layout.text;
+    let ignore: Vec<std::ops::Range<usize>> = ch
+        .layout
+        .tsk
+        .iter()
+        .map(|t| t.span.start.max(0) as usize..t.span.end.max(0) as usize)
+        .chain(
+            ch.layout
+                .words
+                .iter()
+                .filter_map(|w| w.lemma_span.map(|s| s.start.max(0) as usize..s.end.max(0) as usize)),
+        )
+        .collect();
     let ranges = highlight
-        .find(text)
+        .find_ignoring(text, &ignore)
         .into_iter()
         .map(|r| {
             let start_c = text[..r.start].chars().count() as i32;

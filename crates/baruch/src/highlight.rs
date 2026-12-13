@@ -96,7 +96,19 @@ impl HighlightQuery {
 
     /// Byte ranges of every match in `text`, sorted and non-overlapping.
     pub fn find(&self, text: &str) -> Vec<Range<usize>> {
-        let chars: Vec<(usize, char)> = text.char_indices().collect();
+        self.find_ignoring(text, &[])
+    }
+
+    /// Like [`Self::find`], but ignores inline superscript spans (such as TSK
+    /// cross-reference letters or interlinear lemma tags) when matching words
+    /// and checking word boundaries, while returning byte ranges in `text`.
+    pub fn find_ignoring(&self, text: &str, ignore_chars: &[Range<usize>]) -> Vec<Range<usize>> {
+        let chars: Vec<(usize, char)> = text
+            .char_indices()
+            .enumerate()
+            .filter(|(ci, _)| !ignore_chars.iter().any(|r| r.contains(ci)))
+            .map(|(_, pair)| pair)
+            .collect();
         let mut out: Vec<Range<usize>> = Vec::new();
         for (u, unit) in self.units.iter().enumerate() {
             let at = self.at.get(u).copied().unwrap_or(FormAt::Anywhere);
@@ -110,7 +122,7 @@ impl HighlightQuery {
                 match placed.then(|| self.match_unit_at(&chars, i, unit)).flatten() {
                     Some(end) => {
                         let start_b = chars[i].0;
-                        let end_b = chars.get(end).map_or(text.len(), |c| c.0);
+                        let end_b = chars[end - 1].0 + chars[end - 1].1.len_utf8();
                         out.push(start_b..end_b);
                         i = end;
                     }
@@ -292,5 +304,16 @@ mod tests {
         let q = HighlightQuery::new("  ", MatchMode::Phrase, false);
         assert!(q.is_empty());
         assert!(q.find(VERSE).is_empty());
+    }
+
+    #[test]
+    fn ignores_inline_superscript_spans() {
+        let text = "16 For Goda so loved the world, 17 For Goda sent not his Son";
+        let q = forms(&[("God", FormAt::Anywhere)]);
+        // Without ignoring superscript 'a' at char indices 10..11 and 42..43, nothing matches.
+        assert!(q.find(text).is_empty());
+        let ranges = q.find_ignoring(text, &[10..11, 42..43]);
+        let matched: Vec<&str> = ranges.into_iter().map(|r| &text[r]).collect();
+        assert_eq!(matched, ["God", "God"]);
     }
 }
