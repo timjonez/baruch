@@ -21,8 +21,9 @@ pub use search::{
 };
 
 pub use words::{
-    code_renderings, ensure_word_index, family_forms, keyness, rebuild_word_index, term_of,
-    tokenize, tokenize_chars, word_distribution, word_stats, Baseline, ChapterCount, Region, Token,
+    code_renderings, ensure_word_index, family_forms, fold_case, highlight_forms, keyness,
+    opens_clause, rebuild_word_index, row_forms, term_of, tokenize, tokenize_chars,
+    word_distribution, word_stats, written_term, Baseline, ChapterCount, FormAt, Region, Token,
     WordGroup, WordOpts, WordRange, WordRow, WordStats, WordTarget, SUPPLIED, UNTAGGED,
     WORD_INDEX_VERSION,
 };
