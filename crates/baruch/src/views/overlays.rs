@@ -4,7 +4,7 @@ use crate::analytics;
 use crate::docs::{self, DocBlock};
 use crate::icons;
 use crate::nav::{self, Ref, VerseRange};
-use crate::rich_text;
+use crate::rich_text::{self, ThemedSelect};
 use crate::shortcuts;
 use crate::state::{
     self, AppState, Overlay, RefPart, ResourceMenu, TskPopoverState, WordLookupState,
@@ -1104,7 +1104,7 @@ fn render_about_dialog(
                         .wrap()
                         .font(ui_text(s, 13.5, 400.0).lh(body_lh))
                         .color(palette.fg())
-                        .selectable(true),
+                        .themed_selectable(palette),
                 );
             }
             DocBlock::Feature { title, body } => {
@@ -1127,7 +1127,7 @@ fn render_about_dialog(
                                 .wrap()
                                 .font(ui_text(s, 13.0, 400.0).lh(body_lh))
                                 .color(palette.muted_color())
-                                .selectable(true),
+                                .themed_selectable(palette),
                         ),
                 );
             }
@@ -1918,7 +1918,7 @@ fn render_tsk_popover(
                 .wrap()
                 .font(rich_text::serif_style(s.config.font_size))
                 .color(palette.fg())
-                .selectable(true),
+                .themed_selectable(palette),
         )
         .child(
             row()
@@ -1995,7 +1995,7 @@ fn render_translator_note(
                     .wrap()
                     .font(ui_text(s, 13.5, 400.0).lh((20.0 * s.ui_scale()).round()))
                     .color(palette.fg())
-                    .selectable(true),
+                    .themed_selectable(palette),
             ),
         )
 }
