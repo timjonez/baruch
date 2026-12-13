@@ -248,7 +248,12 @@ pub fn render_word_study(
     let mut rows: Vec<&WordRow> = ws.stats.rows.iter().collect();
     rows.sort_by(|a, b| {
         let ord = match ws.sort_col {
-            WordSortCol::Word => a.key.to_lowercase().cmp(&b.key.to_lowercase()),
+            // God sits beside god, capital first.
+            WordSortCol::Word => a
+                .key
+                .to_lowercase()
+                .cmp(&b.key.to_lowercase())
+                .then_with(|| a.key.cmp(&b.key)),
             WordSortCol::Count => a.count.cmp(&b.count),
             WordSortCol::PerK => a.per_k.partial_cmp(&b.per_k).unwrap_or(Ordering::Equal),
             WordSortCol::Keyness => a

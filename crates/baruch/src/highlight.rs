@@ -8,7 +8,7 @@
 //! - Exact word, All words, and Any word need whole-word edges; Contains matches
 //!   inside words, as the search itself does ("ear" finds hear).
 
-use baruch_db::MatchMode;
+use baruch_db::{opens_clause, FormAt, MatchMode};
 use std::ops::Range;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -16,6 +16,8 @@ pub struct HighlightQuery {
     /// Each unit is a run of tokens that must appear in order, separated only by
     /// spaces or punctuation.
     units: Vec<Vec<String>>,
+    /// Where each unit may match. Empty means anywhere.
+    at: Vec<FormAt>,
     whole_words: bool,
     match_case: bool,
 }
@@ -44,29 +46,47 @@ impl HighlightQuery {
         };
         Self {
             units,
+            at: Vec::new(),
             whole_words: mode != MatchMode::Phrase,
             match_case,
         }
     }
 
-    /// Separate word forms (Strong's renderings, word-study forms), each matched
-    /// as whole words, case-insensitively. A multi-word form matches as a phrase.
+    /// Separate words (such as a Strong's search hit), each matched as whole
+    /// words, case-insensitively. A multi-word entry matches as a phrase.
     pub fn forms<S: AsRef<str>>(forms: &[S]) -> Self {
-        let units = forms
+        let list: Vec<(String, FormAt)> = forms
             .iter()
-            .map(|f| {
-                f.as_ref()
+            .map(|f| (f.as_ref().to_owned(), FormAt::Anywhere))
+            .collect();
+        Self {
+            match_case: false,
+            ..Self::word_forms(&list)
+        }
+    }
+
+    /// Word-study forms (or Strong's renderings), each matched as whole words and
+    /// case-sensitively, so God and god mark different words. Where a form may
+    /// match follows [`baruch_db::highlight_forms`]: "And" only at a clause start
+    /// for the form and. A multi-word form matches as a phrase.
+    pub fn word_forms(forms: &[(String, FormAt)]) -> Self {
+        let (units, at) = forms
+            .iter()
+            .map(|(f, at)| {
+                let unit = f
                     .split(|c: char| !is_word(c) && c != '\'' && c != '-')
                     .filter(|t| !t.is_empty())
                     .map(str::to_owned)
-                    .collect::<Vec<_>>()
+                    .collect::<Vec<_>>();
+                (unit, *at)
             })
-            .filter(|u| !u.is_empty())
-            .collect();
+            .filter(|(u, _)| !u.is_empty())
+            .unzip();
         Self {
             units,
+            at,
             whole_words: true,
-            match_case: false,
+            match_case: true,
         }
     }
 
@@ -78,10 +98,16 @@ impl HighlightQuery {
     pub fn find(&self, text: &str) -> Vec<Range<usize>> {
         let chars: Vec<(usize, char)> = text.char_indices().collect();
         let mut out: Vec<Range<usize>> = Vec::new();
-        for unit in &self.units {
+        for (u, unit) in self.units.iter().enumerate() {
+            let at = self.at.get(u).copied().unwrap_or(FormAt::Anywhere);
             let mut i = 0;
             while i < chars.len() {
-                match self.match_unit_at(&chars, i, unit) {
+                let placed = match at {
+                    FormAt::Anywhere => true,
+                    FormAt::ClauseStart => clause_start(&chars, i),
+                    FormAt::MidClause => !clause_start(&chars, i),
+                };
+                match placed.then(|| self.match_unit_at(&chars, i, unit)).flatten() {
                     Some(end) => {
                         let start_b = chars[i].0;
                         let end_b = chars.get(end).map_or(text.len(), |c| c.0);
@@ -160,6 +186,21 @@ fn is_word(c: char) -> bool {
     c.is_alphanumeric()
 }
 
+/// Whether the word at char `i` of passage text opens a verse or clause, as the
+/// word index decides: nothing but a verse number, marks, or clause punctuation
+/// before it.
+fn clause_start(chars: &[(usize, char)], i: usize) -> bool {
+    for &(_, c) in chars[..i].iter().rev() {
+        if c.is_ascii_digit() || opens_clause(c) {
+            return true;
+        }
+        if c.is_alphanumeric() {
+            return false;
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,10 +256,35 @@ mod tests {
         assert_eq!(hits(&q, "O LORD, God of hosts"), ["LORD, God"]);
     }
 
+    fn forms(list: &[(&str, FormAt)]) -> HighlightQuery {
+        let owned: Vec<(String, FormAt)> =
+            list.iter().map(|(f, at)| (f.to_string(), *at)).collect();
+        HighlightQuery::word_forms(&owned)
+    }
+
     #[test]
-    fn forms_match_whole_words_each() {
+    fn forms_match_whole_words_and_case() {
+        let q = forms(&[("God", FormAt::Anywhere), ("the LORD", FormAt::Anywhere)]);
+        assert_eq!(hits(&q, "Godhead of God; the LORD thy god"), ["God", "the LORD"]);
+        let q = forms(&[("god", FormAt::Anywhere)]);
+        assert_eq!(hits(&q, "Godhead of God; the LORD thy god"), ["god"]);
+    }
+
+    #[test]
+    fn plain_forms_ignore_case() {
         let q = HighlightQuery::forms(&["God", "the LORD"]);
         assert_eq!(hits(&q, "Godhead of God; the LORD thy god"), ["God", "the LORD", "god"]);
+    }
+
+    #[test]
+    fn forms_follow_clause_starts() {
+        let text = "1 And God said, And it was. 2 ¶ And the lord, Lord of all, saw and Lord";
+        let q = forms(&[("and", FormAt::Anywhere), ("And", FormAt::ClauseStart)]);
+        assert_eq!(hits(&q, text), ["And", "And", "And", "and"]);
+        let q = forms(&[("Lord", FormAt::MidClause)]);
+        // Only the last, mid-clause Lord; "lord, Lord of all" starts a clause.
+        assert_eq!(&text[q.find(text)[0].start..], "Lord");
+        assert_eq!(q.find(text).len(), 1);
     }
 
     #[test]

@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use crate::DbError;
 
 /// Bump when tokenizing, word families, or the stop list change.
-pub const WORD_INDEX_VERSION: &str = "1";
+pub const WORD_INDEX_VERSION: &str = "2";
 
 const FORMS: &str = include_str!("../../../data/kjv-forms.tsv");
 const STOPWORDS: &str = include_str!("../../../data/kjv-stopwords.txt");
@@ -38,6 +38,15 @@ pub struct Token {
     pub end: usize,
     pub surface: String,
     pub region: Region,
+    /// First word of the verse or after punctuation, where a capital may only
+    /// mark the position ("And", "said, Behold") and not the word.
+    pub clause_start: bool,
+}
+
+/// Punctuation after which the KJV may capitalize the next word: sentences,
+/// and quoted speech after a comma or colon ("And God said, Let there be light").
+pub fn opens_clause(c: char) -> bool {
+    matches!(c, '.' | '?' | '!' | ':' | ';' | ',')
 }
 
 pub fn tokenize(text: &str) -> Vec<Token> {
@@ -52,6 +61,7 @@ pub fn tokenize_chars(chars: &[char]) -> Vec<Token> {
     let mut brace = 0u32;
     let mut bracket = 0u32;
     let mut angle: Option<Region> = None;
+    let mut boundary = true;
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
@@ -100,6 +110,7 @@ pub fn tokenize_chars(chars: &[char]) -> Vec<Token> {
             _ => {}
         }
         if !c.is_alphabetic() {
+            boundary |= opens_clause(c);
             i += 1;
             continue;
         }
@@ -127,22 +138,107 @@ pub fn tokenize_chars(chars: &[char]) -> Vec<Token> {
             end: j,
             surface: chars[start..j].iter().collect(),
             region,
+            clause_start: boundary,
         });
+        boundary = false;
         i = j;
     }
     out
 }
 
-/// The counted form of a word. Lowercase, except words printed in capitals
-/// (LORD, GOD, JEHOVAH), which stay distinct from Lord and God.
-pub fn term_of(surface: &str) -> String {
+/// The form a word is counted under, when its case settles it: LORD, God and
+/// god are three words. `None` for a capitalized word at the start of a verse
+/// or clause, where the capital may only mark the position ("And", "Behold");
+/// [`term_of`] settles those.
+pub fn written_term(surface: &str, clause_start: bool) -> Option<String> {
     let surface = surface.replace('’', "'");
+    let capital = surface.chars().next().is_some_and(char::is_uppercase);
     let letters = surface.chars().filter(|c| c.is_alphabetic()).count();
-    if letters >= 2 && !surface.chars().any(char::is_lowercase) {
-        surface
+    let all_caps = letters >= 2 && !surface.chars().any(char::is_lowercase);
+    if clause_start && capital && !all_caps {
+        None
     } else {
-        surface.to_lowercase()
+        Some(surface)
     }
+}
+
+/// The counted form of a word. Case is kept (LORD, God, god), except that a
+/// capital at the start of a verse or clause goes to whichever spelling the
+/// word takes elsewhere: "And" counts as and, but a verse-initial "God" stays
+/// God. `seen` counts each form; a capital wins ties and unseen words.
+pub fn term_of(surface: &str, clause_start: bool, seen: &HashMap<String, i64>) -> String {
+    if let Some(term) = written_term(surface, clause_start) {
+        return term;
+    }
+    let capital = surface.replace('’', "'");
+    let lower = capital.to_lowercase();
+    let count = |t: &str| seen.get(t).copied().unwrap_or(0);
+    if count(&lower) > count(&capital) {
+        lower
+    } else {
+        capital
+    }
+}
+
+/// Where in a clause a highlighted word form may match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormAt {
+    Anywhere,
+    /// Only as the first word of a verse or clause: "And" for the form and.
+    ClauseStart,
+    /// Not as the first word: a verse-initial "Lord" that counts as lord.
+    MidClause,
+}
+
+/// Spellings to highlight for word-study forms, so the passage marks exactly
+/// the words counted under them. Matching is case-sensitive.
+pub fn highlight_forms(
+    conn: &Connection,
+    forms: &[String],
+) -> Result<Vec<(String, FormAt)>, DbError> {
+    let mut stmt = conn.prepare("SELECT n + supplied + title FROM word_terms WHERE form = ?1")?;
+    let mut count = |t: &str| -> Result<i64, DbError> {
+        Ok(stmt.query_row([t], |r| r.get(0)).optional()?.unwrap_or(0))
+    };
+    let mut out = Vec::new();
+    for form in forms {
+        let (first, rest) = match form.split_once(' ') {
+            Some((a, b)) => (a, Some(b)),
+            None => (form.as_str(), None),
+        };
+        let mut chars = first.chars();
+        let Some(head) = chars.next() else { continue };
+        let tail = chars.as_str();
+        let with_rest = |w: String| match rest {
+            Some(r) => format!("{w} {r}"),
+            None => w,
+        };
+        if head.is_lowercase() {
+            let capital: String = head.to_uppercase().chain(tail.chars()).collect();
+            out.push((form.clone(), FormAt::Anywhere));
+            if count(first)? > count(&capital)? {
+                out.push((with_rest(capital), FormAt::ClauseStart));
+            }
+        } else if head.is_uppercase() && tail.chars().any(char::is_lowercase) {
+            let lower = first.to_lowercase();
+            let at = if count(&lower)? > count(first)? {
+                FormAt::MidClause
+            } else {
+                FormAt::Anywhere
+            };
+            out.push((form.clone(), at));
+        } else {
+            out.push((form.clone(), FormAt::Anywhere));
+        }
+    }
+    Ok(out)
+}
+
+/// Every counted form with its Bible-wide total, for [`term_of`].
+fn form_counts(conn: &Connection) -> Result<HashMap<String, i64>, DbError> {
+    let mut stmt = conn.prepare("SELECT form, n + supplied + title FROM word_terms")?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 fn overrides() -> HashMap<&'static str, &'static str> {
@@ -165,15 +261,8 @@ pub fn stopwords() -> HashSet<&'static str> {
         .collect()
 }
 
-/// How often a term appears, and how often it starts with a capital.
-#[derive(Debug, Clone, Copy, Default)]
-struct Seen {
-    n: u64,
-    caps: u64,
-}
-
 struct Families<'a> {
-    vocab: &'a HashMap<String, Seen>,
+    vocab: &'a HashMap<String, i64>,
     overrides: HashMap<&'static str, &'static str>,
 }
 
@@ -193,11 +282,10 @@ const RULES: &[(&str, &str)] = &[
 ];
 
 impl Families<'_> {
-    /// Names are capitalized nearly everywhere; ordinary words only start a sentence.
+    /// Capitalized forms (names, God, Lord) keep their own family, apart from
+    /// the lowercase words: gods belongs with god, not God.
     fn proper(&self, term: &str) -> bool {
-        self.vocab
-            .get(term)
-            .is_some_and(|s| s.n > 0 && s.caps * 10 >= s.n * 9)
+        term.chars().next().is_some_and(char::is_uppercase)
     }
 
     fn known(&self, cand: &str, term: &str) -> bool {
@@ -453,20 +541,30 @@ fn build(conn: &Connection) -> Result<(), DbError> {
     };
     let spans = load_spans(conn)?;
 
-    let mut vocab: HashMap<String, Seen> = HashMap::new();
-    let tokenized: Vec<Vec<(String, Region, usize)>> = verses
+    let raw: Vec<Vec<Token>> = verses
         .iter()
         .map(|(_, _, _, text)| {
             tokenize(text)
                 .into_iter()
                 .filter(|t| t.region != Region::Subscription)
+                .collect()
+        })
+        .collect();
+    // Spellings away from clause starts decide the case of words that begin one.
+    let mut written: HashMap<String, i64> = HashMap::new();
+    for t in raw.iter().flatten() {
+        if let Some(term) = written_term(&t.surface, t.clause_start) {
+            *written.entry(term).or_default() += 1;
+        }
+    }
+    let mut vocab: HashMap<String, i64> = HashMap::new();
+    let tokenized: Vec<Vec<(String, Region, usize)>> = raw
+        .iter()
+        .map(|toks| {
+            toks.iter()
                 .map(|t| {
-                    let term = term_of(&t.surface);
-                    let seen = vocab.entry(term.clone()).or_default();
-                    seen.n += 1;
-                    if t.surface.chars().next().is_some_and(char::is_uppercase) {
-                        seen.caps += 1;
-                    }
+                    let term = term_of(&t.surface, t.clause_start, &written);
+                    *vocab.entry(term.clone()).or_default() += 1;
                     (term, t.region, t.start)
                 })
                 .collect()
@@ -1110,6 +1208,7 @@ pub fn code_renderings(
     let p = range_params(range);
     let mut rows = stmt.query(params![p[0], p[1], p[2], p[3], p[4], p[5], pattern])?;
     let stop = stopwords();
+    let seen = form_counts(conn)?;
     let mut out: HashMap<String, i64> = HashMap::new();
     while let Some(r) = rows.next()? {
         let text: String = r.get(0)?;
@@ -1118,12 +1217,12 @@ pub fn code_renderings(
         if start < 0 || end <= start {
             continue;
         }
-        let chars: Vec<char> = text.chars().collect();
-        let end = (end as usize).min(chars.len());
-        let start = (start as usize).min(end);
-        let phrase: Vec<String> = tokenize_chars(&chars[start..end])
+        let (start, end) = (start as usize, end as usize);
+        // The whole verse, so a word knows whether it starts a clause.
+        let phrase: Vec<String> = tokenize(&text)
             .iter()
-            .map(|t| term_of(&t.surface))
+            .filter(|t| t.start >= start && t.start < end)
+            .map(|t| term_of(&t.surface, t.clause_start, &seen))
             .collect();
         if phrase.is_empty() {
             continue;
@@ -1307,11 +1406,44 @@ mod tests {
     }
 
     #[test]
-    fn capitals_stay_distinct() {
-        assert_eq!(term_of("LORD"), "LORD");
-        assert_eq!(term_of("Lord"), "lord");
-        assert_eq!(term_of("I"), "i");
-        assert_eq!(term_of("O"), "o");
+    fn tokenizer_marks_clause_starts() {
+        let toks = tokenize(
+            "<<A Psalm.>> And God said: He [is] good. {Or, Thus.} Thou, O god? Yea; Behold",
+        );
+        let starts: Vec<&str> = toks
+            .iter()
+            .filter(|t| t.clause_start)
+            .map(|t| t.surface.as_str())
+            .collect();
+        // Punctuation inside a note does not count.
+        assert_eq!(starts, vec!["A", "And", "He", "Thou", "O", "Yea", "Behold"]);
+    }
+
+    #[test]
+    fn case_is_kept_away_from_clause_starts() {
+        let seen = HashMap::new();
+        assert_eq!(term_of("LORD", false, &seen), "LORD");
+        assert_eq!(term_of("LORD", true, &seen), "LORD");
+        assert_eq!(term_of("Lord", false, &seen), "Lord");
+        assert_eq!(term_of("God", false, &seen), "God");
+        assert_eq!(term_of("god", false, &seen), "god");
+        assert_eq!(term_of("god", true, &seen), "god");
+        assert_eq!(term_of("I", false, &seen), "I");
+        assert_eq!(term_of("God’s", false, &seen), "God's");
+        assert_eq!(written_term("And", true), None);
+        assert_eq!(written_term("GOD", true).as_deref(), Some("GOD"));
+    }
+
+    #[test]
+    fn clause_start_capitals_follow_the_usual_spelling() {
+        let seen: HashMap<String, i64> = [("and", 50), ("And", 2), ("God", 40), ("god", 3)]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect();
+        assert_eq!(term_of("And", true, &seen), "and");
+        assert_eq!(term_of("God", true, &seen), "God");
+        // A word never seen mid-clause keeps its capital (a name in a list).
+        assert_eq!(term_of("Sheth", true, &seen), "Sheth");
     }
 
     #[test]
@@ -1319,13 +1451,10 @@ mod tests {
         let mut vocab = HashMap::new();
         for w in [
             "love", "loveth", "loved", "abide", "abideth", "gates", "gate", "gat", "sin", "sinned",
-            "for", "forest", "judas", "juda", "carry", "carrieth", "david",
+            "for", "forest", "Judas", "Juda", "carry", "carrieth", "David", "God", "god", "gods",
         ] {
-            vocab.insert(w.to_string(), Seen { n: 10, caps: 0 });
+            vocab.insert(w.to_string(), 10);
         }
-        vocab.insert("judas".into(), Seen { n: 10, caps: 10 });
-        vocab.insert("juda".into(), Seen { n: 10, caps: 10 });
-        vocab.insert("david".into(), Seen { n: 10, caps: 10 });
         let f = Families {
             vocab: &vocab,
             overrides: overrides(),
@@ -1337,11 +1466,86 @@ mod tests {
         assert_eq!(f.family("sinned"), "sin");
         assert_eq!(f.family("carrieth"), "carry");
         assert_eq!(f.family("forest"), "forest");
-        assert_eq!(f.family("judas"), "judas");
-        assert_eq!(f.family("david's"), "david");
+        assert_eq!(f.family("Judas"), "Judas");
+        assert_eq!(f.family("David's"), "David");
+        assert_eq!(f.family("gods"), "god");
+        assert_eq!(f.family("God's"), "God");
+        assert_eq!(f.family("Gods"), "Gods");
         assert_eq!(f.family("spake"), "speak");
         assert_eq!(f.family("thee"), "thou");
         assert_eq!(f.family("LORD'S"), "LORD");
+    }
+
+    #[test]
+    fn god_and_god_are_counted_apart() {
+        let conn = crate::open_memory().unwrap();
+        conn.execute_batch(
+            r#"
+            INSERT INTO books (id, abbrev, name) VALUES (1, 'Ge', 'Genesis');
+            INSERT INTO verses (book, chapter, verse, text, para_break) VALUES
+                (1, 1, 1, 'In the beginning God created the heaven and the earth.', 1),
+                (1, 1, 2, 'And God said, Let there be light: and let the gods see it.', 0),
+                (1, 1, 3, 'God saw the light; And Laban said, Thy god is a god of stone.', 0),
+                (1, 1, 4, 'And the lord of the house said, Let me go.', 0);
+            "#,
+        )
+        .unwrap();
+        rebuild_word_index(&conn).unwrap();
+        let range = WordRange {
+            from: (1, 1, 1),
+            to: (1, 1, 255),
+        };
+        let opts = WordOpts {
+            hide_common: false,
+            ..WordOpts::default()
+        };
+        let stats = word_stats(&conn, range, opts).unwrap();
+        let count = |k: &str| stats.rows.iter().find(|r| r.key == k).map(|r| r.count);
+        assert_eq!(count("God"), Some(3), "verse-initial God stays God");
+        assert_eq!(count("god"), Some(2));
+        assert_eq!(count("gods"), Some(1));
+        assert_eq!(
+            count("and"),
+            Some(5),
+            "And at a verse or clause start is and"
+        );
+        assert_eq!(count("And"), None);
+        assert_eq!(
+            count("let"),
+            Some(3),
+            "speech after a comma is not its own word"
+        );
+        assert_eq!(count("Let"), None);
+        assert_eq!(count("lord"), Some(1));
+        assert_eq!(count("Laban"), Some(1));
+
+        let fam = word_stats(
+            &conn,
+            range,
+            WordOpts {
+                group: WordGroup::Family,
+                ..opts
+            },
+        )
+        .unwrap();
+        let god = fam.rows.iter().find(|r| r.key == "god").unwrap();
+        assert_eq!(
+            god.forms,
+            vec![("god".to_string(), 2), ("gods".to_string(), 1)]
+        );
+        let god = fam.rows.iter().find(|r| r.key == "God").unwrap();
+        assert_eq!(god.forms, vec![("God".to_string(), 3)]);
+
+        let hl = highlight_forms(&conn, &["and".into(), "God".into(), "god".into()]).unwrap();
+        assert_eq!(
+            hl,
+            vec![
+                ("and".to_string(), FormAt::Anywhere),
+                ("And".to_string(), FormAt::ClauseStart),
+                ("God".to_string(), FormAt::Anywhere),
+                ("god".to_string(), FormAt::Anywhere),
+            ]
+        );
     }
 
     #[test]
@@ -1404,7 +1608,7 @@ mod tests {
             to: (19, 3, 255),
         };
         let titled = word_stats(&conn, ps, with).unwrap();
-        assert!(titled.rows.iter().any(|r| r.key == "psalm"));
+        assert!(titled.rows.iter().any(|r| r.key == "Psalm"));
         assert!(titled.rows.iter().any(|r| r.key == "LORD"));
         let plain = word_stats(
             &conn,
@@ -1415,7 +1619,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(plain.rows.iter().all(|r| r.key != "psalm"));
+        assert!(plain.rows.iter().all(|r| r.key != "Psalm"));
         assert_eq!(titled.words - plain.words, 4);
     }
 
@@ -1535,11 +1739,15 @@ mod tests {
         let stats = word_stats(&conn, john15, WordOpts::default()).unwrap();
         let abide = stats.rows.iter().find(|r| r.key == "abide").unwrap();
         // Exact-word count from the verse text itself, outside brackets and notes.
+        let seen = form_counts(&conn).unwrap();
         let mut expect = 0;
         for v in crate::chapter(&conn, 43, 15).unwrap() {
             expect += tokenize(&v.text)
                 .iter()
-                .filter(|t| t.region == Region::Text && term_of(&t.surface) == "abide")
+                .filter(|t| {
+                    t.region == Region::Text
+                        && term_of(&t.surface, t.clause_start, &seen) == "abide"
+                })
                 .count() as i64;
         }
         assert_eq!(abide.count, expect);
@@ -1558,7 +1766,14 @@ mod tests {
         )
         .unwrap();
         assert!(lord.rows.iter().any(|r| r.key == "LORD"));
+        assert!(lord.rows.iter().any(|r| r.key == "Lord"));
         assert!(lord.rows.iter().any(|r| r.key == "lord"));
+        assert!(lord.rows.iter().any(|r| r.key == "God"));
+        assert!(lord.rows.iter().any(|r| r.key == "gods"));
+        assert!(lord
+            .rows
+            .iter()
+            .all(|r| r.key != "Behold" && r.key != "Let"));
 
         for group in [WordGroup::Form, WordGroup::Family, WordGroup::Strongs] {
             let started = std::time::Instant::now();

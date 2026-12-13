@@ -1763,7 +1763,10 @@ impl AppState {
             } else {
                 forms_vec.clone()
             };
-            self.highlight_query_in_passage(&HighlightQuery::forms(&hl_tokens));
+            let hl_forms = db::highlight_forms(&db, &hl_tokens).unwrap_or_else(|_| {
+                hl_tokens.iter().map(|f| (f.clone(), db::FormAt::Anywhere)).collect()
+            });
+            self.highlight_query_in_passage(&HighlightQuery::word_forms(&hl_forms));
         }
 
         let tab = if for_guest {
