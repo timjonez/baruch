@@ -113,6 +113,35 @@ pub const SECTIONS: &[Section] = &[
         ],
     },
     Section {
+        title: "Passage Structure",
+        shortcuts: &[
+            Shortcut {
+                keys: &["Enter"],
+                what: "Break the line at the cursor",
+            },
+            Shortcut {
+                keys: &["Backspace"],
+                what: "Join the line to the one above",
+            },
+            Shortcut {
+                keys: &["Tab"],
+                what: "Indent (Shift+Tab outdents)",
+            },
+            Shortcut {
+                keys: &["1–9"],
+                what: "Label the line's relation",
+            },
+            Shortcut {
+                keys: &["↑", "↓", "←", "→"],
+                what: "Move between lines and words",
+            },
+            Shortcut {
+                keys: &[PRIMARY, "Z"],
+                what: "Undo",
+            },
+        ],
+    },
+    Section {
         title: "Mouse",
         shortcuts: &[
             Shortcut {

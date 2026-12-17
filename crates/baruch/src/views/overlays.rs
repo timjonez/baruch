@@ -235,7 +235,7 @@ pub fn render_overlay(
         }
         Overlay::AppMenu | Overlay::StudyMenu => {
             let menu_w = (290.0 * s.ui_scale()).max(290.0);
-            let (w, h) = popup_size(s, menu_w, 536.0, 240.0, 200.0, win_size);
+            let (w, h) = popup_size(s, menu_w, 562.0, 240.0, 200.0, win_size);
             let x = (win_size.0 - w - 10.0 + s.popover_drag[0])
                 .clamp(12.0, (win_size.0 - w - 12.0).max(12.0));
             let y = (46.0 + s.popover_drag[1]).clamp(46.0, (win_size.1 - h - 12.0).max(46.0));
@@ -1427,6 +1427,11 @@ fn render_app_menu(s: &AppState, width: f32, height: f32, palette: &Palette, kit
             );
         }))
         .child(
+            menu_item("study-structure", "Passage Structure")
+                .help("Lay out the chapter clause by clause")
+                .on_press(move |s: &mut AppState| open_menu_tab(s, TabKind::Structure { at })),
+        )
+        .child(
             menu_item_with(
                 "study-library",
                 "Library (Dictionaries & Topics)",
@@ -2175,6 +2180,11 @@ fn render_verse_menu(
                 range: VerseRange::chapter(at.book, at.chapter),
                 follow: true,
             });
+        }),
+    );
+    body = body.child(
+        menu_row("vm-structure", "Passage Structure").on_press(move |s: &mut AppState| {
+            s.open_structure(at);
         }),
     );
 

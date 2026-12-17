@@ -58,6 +58,16 @@ const TOOLS: &[Tool] = &[
         },
     },
     Tool {
+        key: "launch-structure",
+        title: "Passage Structure",
+        desc: "Lay out a chapter clause by clause: indent, label, and export",
+        glyph: &icons::MENU,
+        action: |s| {
+            let at = s.active_ref();
+            s.open_in_current_or_new_tab(TabKind::Structure { at });
+        },
+    },
+    Tool {
         key: "launch-bookmarks",
         title: "Bookmarks",
         desc: "Saved verses, exportable to Markdown",

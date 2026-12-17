@@ -7,6 +7,7 @@ pub mod marks;
 pub mod overlays;
 pub mod passage;
 pub mod search;
+pub mod structure;
 pub mod study;
 pub mod word_study;
 
@@ -374,7 +375,7 @@ fn render_workspace(s: &AppState, win_w: f32, palette: &Palette, kit: &Kit) -> E
 /// so their bar lines up with the left pane's instead of sitting under a title row.
 fn has_own_bar(kind: &TabKind) -> bool {
     match kind {
-        TabKind::Passage { .. } | TabKind::Library { .. } => true,
+        TabKind::Passage { .. } | TabKind::Library { .. } | TabKind::Structure { .. } => true,
         // Henry and the Treasury get a navigation bar once they stop following.
         TabKind::Mhc { follow, .. } | TabKind::Tsk { follow, .. } => !follow,
         _ => false,
@@ -472,6 +473,9 @@ fn render_tab_content(
         TabKind::Search => search::render_search(s, tab, is_guest, palette, kit),
         TabKind::WordStudy { range, follow } => {
             word_study::render_word_study(s, tab, *range, *follow, is_guest, palette, kit)
+        }
+        TabKind::Structure { at } => {
+            structure::render_structure(s, tab, *at, is_guest, palette, kit)
         }
         TabKind::Library { .. } => library::render_library(s, tab, is_guest, palette, kit),
         TabKind::Bookmarks => marks::render_bookmarks(s, tab, is_guest, palette, kit),

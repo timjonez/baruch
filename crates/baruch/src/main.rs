@@ -14,6 +14,8 @@ mod occurrences;
 mod rich_text;
 mod shortcuts;
 mod state;
+mod structure;
+mod structure_state;
 mod theme;
 mod tsk_parse;
 mod updater;
@@ -221,6 +223,30 @@ fn scene_word_study(s: &mut AppState) {
     }
 }
 
+fn scene_structure(s: &mut AppState) {
+    s.persist = false;
+    s.theme_override = Some(false);
+    let at = Ref {
+        book: 45, // Romans
+        chapter: 5,
+        verse: 1,
+    };
+    s.navigate_to(at, false);
+    s.open_structure(at);
+}
+
+fn scene_structure_poetry(s: &mut AppState) {
+    s.persist = false;
+    s.theme_override = Some(true);
+    let at = Ref {
+        book: 19, // Psalms
+        chapter: 23,
+        verse: 1,
+    };
+    s.navigate_to(at, false);
+    s.open_structure(at);
+}
+
 fn scene_word_lookup(s: &mut AppState) {
     s.persist = false;
     scene_light(s);
@@ -306,6 +332,8 @@ fn main() {
             ("search", scene_search),
             ("word-study", scene_word_study),
             ("word-lookup", scene_word_lookup),
+            ("structure", scene_structure),
+            ("structure-poetry", scene_structure_poetry),
             ("shortcuts", scene_shortcuts),
             ("about", scene_about),
             ("about-dark", scene_about_dark),
@@ -369,6 +397,9 @@ fn main() {
 }
 
 #[cfg(test)]
+mod structure_ui_tests;
+
+#[cfg(test)]
 mod headless_tests {
     use super::*;
     use rune::TextEdit;
@@ -384,6 +415,8 @@ mod headless_tests {
             ("search", scene_search),
             ("word-study", scene_word_study),
             ("word-lookup", scene_word_lookup),
+            ("structure", scene_structure),
+            ("structure-poetry", scene_structure_poetry),
             ("shortcuts", scene_shortcuts),
             ("analytics-consent", scene_analytics_consent),
             ("new-tab", scene_new_tab),

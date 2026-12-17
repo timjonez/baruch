@@ -61,6 +61,11 @@ pub enum TabKind {
         /// Track the chapter in the passage beside it.
         follow: bool,
     },
+    /// A chapter laid out one clause per line for study (Passage Structure).
+    /// `at`'s verse is where the cursor opens.
+    Structure {
+        at: Ref,
+    },
     /// An empty tab with ways to open a passage or a study view.
     Blank,
 }
@@ -81,6 +86,7 @@ impl TabKind {
                 | Self::Library { .. }
                 | Self::Notes
                 | Self::Note { .. }
+                | Self::Structure { .. }
         )
     }
 
@@ -119,6 +125,7 @@ impl TabKind {
                 | Self::Note { .. }
                 | Self::Search
                 | Self::WordStudy { .. }
+                | Self::Structure { .. }
         )
     }
 
@@ -136,7 +143,8 @@ impl TabKind {
             Self::Passage { at }
             | Self::Mhc { at, .. }
             | Self::Tsk { at, .. }
-            | Self::Note { at } => Some(*at),
+            | Self::Note { at }
+            | Self::Structure { at } => Some(*at),
             _ => None,
         }
     }
