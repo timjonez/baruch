@@ -7,6 +7,7 @@ use crate::history::History;
 use crate::layout::{self, ChapterLayout, LayoutOpts};
 use crate::nav::{self, Ref, ReferenceLookup, VerseRange};
 use crate::updater::{self, CheckOutcome, ReleaseInfo, UpdateStatus};
+use crate::structure_state::StructureState;
 use crate::user_db::{self, Bookmark, ExportKinds, Note, VerseMarks};
 use crate::workspace::TabKind;
 use baruch_db::{
@@ -23,7 +24,7 @@ use std::time::Duration;
 
 /// Shows the save dialog and writes `markdown` to the chosen file. Returns the
 /// toast to show, or `None` when the user cancelled.
-fn save_export(dialog: rfd::FileDialog, markdown: &str) -> Option<String> {
+pub(crate) fn save_export(dialog: rfd::FileDialog, markdown: &str) -> Option<String> {
     let path = dialog.save_file()?;
     Some(match std::fs::write(&path, markdown) {
         Ok(()) => format!("Exported to {}", path.display()),
@@ -244,6 +245,7 @@ pub struct Tab {
     pub search: SearchState,
     pub library: LibraryState,
     pub word_study: WordStudyState,
+    pub structure: StructureState,
     pub note_editor: TextEdit,
     /// The verse chosen in this Bookmarks or Notes list.
     pub mark_ref: Option<Ref>,
@@ -279,6 +281,7 @@ impl Tab {
             search: SearchState::default(),
             library: LibraryState::default(),
             word_study: WordStudyState::default(),
+            structure: StructureState::default(),
             note_editor: TextEdit::new(""),
             mark_ref: None,
             highlight_ranges: Vec::new(),
@@ -350,6 +353,9 @@ impl Tab {
                 }
             }
             TabKind::WordStudy { .. } => "Word Study".into(),
+            TabKind::Structure { at } => {
+                format!("Structure · {}", nav::format_chapter(books, at.book, at.chapter))
+            }
             TabKind::Blank => "New Tab".into(),
         }
     }
@@ -961,7 +967,7 @@ impl AppState {
         }
     }
 
-    fn pane(&self, is_guest: bool) -> Option<&Tab> {
+    pub fn pane(&self, is_guest: bool) -> Option<&Tab> {
         let tab = self.current_tab();
         if is_guest {
             tab.guest.as_deref()
@@ -1133,7 +1139,9 @@ impl AppState {
                         guest.highlight_ranges.clear();
                         guest.reel.clear();
                     }
-                    TabKind::Mhc { at: cur, .. } | TabKind::Tsk { at: cur, .. } => {
+                    TabKind::Mhc { at: cur, .. }
+                    | TabKind::Tsk { at: cur, .. }
+                    | TabKind::Structure { at: cur } => {
                         *cur = at;
                     }
                     _ => {
@@ -1168,7 +1176,9 @@ impl AppState {
                 tab.kind = TabKind::Passage { at };
                 tab.history.restart(TabKind::Passage { at });
             }
-            TabKind::Mhc { at: cur, .. } | TabKind::Tsk { at: cur, .. } => {
+            TabKind::Mhc { at: cur, .. }
+            | TabKind::Tsk { at: cur, .. }
+            | TabKind::Structure { at: cur } => {
                 *cur = at;
             }
             _ => {
@@ -2519,6 +2529,7 @@ fn track_view(kind: &TabKind, placement: &'static str) {
         TabKind::Note { .. } => "note",
         TabKind::Search => "search",
         TabKind::WordStudy { .. } => "word_study",
+        TabKind::Structure { .. } => "structure",
         TabKind::Blank => "blank",
     };
     let mut props: analytics::Props = vec![("view", view.into()), ("placement", placement.into())];
@@ -2821,6 +2832,7 @@ fn load_single_tab(
                 }
             }
         }
+        TabKind::Structure { at } => tab.structure.load(db, user_db, *at),
         TabKind::Bookmarks | TabKind::Notes | TabKind::Search | TabKind::Blank => {}
     }
 }

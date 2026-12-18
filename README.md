@@ -30,6 +30,8 @@ Source licenses (Open Scriptures BDB is CC BY 4.0) are in [`data/README.md`](dat
 
 **Word study.** Count words, rates per 1,000, and distinctiveness across a chapter, a verse selection, or any custom range (such as John 13–17 or Genesis 1:1–2:3). Group by **Word**, **Word family** (*love*, *loveth*, *loved*), or **Strong’s number**, with toggles for common words, supplied italics, and Psalm titles. Words keep their KJV capitalization, so **God**, **god**, and **GOD** are counted separately; a capital that only opens a verse or clause (“And”, “said, Behold”) counts with the lowercase word. Turn off **Match case** to count God and god together. Select a row to highlight it in the passage, view its chapter-by-chapter bar chart, and inspect its Strong’s codes or English renderings.
 
+**Passage Structure.** Lay out any chapter one clause per line to trace an argument or a psalm's parallelism. Baruch drafts the layout from KJV punctuation and connecting words (*Phrases* for prose; *Poetry*, the default in the poetic books, breaks each verse at its colon), then you refine it: click a word twice or press `Enter` to break a line, `Tab` / `Shift+Tab` to indent under the clause it modifies, `Backspace` to join, and `1`–`9` to label the relation (Reason, Purpose, Result, Condition, Contrast, Time, Comparison, Means, Series). Connecting words that open clauses are emphasized. Edits save per chapter, undo with `Ctrl+Z`, and export as an indented Markdown outline. Open it from a verse's right-click menu, the main menu, or a new tab.
+
 **Full-library search.** Search the KJV, commentary, dictionaries, topics, notes, or everything at once. Filter KJV hits with book chips, switch between *Contains*, *All words*, *Any word*, *Exact word*, and *Match case*, or run targeted queries: `H430` for a Strong’s number, `John 3:16` to jump directly, `John/light` to limit to one book, and `Holy NEAR/3 One` for proximity.
 
 **Notes, bookmarks & highlights.** Right-click any verse to bookmark it, write a study note, or highlight the verse or selected words in four colors. Bookmarks underline the verse number; notes add a subtle wash. Personal marks live in a separate local database and export to Markdown.
@@ -111,6 +113,10 @@ On first launch, Baruch unpacks `data/baruch.sqlite.gz` to your platform’s app
 | Ctrl+D | Bookmark verse |
 | Ctrl+Shift+N | Add or edit note |
 | Ctrl+? | Keyboard shortcuts |
+| Enter / Backspace | Passage Structure: break the line at the cursor / join it to the line above |
+| Tab / Shift+Tab | Passage Structure: indent / outdent the line |
+| 1–9 | Passage Structure: label the line's relation (press again to clear) |
+| Ctrl+Z / Ctrl+Shift+Z | Passage Structure: undo / redo |
 
 Mouse back/forward buttons also step through history. In Search, arrow keys preview a hit, Enter opens it beside the list, and Esc closes the pane.
 
@@ -139,7 +145,7 @@ Builds from source never send anything: stats are compiled in only when `BARUCH_
 | Path | Contents |
 | --- | --- |
 | `~/.local/share/baruch/baruch.sqlite` | Unpacked reference library |
-| `~/.local/share/baruch/user.sqlite` | Bookmarks, notes, and highlights |
+| `~/.local/share/baruch/user.sqlite` | Bookmarks, notes, highlights, and Passage Structure layouts |
 | `~/.config/baruch/state.toml` | Last position, font size, layout, and preferences |
 | `BARUCH_THEME` | Optional path to an Omarchy-style `colors.toml` |
 | `BARUCH_NO_AUTO_UPDATE` | Set to `1` to disable launch update checks |

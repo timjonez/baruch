@@ -208,13 +208,40 @@ pub const SECTIONS: &[DocSection] = &[
         ],
     },
     DocSection {
+        id: "structure",
+        title: "Passage Structure",
+        subtitle: "Lay out a chapter one clause per line to trace how its argument or poetry fits together.",
+        blocks: &[
+            DocBlock::Feature {
+                title: "A draft to start from",
+                body: "Right-click a verse and choose Passage Structure, or open it from the main menu or a new tab. Baruch drafts the chapter from KJV punctuation and connecting words: Phrases breaks prose at clauses; Poetry (the default in Job, Psalms, Proverbs, Song of Solomon, and Lamentations) breaks each verse at its colon to show parallel lines.",
+            },
+            DocBlock::Feature {
+                title: "Make it yours",
+                body: "Click a word to place the cursor, then click it again or press Enter to start a new line there. Tab and Shift+Tab indent a line under the one it modifies, Backspace joins it to the line above, and the arrow keys move between lines and words.",
+            },
+            DocBlock::Feature {
+                title: "Label relationships",
+                body: "Press 1–9 or use the Relation buttons to mark how a line relates to the one above it: Reason, Purpose, Result, Condition, Contrast, Time, Comparison, Means, or Series. Press a line’s label again (or 0) to clear it.",
+            },
+            DocBlock::Feature {
+                title: "Connecting words",
+                body: "With Connectives on, words that open clauses—for, because, therefore, but, that, if, when, as—are emphasized so the logic stands out. Mid-clause uses, like “for his name’s sake,” are left alone.",
+            },
+            DocBlock::Feature {
+                title: "Saved and exportable",
+                body: "Edits save automatically per chapter in your local user data. Ctrl+Z undoes and Re-draft starts over. Export saves the layout as an indented Markdown outline.",
+            },
+        ],
+    },
+    DocSection {
         id: "marks",
         title: "Bookmarks, Notes & Highlights",
         subtitle: "Keep personal study marks locally and export them to Markdown anytime.",
         blocks: &[
             DocBlock::Feature {
                 title: "Right-click any verse",
-                body: "Right-click a verse to copy with citation, bookmark, add or edit a note, highlight, or open Commentary, Treasury, and Word Study.",
+                body: "Right-click a verse to copy with citation, bookmark, add or edit a note, highlight, or open Commentary, Treasury, Word Study, and Passage Structure.",
             },
             DocBlock::Feature {
                 title: "Verse or selection highlights",

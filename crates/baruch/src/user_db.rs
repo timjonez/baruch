@@ -1,5 +1,6 @@
 use crate::layout;
 use crate::nav::{self, Ref};
+use crate::structure;
 use baruch_db::Book;
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::HashMap;
@@ -10,7 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const APP_DIR: &str = "baruch";
 const USER_DB_NAME: &str = "user.sqlite";
 
-pub const USER_SCHEMA_VERSION: i32 = 2;
+pub const USER_SCHEMA_VERSION: i32 = 3;
 pub const DEFAULT_HIGHLIGHT: &str = "gold";
 pub const HIGHLIGHT_COLORS: &[&str] = &["gold", "green", "blue", "rose"];
 pub const WHOLE_VERSE: i32 = layout::WHOLE_VERSE;
@@ -197,6 +198,16 @@ pub fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
             tokenize = 'unicode61'
         );
 
+        CREATE TABLE IF NOT EXISTS passage_structure (
+            book       INTEGER NOT NULL,
+            chapter    INTEGER NOT NULL,
+            mode       TEXT NOT NULL,
+            word_count INTEGER NOT NULL,
+            lines      TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (book, chapter)
+        );
         "#,
     )?;
     migrate_highlights(conn)?;
@@ -827,6 +838,72 @@ pub fn render_export(entries: &[ExportEntry], library: &Connection, books: &[Boo
     out
 }
 
+/// A chapter's saved Passage Structure, if the reader has edited one. A layout
+/// saved against a different word count (the library's text changed) is dropped,
+/// since its line starts no longer point at the same words.
+pub fn get_structure(
+    conn: &Connection,
+    book: u8,
+    chapter: u8,
+    word_count: usize,
+) -> rusqlite::Result<Option<structure::Doc>> {
+    let row: Option<(String, i64, String)> = conn
+        .query_row(
+            "SELECT mode, word_count, lines FROM passage_structure
+             WHERE book = ?1 AND chapter = ?2",
+            [book, chapter],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((mode, stored_count, lines)) = row else {
+        return Ok(None);
+    };
+    if stored_count != word_count as i64 {
+        return Ok(None);
+    }
+    let doc = structure::Mode::parse(&mode)
+        .zip(structure::decode_lines(&lines))
+        .and_then(|(mode, lines)| structure::Doc { mode, lines }.normalized(word_count));
+    Ok(doc)
+}
+
+pub fn save_structure(
+    conn: &Connection,
+    book: u8,
+    chapter: u8,
+    word_count: usize,
+    doc: &structure::Doc,
+) -> rusqlite::Result<()> {
+    let now = now_unix();
+    conn.execute(
+        "INSERT INTO passage_structure
+            (book, chapter, mode, word_count, lines, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+         ON CONFLICT (book, chapter) DO UPDATE SET
+            mode = excluded.mode,
+            word_count = excluded.word_count,
+            lines = excluded.lines,
+            updated_at = excluded.updated_at",
+        rusqlite::params![
+            book,
+            chapter,
+            doc.mode.as_str(),
+            word_count as i64,
+            structure::encode_lines(&doc.lines),
+            now
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn delete_structure(conn: &Connection, book: u8, chapter: u8) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM passage_structure WHERE book = ?1 AND chapter = ?2",
+        [book, chapter],
+    )?;
+    Ok(())
+}
+
 fn now_unix() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -866,6 +943,82 @@ mod tests {
             row.get(0)
         })
         .unwrap()
+    }
+
+    fn structure_doc() -> structure::Doc {
+        structure::Doc {
+            mode: structure::Mode::Poetry,
+            lines: vec![
+                structure::Line { start: 0, indent: 0, label: None },
+                structure::Line {
+                    start: 4,
+                    indent: 1,
+                    label: Some(structure::Relation::Reason),
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn structure_round_trips_and_updates_in_place() {
+        let conn = open_memory().unwrap();
+        assert_eq!(get_structure(&conn, 19, 23, 10).unwrap(), None);
+
+        let mut doc = structure_doc();
+        save_structure(&conn, 19, 23, 10, &doc).unwrap();
+        assert_eq!(get_structure(&conn, 19, 23, 10).unwrap(), Some(doc.clone()));
+
+        doc.lines[1].indent = 3;
+        save_structure(&conn, 19, 23, 10, &doc).unwrap();
+        assert_eq!(get_structure(&conn, 19, 23, 10).unwrap(), Some(doc));
+        assert_eq!(count(&conn, "passage_structure"), 1);
+    }
+
+    #[test]
+    fn structure_keeps_created_at_and_bumps_updated_at() {
+        let conn = open_memory().unwrap();
+        save_structure(&conn, 19, 23, 10, &structure_doc()).unwrap();
+        conn.execute(
+            "UPDATE passage_structure SET created_at = 1, updated_at = 1",
+            [],
+        )
+        .unwrap();
+        save_structure(&conn, 19, 23, 10, &structure_doc()).unwrap();
+        let (created, updated): (i64, i64) = conn
+            .query_row(
+                "SELECT created_at, updated_at FROM passage_structure",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(created, 1);
+        assert!(updated > 1);
+    }
+
+    #[test]
+    fn structure_saved_for_other_text_is_ignored() {
+        let conn = open_memory().unwrap();
+        save_structure(&conn, 19, 23, 10, &structure_doc()).unwrap();
+        assert_eq!(get_structure(&conn, 19, 23, 11).unwrap(), None);
+    }
+
+    #[test]
+    fn corrupt_structure_is_ignored() {
+        let conn = open_memory().unwrap();
+        conn.execute(
+            "INSERT INTO passage_structure VALUES (19, 23, 'poetry', 10, 'garbage', 0, 0)",
+            [],
+        )
+        .unwrap();
+        assert_eq!(get_structure(&conn, 19, 23, 10).unwrap(), None);
+    }
+
+    #[test]
+    fn deleting_structure_restores_the_draft() {
+        let conn = open_memory().unwrap();
+        save_structure(&conn, 19, 23, 10, &structure_doc()).unwrap();
+        delete_structure(&conn, 19, 23).unwrap();
+        assert_eq!(get_structure(&conn, 19, 23, 10).unwrap(), None);
     }
 
     #[test]
