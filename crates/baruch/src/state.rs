@@ -6,6 +6,7 @@ use crate::highlight::HighlightQuery;
 use crate::history::History;
 use crate::layout::{self, ChapterLayout, LayoutOpts};
 use crate::nav::{self, Ref, ReferenceLookup, VerseRange};
+use crate::see_refs::{self, SeeLink};
 use crate::updater::{self, CheckOutcome, ReleaseInfo, UpdateStatus};
 use crate::structure_state::StructureState;
 use crate::user_db::{self, Bookmark, ExportKinds, Note, VerseMarks};
@@ -121,6 +122,8 @@ pub struct LibraryState {
     pub entry_index: Option<i32>,
     pub entry_headword: Option<String>,
     pub entry_body: Option<String>,
+    /// "See X" cross-references in `entry_body` to other entries of `module`.
+    pub entry_links: Vec<SeeLink>,
 }
 
 impl Default for LibraryState {
@@ -132,6 +135,7 @@ impl Default for LibraryState {
             entry_index: None,
             entry_headword: None,
             entry_body: None,
+            entry_links: Vec::new(),
         }
     }
 }
@@ -2364,6 +2368,7 @@ impl AppState {
         tab.library.entry_index = None;
         tab.library.entry_headword = None;
         tab.library.entry_body = None;
+        tab.library.entry_links.clear();
         if let TabKind::Library {
             module: m,
             headword,
@@ -2393,12 +2398,7 @@ impl AppState {
 
     pub fn open_library_entry(&mut self, module: &str, i: i32, for_guest: bool) {
         let Some(db) = self.db.clone() else { return };
-        let entry = if module == db::STRONGS_MODULE {
-            db::get_strongs_entry(&db, i).ok().flatten()
-        } else {
-            db::get_entry(&db, module, i).ok().flatten()
-        };
-        let Some((headword, body)) = entry else {
+        let Some((headword, body, links)) = load_library_entry(&db, module, i) else {
             return;
         };
         let tab = if for_guest {
@@ -2413,6 +2413,7 @@ impl AppState {
         tab.library.entry_index = Some(i);
         tab.library.entry_headword = Some(headword.clone());
         tab.library.entry_body = Some(body);
+        tab.library.entry_links = links;
         tab.kind = TabKind::Library {
             module: module.to_string(),
             headword: Some(headword),
@@ -2545,6 +2546,27 @@ pub fn track_setting(setting: &'static str) {
 
 pub fn reading_line(height: f32) -> f32 {
     (height * 0.25).min(160.0)
+}
+
+/// An entry's headword, display body, and links to the entries it cites with "See".
+fn load_library_entry(
+    db: &Connection,
+    module: &str,
+    i: i32,
+) -> Option<(String, String, Vec<SeeLink>)> {
+    if module == db::STRONGS_MODULE {
+        let (headword, body) = db::get_strongs_entry(db, i).ok().flatten()?;
+        return Some((headword, body, Vec::new()));
+    }
+    let (headword, body) = db::get_entry(db, module, i).ok().flatten()?;
+    let mut known: HashMap<String, Option<i32>> = HashMap::new();
+    let (body, mut links) = see_refs::link_see_refs(&body, |name| {
+        *known
+            .entry(name.to_lowercase())
+            .or_insert_with(|| db::find_entry_index(db, module, name).ok().flatten())
+    });
+    links.retain(|l| l.entry != i);
+    Some((headword, body, links))
 }
 
 fn query_library_hits(db: &Connection, module: &str, q: &str) -> Vec<DictHit> {
@@ -2804,15 +2826,11 @@ fn load_single_tab(
                 None
             };
             if let Some(h) = target_hit {
-                let entry = if m == db::STRONGS_MODULE {
-                    db::get_strongs_entry(db, h.i).ok().flatten()
-                } else {
-                    db::get_entry(db, &m, h.i).ok().flatten()
-                };
-                if let Some((ehw, body)) = entry {
+                if let Some((ehw, body, links)) = load_library_entry(db, &m, h.i) {
                     tab.library.entry_index = Some(h.i);
                     tab.library.entry_headword = Some(ehw);
                     tab.library.entry_body = Some(body);
+                    tab.library.entry_links = links;
                 }
             }
         }

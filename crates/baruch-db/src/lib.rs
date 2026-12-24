@@ -813,6 +813,25 @@ pub fn adjacent_strongs(
     Ok(row)
 }
 
+/// Index of the first entry in `module` whose headword matches, ignoring case.
+pub fn find_entry_index(
+    conn: &Connection,
+    module: &str,
+    headword: &str,
+) -> Result<Option<i32>, DbError> {
+    let row = conn
+        .query_row(
+            "SELECT i FROM entries
+             WHERE module = ?1 AND headword = ?2 COLLATE NOCASE
+             ORDER BY i
+             LIMIT 1",
+            rusqlite::params![module, headword.trim()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(row)
+}
+
 pub fn get_entry(
     conn: &Connection,
     module: &str,
@@ -1292,6 +1311,27 @@ mod tests {
             .english
             .as_ref()
             .is_some_and(|e| e.text.contains("go before")));
+    }
+
+    #[test]
+    fn find_entry_index_ignores_case_within_module() {
+        let conn = open_memory().unwrap();
+        seed(&conn);
+        conn.execute_batch(
+            r#"
+            INSERT INTO modules (id, kind, title, license) VALUES
+                ('Torrey', 'topic', 'Torrey''s Topical Textbook', 'public-domain'),
+                ('Nave', 'topic', 'Nave''s Topical Bible', 'public-domain');
+            INSERT INTO entries (module, i, headword, text) VALUES
+                ('Torrey', 0, 'Access to God', 'see prayer'),
+                ('Torrey', 7, 'Prayer', 'prayer topic'),
+                ('Nave', 3, 'PRAYER', 'nave prayer');
+            "#,
+        )
+        .unwrap();
+        assert_eq!(find_entry_index(&conn, "Torrey", "PRAYER").unwrap(), Some(7));
+        assert_eq!(find_entry_index(&conn, "Nave", " prayer ").unwrap(), Some(3));
+        assert_eq!(find_entry_index(&conn, "Torrey", "Repentance").unwrap(), None);
     }
 
     #[test]

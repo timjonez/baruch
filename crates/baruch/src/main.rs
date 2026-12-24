@@ -12,6 +12,7 @@ mod layout;
 mod nav;
 mod occurrences;
 mod rich_text;
+mod see_refs;
 mod shortcuts;
 mod state;
 mod structure;
@@ -280,6 +281,14 @@ fn scene_word_lookup(s: &mut AppState) {
     s.open_word_lookup(loved.unwrap_or(0), Some([440.0, 195.0, 52.0, 22.0]));
 }
 
+fn scene_library_see(s: &mut AppState) {
+    scene_dark(s);
+    s.open_beside(TabKind::Library {
+        module: "Torrey".into(),
+        headword: Some("Access to God".into()),
+    });
+}
+
 fn scene_shortcuts(s: &mut AppState) {
     s.persist = false;
     scene_dark(s);
@@ -355,6 +364,7 @@ fn main() {
             ("word-study", scene_word_study),
             ("word-study-tab", scene_word_study_tab),
             ("word-lookup", scene_word_lookup),
+            ("library-see", scene_library_see),
             ("structure", scene_structure),
             ("structure-poetry", scene_structure_poetry),
             ("shortcuts", scene_shortcuts),
@@ -440,6 +450,7 @@ mod headless_tests {
             ("word-study", scene_word_study),
             ("word-study-tab", scene_word_study_tab),
             ("word-lookup", scene_word_lookup),
+            ("library-see", scene_library_see),
             ("structure", scene_structure),
             ("structure-poetry", scene_structure_poetry),
             ("shortcuts", scene_shortcuts),
@@ -1357,6 +1368,31 @@ mod headless_tests {
                 verse: 28,
             },
         );
+    }
+
+    #[test]
+    fn library_see_reference_opens_the_cited_entry() {
+        let mut state = AppState::init();
+        state.persist = false;
+        let Some(db) = state.db.clone() else { return };
+        let prayer = baruch_db::find_entry_index(&db, "Torrey", "Prayer")
+            .unwrap()
+            .expect("Torrey has a Prayer entry");
+        state.open_beside(TabKind::Library {
+            module: "Torrey".into(),
+            headword: Some("Access to God".into()),
+        });
+        let mut rt = Runtime::new(state, views::view, (1600.0, 1000.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+
+        let guest = rt.state.current_tab().guest.as_deref().expect("library pane");
+        let body = guest.library.entry_body.as_deref().unwrap();
+        assert!(body.contains("• See PRAYER\n"), "target line not collapsed: {body:?}");
+
+        rt.click(&format!("entry:{prayer}"));
+        let guest = rt.state.current_tab().guest.as_deref().unwrap();
+        assert_eq!(guest.library.entry_headword.as_deref(), Some("Prayer"));
+        assert_eq!(guest.library.entry_index, Some(prayer));
     }
 
     #[test]
