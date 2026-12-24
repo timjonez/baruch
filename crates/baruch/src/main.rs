@@ -1894,4 +1894,129 @@ mod headless_tests {
         assert_eq!(rt.state.config.analytics, Some(false));
         assert!(matches!(rt.state.overlay, Overlay::None));
     }
+
+    #[test]
+    fn tab_drag_handles_variable_widths_slop_and_clamping() {
+        use state::{TAB_BAR_GAP, TAB_DRAG_SLOP, TabDrag};
+
+        // Wide tab (200pt) beside narrow tab (60pt): wide tab must still swap past narrow tab.
+        let rects = vec![[10.0, 200.0], [214.0, 60.0]];
+        let mut drag = TabDrag::new(0, rects.clone());
+        assert!(!drag.update(TAB_DRAG_SLOP - 0.5));
+        assert!(!drag.active);
+        assert_eq!(drag.shift(0), 0.0);
+        assert_eq!(drag.shift(1), 0.0);
+
+        // Moving 40pt right passes the midpoint of slot 1 (at +32pt) and clamps at +64pt.
+        assert!(drag.update(40.0));
+        assert!(drag.active);
+        assert_eq!(drag.to, 1);
+        assert_eq!(drag.shift(0), 40.0);
+        assert_eq!(drag.shift(1), -(200.0 + TAB_BAR_GAP));
+
+        // Excess drag right clamps to the strip's right edge.
+        assert!(drag.update(500.0));
+        assert_eq!(drag.dx, 60.0 + TAB_BAR_GAP);
+        assert_eq!(drag.to, 1);
+
+        // Excess drag left clamps to the strip's left edge.
+        assert!(drag.update(-500.0));
+        assert_eq!(drag.dx, 0.0);
+        assert_eq!(drag.to, 0);
+        assert_eq!(drag.shift(1), 0.0);
+
+        // Reverse: narrow tab (60pt) dragged left from slot 1 past wide tab (200pt).
+        let mut drag_left = TabDrag::new(1, rects);
+        assert!(drag_left.update(-150.0));
+        assert_eq!(drag_left.to, 0);
+        assert_eq!(drag_left.shift(0), 60.0 + TAB_BAR_GAP);
+    }
+
+    #[test]
+    fn dragging_tabs_reorders_them_and_preserves_click_and_close() {
+        let mut rt = make_runtime();
+        rt.state.new_tab(TabKind::Search);
+        rt.state.new_tab(TabKind::Bookmarks);
+        assert_eq!(rt.state.tabs.len(), 3);
+        let id0 = rt.state.tabs[0].id;
+        let id1 = rt.state.tabs[1].id;
+        let id2 = rt.state.tabs[2].id;
+        rt.state.switch_tab(0);
+
+        let mut rt = Runtime::new(rt.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+
+        // Simple click on tab 1 switches without reordering.
+        let (x1, y1) = rt.find(&format!("tab-{id1}")).expect("tab 1");
+        rt.pointer_down(x1, y1);
+        rt.pointer_up(x1, y1);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.state.active_tab, 1);
+        assert_eq!(
+            rt.state.tabs.iter().map(|t| t.id).collect::<Vec<_>>(),
+            vec![id0, id1, id2]
+        );
+
+        // Drag tab 0 past tab 2 to the end of the strip.
+        let (x0, y0) = rt.find(&format!("tab-{id0}")).expect("tab 0");
+        let (r2, _) = rt.presented(&format!("tab-{id2}")).expect("tab 2 rect");
+        rt.pointer_down(x0, y0);
+        rt.frame(2.0 / 60.0);
+        assert_eq!(rt.state.active_tab, 0, "mousedown selects dragged tab");
+
+        let drop_x = r2[0] + r2[2] + 40.0;
+        rt.pointer_move(drop_x, y0);
+        rt.frame(3.0 / 60.0);
+        assert!(
+            rt.state.tab_drag.as_ref().is_some_and(|td| td.active && td.to == 2),
+            "drag should target last slot: {:?}",
+            rt.state.tab_drag
+        );
+
+        rt.pointer_up(drop_x, y0);
+        rt.frame(4.0 / 60.0);
+        assert!(rt.state.tab_drag.is_none());
+        assert_eq!(
+            rt.state.tabs.iter().map(|t| t.id).collect::<Vec<_>>(),
+            vec![id1, id2, id0]
+        );
+        assert_eq!(rt.state.active_tab, 2, "dragged tab stays active in its new slot");
+
+        // Drag the last tab (id0) back to the first slot.
+        rt.frame(1.0); // settle layout animations
+        let (x_last, y_last) = rt.find(&format!("tab-{id0}")).expect("moved tab");
+        let (r_first, _) = rt.presented(&format!("tab-{id1}")).expect("first tab rect");
+        rt.pointer_down(x_last, y_last);
+        rt.pointer_move(r_first[0] - 20.0, y_last);
+        rt.frame(1.0 + 1.0 / 60.0);
+        rt.pointer_up(r_first[0] - 20.0, y_last);
+        rt.frame(1.0 + 2.0 / 60.0);
+        assert_eq!(
+            rt.state.tabs.iter().map(|t| t.id).collect::<Vec<_>>(),
+            vec![id0, id1, id2]
+        );
+        assert_eq!(rt.state.active_tab, 0);
+
+        // Cancelled drag leaves order unchanged.
+        rt.frame(2.0);
+        let (x0, y0) = rt.find(&format!("tab-{id0}")).expect("tab 0");
+        rt.pointer_down(x0, y0);
+        rt.pointer_move(x0 + 150.0, y0);
+        rt.frame(2.0 + 1.0 / 60.0);
+        assert!(rt.state.finish_tab_drag(true));
+        assert_eq!(
+            rt.state.tabs.iter().map(|t| t.id).collect::<Vec<_>>(),
+            vec![id0, id1, id2]
+        );
+
+        // Clicking the close button still closes the tab cleanly.
+        let (cx, cy) = rt.find(&format!("tab-close-{id1}")).expect("tab 1 close");
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(3.0);
+        assert_eq!(
+            rt.state.tabs.iter().map(|t| t.id).collect::<Vec<_>>(),
+            vec![id0, id2]
+        );
+    }
 }

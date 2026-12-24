@@ -13,12 +13,12 @@ pub mod word_study;
 
 use crate::analytics;
 use crate::icons;
-use crate::state::{AppState, Overlay, Tab};
+use crate::state::{AppState, Overlay, TAB_BAR_GAP, Tab};
 use crate::theme::Palette;
 use crate::updater::{self, UpdateStatus};
 use crate::workspace::TabKind;
 use rune::tok::TextStyle;
-use rune::{Cursor, Cx, El, Phase, Tx, col, el, icon, row, text};
+use rune::{Anim, Cursor, Cx, El, Phase, Spring, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 pub fn h_rule(palette: &Palette) -> El {
@@ -96,7 +96,16 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     s.window_width.set(win_size.0);
     let header_h = (HEADER_HEIGHT * s.ui_scale()).round();
     cx.titlebar_height(header_h);
-    let header = render_header_bar(s, header_h, cx.chrome_insets(), &palette, &kit);
+    let tab_rects: Vec<[f32; 2]> = s
+        .tabs
+        .iter()
+        .map(|tab| {
+            cx.window_layout(&format!("tab-{}", tab.id))
+                .map(|r| [r[0], r[2]])
+                .unwrap_or([0.0, 0.0])
+        })
+        .collect();
+    let header = render_header_bar(s, header_h, cx.chrome_insets(), &tab_rects, &palette, &kit);
     let body = render_workspace(s, win_size.0, &palette, &kit);
 
     let mut root = col()
@@ -189,31 +198,40 @@ fn render_header_bar(
     s: &AppState,
     height: f32,
     insets: rune::ChromeInsets,
+    tab_rects: &[[f32; 2]],
     palette: &Palette,
     kit: &Kit,
 ) -> El {
-    let mut tabs_row = row().gap(4.0).center_y();
+    let mut tabs_row = row().gap(TAB_BAR_GAP).center_y();
+    let drag_active = s.tab_drag.as_ref().is_some_and(|td| td.active);
 
     for (idx, tab) in s.tabs.iter().enumerate() {
+        let tab_id = tab.id;
         let active = idx == s.active_tab;
+        let dragging_this = s
+            .tab_drag
+            .as_ref()
+            .is_some_and(|td| td.active && td.from == idx);
+        let shift_x = s.tab_drag.as_ref().map_or(0.0, |td| td.shift(idx));
         let title = tab
             .title(&s.books)
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        let tab_bg = if active {
+        let tab_bg = if active || dragging_this {
             palette.elevated_color()
         } else {
             palette.header_color()
         };
-        let tab_fg = if active {
+        let tab_fg = if active || dragging_this {
             palette.fg()
         } else {
             palette.muted_color()
         };
+        let rects_snapshot = tab_rects.to_vec();
 
         let mut item = row()
-            .key(format!("tab-{}", tab.id))
+            .key(format!("tab-{tab_id}"))
             .h((30.0 * s.ui_scale()).round())
             .pl(12.0)
             .pr(6.0)
@@ -221,9 +239,42 @@ fn render_header_bar(
             .center_y()
             .radius(7.0)
             .fill(tab_bg)
-            .border(if active { 1.0 } else { 0.0 }, palette.border_color())
-            .on_press(move |s: &mut AppState| s.switch_tab(idx));
-        if !active {
+            .border(
+                if active || dragging_this { 1.0 } else { 0.0 },
+                palette.border_color(),
+            )
+            .motion(Spring::new(0.22, 0.0))
+            .offset(shift_x, 0.0)
+            .on_press(move |s: &mut AppState| s.switch_tab_by_id(tab_id))
+            .on_drag(move |s: &mut AppState, drag, tx: &mut Tx| match drag.phase {
+                Phase::Down => {
+                    if !s.begin_tab_drag(idx, rects_snapshot.clone(), drag.w) {
+                        tx.live_only();
+                    }
+                }
+                Phase::Move => {
+                    if s.update_tab_drag(drag.dx) {
+                        tx.animated();
+                    } else {
+                        tx.live_only();
+                    }
+                }
+                Phase::Up => {
+                    if s.finish_tab_drag(drag.cancelled()) {
+                        tx.animated();
+                    } else {
+                        tx.live_only();
+                    }
+                }
+            });
+        if dragging_this {
+            item = kit.elevate(
+                item.raise()
+                    .offset_motion(Anim::INSTANT)
+                    .cursor(Cursor::Grabbing),
+                &kit.elevation.floating,
+            );
+        } else if !active && !drag_active {
             item = item.hover_fill(palette.hover_color());
         }
         let item = item
@@ -239,9 +290,9 @@ fn render_header_bar(
                     .variant(IconButtonVariant::GhostMuted)
                     .control_size(ControlSize::Mini)
                     .help("Close tab (Ctrl+W)")
-                    .on_press(move |s: &mut AppState| s.close_tab(idx))
+                    .on_press(move |s: &mut AppState| s.close_tab_by_id(tab_id))
                     .build(kit)
-                    .key(format!("tab-close-{}", tab.id)),
+                    .key(format!("tab-close-{tab_id}")),
             );
         tabs_row = tabs_row.child(item);
     }
