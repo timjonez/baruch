@@ -11,6 +11,9 @@ use baruch_db as db;
 use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
 
+/// Link id prefix for "See X" references to another entry of the same module.
+const ENTRY_LINK_PREFIX: &str = "entry:";
+
 pub fn render_library(
     s: &AppState,
     tab: &Tab,
@@ -169,16 +172,30 @@ pub fn render_library(
                     ),
             )
             .child(h_rule(palette))
-            .child(rich_text::render_cited_text(
-                &format!("lib-body-{}-{}", tab.id, lib.entry_index.unwrap_or(0)),
-                &body_text,
-                s.references(),
-                s.config.font_size,
-                palette,
-                true,
-                overlays::handle_cite_click,
-                overlays::handle_cite_secondary,
-            ));
+            .child({
+                let see_links: Vec<_> = lib
+                    .entry_links
+                    .iter()
+                    .map(|l| (l.range.clone(), format!("{ENTRY_LINK_PREFIX}{}", l.entry)))
+                    .collect();
+                let module = lib.module.clone();
+                rich_text::render_linked_text(
+                    &format!("lib-body-{}-{}", tab.id, lib.entry_index.unwrap_or(0)),
+                    &body_text,
+                    &see_links,
+                    s.references(),
+                    s.config.font_size,
+                    palette,
+                    true,
+                    move |s: &mut AppState, id: &str, tx: &mut Tx| {
+                        match id.strip_prefix(ENTRY_LINK_PREFIX).and_then(|n| n.parse().ok()) {
+                            Some(i) => s.open_library_entry(&module, i, is_guest),
+                            None => overlays::handle_cite_click(s, id, tx),
+                        }
+                    },
+                    overlays::handle_cite_secondary,
+                )
+            });
 
         if !see_codes.is_empty() {
             let mut see_row = row().w_full().gap(6.0).flex_wrap().center_y().child(

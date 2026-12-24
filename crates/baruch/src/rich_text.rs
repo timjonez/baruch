@@ -332,27 +332,69 @@ pub fn render_cited_text<S: 'static>(
     on_cite: impl Fn(&mut S, &str, &mut Tx) + 'static,
     on_cite_secondary: impl Fn(&mut S, &str, PointerPress, &mut Tx) + 'static,
 ) -> El {
+    render_linked_text(
+        key,
+        body,
+        &[],
+        references,
+        font_size,
+        palette,
+        serif,
+        on_cite,
+        on_cite_secondary,
+    )
+}
+
+/// [`render_cited_text`] plus caller links (`(byte range, link id)`), styled like
+/// citations. A caller link overlapping a citation is dropped.
+pub fn render_linked_text<S: 'static>(
+    key: &str,
+    body: &str,
+    extra_links: &[(Range<usize>, String)],
+    references: ReferenceLookup<'_>,
+    font_size: i32,
+    palette: &Palette,
+    serif: bool,
+    on_link: impl Fn(&mut S, &str, &mut Tx) + 'static,
+    on_link_secondary: impl Fn(&mut S, &str, PointerPress, &mut Tx) + 'static,
+) -> El {
     let map = char_to_byte_map(body);
     let citations = tsk_parse::citations(body, references);
-    let mut spans = Vec::with_capacity(citations.len());
-    let mut links = Vec::with_capacity(citations.len());
-
+    let mut ranges: Vec<(Range<usize>, String)> =
+        Vec::with_capacity(citations.len() + extra_links.len());
     for cite in &citations {
         if let Some(r) = span_bytes(&map, cite.start, cite.end) {
-            spans.push(
-                Span::new(r.start, r.end)
-                    .color(palette.accent_color())
-                    .underline(palette.link_underline()),
-            );
             let id = format!(
                 "cite:{}:{}:{}",
                 cite.at.book, cite.at.chapter, cite.at.verse
             );
-            links.push(
-                Link::new(r, id)
-                    .hover(LinkPaint::new().bg(palette.word_open_bg())),
-            );
+            ranges.push((r, id));
         }
+    }
+    let cite_count = ranges.len();
+    for (r, id) in extra_links {
+        let valid = r.start < r.end
+            && r.end <= body.len()
+            && body.is_char_boundary(r.start)
+            && body.is_char_boundary(r.end);
+        let overlaps = ranges[..cite_count]
+            .iter()
+            .any(|(c, _)| c.start < r.end && r.start < c.end);
+        if valid && !overlaps {
+            ranges.push((r.clone(), id.clone()));
+        }
+    }
+    ranges.sort_by_key(|(r, _)| r.start);
+
+    let mut spans = Vec::with_capacity(ranges.len());
+    let mut links = Vec::with_capacity(ranges.len());
+    for (r, id) in ranges {
+        spans.push(
+            Span::new(r.start, r.end)
+                .color(palette.accent_color())
+                .underline(palette.link_underline()),
+        );
+        links.push(Link::new(r, id).hover(LinkPaint::new().bg(palette.word_open_bg())));
     }
 
     let style = if serif {
@@ -371,8 +413,8 @@ pub fn render_cited_text<S: 'static>(
         .color(palette.fg())
         .themed_selectable(palette)
         .spans(spans)
-        .on_link(on_cite)
-        .on_link_secondary(on_cite_secondary);
+        .on_link(on_link)
+        .on_link_secondary(on_link_secondary);
 
     for link in links {
         el = el.link(link);
