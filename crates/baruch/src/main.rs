@@ -223,6 +223,21 @@ fn scene_word_study(s: &mut AppState) {
     }
 }
 
+fn scene_word_study_tab(s: &mut AppState) {
+    s.persist = false;
+    s.theme_override = Some(true);
+    let at = Ref {
+        book: 58, // Hebrews
+        chapter: 12,
+        verse: 1,
+    };
+    s.navigate_to(at, false);
+    s.new_tab(TabKind::WordStudy {
+        range: VerseRange::chapter(at.book, at.chapter),
+        follow: false,
+    });
+}
+
 fn scene_structure(s: &mut AppState) {
     s.persist = false;
     s.theme_override = Some(false);
@@ -331,6 +346,7 @@ fn main() {
             ("split-mhc", scene_split_mhc),
             ("search", scene_search),
             ("word-study", scene_word_study),
+            ("word-study-tab", scene_word_study_tab),
             ("word-lookup", scene_word_lookup),
             ("structure", scene_structure),
             ("structure-poetry", scene_structure_poetry),
@@ -414,6 +430,7 @@ mod headless_tests {
             ("split-mhc", scene_split_mhc),
             ("search", scene_search),
             ("word-study", scene_word_study),
+            ("word-study-tab", scene_word_study_tab),
             ("word-lookup", scene_word_lookup),
             ("structure", scene_structure),
             ("structure-poetry", scene_structure_poetry),

@@ -170,6 +170,26 @@ impl Palette {
         parse_hex(&self.foreground, if self.dark { 0.08 } else { 0.06 })
     }
 
+    /// Whisper-quiet alternating row tint for dense data tables.
+    pub fn subtle_row_bg(&self) -> Color {
+        parse_hex(&self.foreground, if self.dark { 0.03 } else { 0.025 })
+    }
+
+    /// Soft green badge fill for statistically distinctive metrics.
+    pub fn green_tint_bg(&self) -> Color {
+        parse_hex(&self.green, if self.dark { 0.14 } else { 0.12 })
+    }
+
+    /// Muted accent bar fill for inline frequency visualizations.
+    pub fn accent_bar_bg(&self) -> Color {
+        parse_hex(&self.accent, if self.dark { 0.32 } else { 0.24 })
+    }
+
+    /// Accent outline for an active/selected row.
+    pub fn word_open_border(&self) -> Color {
+        parse_hex(&self.accent, if self.dark { 0.45 } else { 0.40 })
+    }
+
     /// Barely-there text, such as continuous reading's chapter numbers.
     pub fn faint_color(&self) -> Color {
         parse_hex(&self.foreground, if self.dark { 0.48 } else { 0.42 })
