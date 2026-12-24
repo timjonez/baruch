@@ -2851,7 +2851,7 @@ pub fn word_group_label(g: WordGroup) -> &'static str {
 
 pub fn baseline_label(b: Baseline) -> &'static str {
     match b {
-        Baseline::Book => "Compare with book",
-        Baseline::Bible => "Compare with Bible",
+        Baseline::Book => "Book",
+        Baseline::Bible => "Bible",
     }
 }

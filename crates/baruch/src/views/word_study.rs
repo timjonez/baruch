@@ -202,26 +202,51 @@ pub fn render_word_study(
         );
     }
 
-    let baseline_btn = Button::new(state::baseline_label(ws.opts.baseline))
-        .variant(ButtonVariant::Neutral)
-        .control_size(ControlSize::Small)
-        .help("Switch the baseline corpus used to calculate distinctiveness")
-        .on_press(move |s: &mut AppState| {
-            s.update_word_study_opts(is_guest, |o| {
-                o.baseline = match o.baseline {
-                    Baseline::Book => Baseline::Bible,
-                    Baseline::Bible => Baseline::Book,
-                };
-            });
-        })
-        .build(kit);
+    let mut baseline_segment = row()
+        .padding(2.0)
+        .gap(2.0)
+        .radius(8.0)
+        .fill(palette.header_color())
+        .border(1.0, palette.border_color())
+        .center_y();
+    for baseline in [Baseline::Book, Baseline::Bible] {
+        let active = ws.opts.baseline == baseline;
+        let tip = match baseline {
+            Baseline::Book => "Compare distinctiveness against the rest of this book",
+            Baseline::Bible => "Compare distinctiveness against the whole Bible",
+        };
+        baseline_segment = baseline_segment.child(
+            Button::new(state::baseline_label(baseline))
+                .variant(if active {
+                    ButtonVariant::Contrast
+                } else {
+                    ButtonVariant::Ghost
+                })
+                .control_size(ControlSize::Small)
+                .help(tip)
+                .on_press(move |s: &mut AppState| {
+                    s.update_word_study_opts(is_guest, |o| o.baseline = baseline);
+                })
+                .build(kit),
+        );
+    }
+
+    let baseline_group = row()
+        .gap(6.0)
+        .center_y()
+        .child(
+            text("Compare")
+                .font(ui_text(s, 11.5, 600.0))
+                .color(palette.muted_color()),
+        )
+        .child(baseline_segment);
 
     let mode_cluster = row()
-        .gap(8.0)
+        .gap(12.0)
         .center_y()
         .flex_wrap()
         .child(group_segment)
-        .child(baseline_btn);
+        .child(baseline_group);
 
     let filters_cluster = row()
         .gap(4.0)
