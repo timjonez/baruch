@@ -6,11 +6,11 @@ use crate::nav::{self, Ref};
 use crate::rich_text;
 use crate::state::{AppState, SEARCH_DEBOUNCE, Tab};
 use crate::theme::Palette;
-use crate::views::{center_column, eyebrow, h_rule, toggle_button, ui_text};
+use crate::views::{center_column, eyebrow, h_rule, ui_text};
 use crate::workspace::TabKind;
 use baruch_db::{self as db, LibraryKind, MatchMode, SearchScope};
 use rune::{Cursor, El, ScrollSpec, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
+use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Kit, TextInput};
 
 pub fn render_search(
     s: &AppState,
@@ -146,9 +146,9 @@ pub fn render_search(
         )
         .child(mode_segment);
 
-    let match_case_btn = toggle_button("Match case", st.match_case, kit)
-        .help("Distinguish uppercase and lowercase letters")
-        .on_press(move |s: &mut AppState| {
+    let match_case_btn = Checkbox::new(st.match_case)
+        .label("Match case")
+        .on_toggle(move |s: &mut AppState| {
             let t = if is_guest {
                 s.current_tab_mut().guest.as_deref_mut().unwrap()
             } else {
@@ -159,12 +159,13 @@ pub fn render_search(
             s.run_search(is_guest);
             s.persist_config();
         })
-        .build(kit);
+        .build(kit)
+        .help("Distinguish uppercase and lowercase letters");
 
     let mode_row = row()
         .w_full()
         .center_y()
-        .gap(8.0)
+        .gap(12.0)
         .flex_wrap()
         .child(mode_group)
         .child(match_case_btn);
