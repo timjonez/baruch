@@ -163,7 +163,6 @@ pub fn render_search(
 
     let mode_row = row()
         .w_full()
-        .justify_between()
         .center_y()
         .gap(8.0)
         .flex_wrap()
