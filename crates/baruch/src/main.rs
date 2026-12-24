@@ -204,6 +204,12 @@ fn scene_search(s: &mut AppState) {
     s.open_search_with_query("light", true);
 }
 
+fn scene_search_tab(s: &mut AppState) {
+    s.persist = false;
+    s.theme_override = Some(true);
+    s.new_tab(TabKind::Search);
+}
+
 fn scene_word_study(s: &mut AppState) {
     s.persist = false;
     scene_light(s);
@@ -345,6 +351,7 @@ fn main() {
             ("continuous", scene_continuous),
             ("split-mhc", scene_split_mhc),
             ("search", scene_search),
+            ("search-tab", scene_search_tab),
             ("word-study", scene_word_study),
             ("word-study-tab", scene_word_study_tab),
             ("word-lookup", scene_word_lookup),
@@ -429,6 +436,7 @@ mod headless_tests {
             ("continuous", scene_continuous),
             ("split-mhc", scene_split_mhc),
             ("search", scene_search),
+            ("search-tab", scene_search_tab),
             ("word-study", scene_word_study),
             ("word-study-tab", scene_word_study_tab),
             ("word-lookup", scene_word_lookup),

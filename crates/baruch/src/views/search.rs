@@ -6,10 +6,10 @@ use crate::nav::{self, Ref};
 use crate::rich_text;
 use crate::state::{AppState, SEARCH_DEBOUNCE, Tab};
 use crate::theme::Palette;
-use crate::views::{center_column, h_rule, toggle_button, ui_text};
+use crate::views::{center_column, eyebrow, h_rule, toggle_button, ui_text};
 use crate::workspace::TabKind;
 use baruch_db::{self as db, LibraryKind, MatchMode, SearchScope};
-use rune::{El, ScrollSpec, Tx, col, row, text};
+use rune::{Cursor, El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
 
 pub fn render_search(
@@ -42,10 +42,18 @@ pub fn render_search(
         .build(kit)
         .key(format!("search-input-{}", tab.id));
 
-    let mut scope_row = row().w_full().gap(4.0).flex_wrap();
+    // Segmented scope selector (mutually exclusive)
+    let mut scope_segment = row()
+        .padding(2.0)
+        .gap(2.0)
+        .radius(8.0)
+        .fill(palette.header_color())
+        .border(1.0, palette.border_color())
+        .center_y()
+        .flex_wrap();
     for scope in SearchScope::ALL {
         let active = st.scope == scope;
-        scope_row = scope_row.child(
+        scope_segment = scope_segment.child(
             Button::new(scope.label())
                 .variant(if active {
                     ButtonVariant::Contrast
@@ -67,17 +75,32 @@ pub fn render_search(
         );
     }
 
-    let mut mode_row = row().w_full().gap(4.0).flex_wrap().center_y();
+    // Segmented match-mode selector (mutually exclusive)
+    let mut mode_segment = row()
+        .padding(2.0)
+        .gap(2.0)
+        .radius(8.0)
+        .fill(palette.header_color())
+        .border(1.0, palette.border_color())
+        .center_y()
+        .flex_wrap();
     for mode in MatchMode::ALL {
         let active = st.mode == mode;
-        mode_row = mode_row.child(
+        let tip = match mode {
+            MatchMode::Phrase => "Match the exact phrase in order",
+            MatchMode::AllWords => "Match verses containing every word",
+            MatchMode::AnyWord => "Match verses containing any of the words",
+            MatchMode::ExactWord => "Match whole words only (no prefix stems)",
+        };
+        mode_segment = mode_segment.child(
             Button::new(mode.label())
                 .variant(if active {
-                    ButtonVariant::Neutral
+                    ButtonVariant::Contrast
                 } else {
                     ButtonVariant::Ghost
                 })
                 .control_size(ControlSize::Small)
+                .help(tip)
                 .on_press(move |s: &mut AppState| {
                     let t = if is_guest {
                         s.current_tab_mut().guest.as_deref_mut().unwrap()
@@ -97,8 +120,35 @@ pub fn render_search(
                 .build(kit),
         );
     }
-    mode_row = mode_row.child(
-        toggle_button("Match case", st.match_case, kit).on_press(move |s: &mut AppState| {
+
+    let scope_row = row()
+        .w_full()
+        .gap(6.0)
+        .center_y()
+        .flex_wrap()
+        .child(
+            text("Scope")
+                .w(40.0)
+                .font(ui_text(s, 11.5, 600.0))
+                .color(palette.muted_color()),
+        )
+        .child(scope_segment);
+
+    let mode_group = row()
+        .gap(6.0)
+        .center_y()
+        .flex_wrap()
+        .child(
+            text("Match")
+                .w(40.0)
+                .font(ui_text(s, 11.5, 600.0))
+                .color(palette.muted_color()),
+        )
+        .child(mode_segment);
+
+    let match_case_btn = toggle_button("Match case", st.match_case, kit)
+        .help("Distinguish uppercase and lowercase letters")
+        .on_press(move |s: &mut AppState| {
             let t = if is_guest {
                 s.current_tab_mut().guest.as_deref_mut().unwrap()
             } else {
@@ -109,13 +159,22 @@ pub fn render_search(
             s.run_search(is_guest);
             s.persist_config();
         })
-        .build(kit),
-    );
+        .build(kit);
+
+    let mode_row = row()
+        .w_full()
+        .justify_between()
+        .center_y()
+        .gap(8.0)
+        .flex_wrap()
+        .child(mode_group)
+        .child(match_case_btn);
 
     let mut header = col()
         .w_full()
-        .padding(12.0)
-        .gap(8.0)
+        .px(16.0)
+        .py(12.0)
+        .gap(10.0)
         .child(query_input)
         .child(scope_row)
         .child(mode_row);
@@ -173,26 +232,29 @@ pub fn render_search(
         header = header.child(
             col()
                 .w_full()
-                .max_h(72.0)
+                .pt(2.0)
+                .max_h(76.0)
                 .scroll(ScrollSpec::default())
                 .child(chips),
         );
     }
 
     let max_w = (!is_guest).then(|| s.effective_column_width());
-    let mut results = col().w_full().padding(12.0).gap(4.0);
+    let mut results = col().w_full().px(8.0).py(10.0).gap(2.0);
 
     if let Some(go_ref) = st.goto_ref {
         let label = nav::format_ref(&s.books, go_ref);
         results = results.child(
             row()
                 .w_full()
-                .padding(10.0)
+                .px(12.0)
+                .py(10.0)
+                .mb(6.0)
                 .radius(8.0)
                 .justify_between()
                 .center_y()
-                .fill(palette.elevated_color())
-                .border(1.0, palette.accent_color())
+                .fill(palette.word_open_bg())
+                .border(1.0, palette.word_open_border())
                 .child(
                     text(format!("Go to {label}"))
                         .font(ui_text(s, 13.5, 600.0))
@@ -223,16 +285,61 @@ pub fn render_search(
 
     if let Some(code) = &st.strongs_code {
         let shown = st.strongs_hits.len();
-        let summary = if shown < st.strongs_total {
-            format!("Strong’s {code} — {shown} of {} verses", st.strongs_total)
+        let summary_row = if shown < st.strongs_total {
+            row()
+                .px(8.0)
+                .pb(6.0)
+                .gap(4.0)
+                .center_y()
+                .child(
+                    text(format!("Strong’s {code}"))
+                        .font(ui_text(s, 12.0, 600.0))
+                        .color(palette.accent_color()),
+                )
+                .child(
+                    text("·")
+                        .font(ui_text(s, 12.0, 400.0))
+                        .color(palette.dim_color()),
+                )
+                .child(
+                    text(format!("{shown}"))
+                        .font(ui_text(s, 12.0, 600.0))
+                        .color(palette.fg()),
+                )
+                .child(
+                    text(format!("of {} verses", st.strongs_total))
+                        .font(ui_text(s, 12.0, 400.0))
+                        .color(palette.muted_color()),
+                )
         } else {
-            format!("Strong’s {code} — {} verses", st.strongs_total)
+            row()
+                .px(8.0)
+                .pb(6.0)
+                .gap(4.0)
+                .center_y()
+                .child(
+                    text(format!("Strong’s {code}"))
+                        .font(ui_text(s, 12.0, 600.0))
+                        .color(palette.accent_color()),
+                )
+                .child(
+                    text("·")
+                        .font(ui_text(s, 12.0, 400.0))
+                        .color(palette.dim_color()),
+                )
+                .child(
+                    text(format!("{}", st.strongs_total))
+                        .font(ui_text(s, 12.0, 600.0))
+                        .color(palette.fg()),
+                )
+                .child(
+                    text("verses")
+                        .font(ui_text(s, 12.0, 400.0))
+                        .color(palette.muted_color()),
+                )
         };
-        results = results.child(
-            text(summary)
-            .font(ui_text(s, 12.0, 600.0))
-            .color(palette.muted_color()),
-        );
+        results = results.child(summary_row);
+
         let mut last_book = 0u8;
         for (idx, occ) in st.strongs_hits.iter().enumerate() {
             if occ.book != last_book {
@@ -244,11 +351,10 @@ pub fn render_search(
                     .map(|b| b.name.clone())
                     .unwrap_or_default();
                 results = results.child(
-                    text(bname)
-                        .pt(8.0)
-                        .pb(2.0)
-                        .font(ui_text(s, 12.0, 700.0))
-                        .color(palette.muted_color()),
+                    eyebrow(s, &bname, palette)
+                        .px(8.0)
+                        .pt(if idx == 0 { 2.0 } else { 12.0 })
+                        .pb(4.0),
                 );
             }
             let occ_highlight = HighlightQuery::forms(&occurrence_tokens(occ));
@@ -263,12 +369,13 @@ pub fn render_search(
                     .key(format!("strongs-hit-{idx}"))
                     .w_full()
                     .px(8.0)
-                    .py(7.0)
-                    .gap(10.0)
+                    .py(8.0)
+                    .gap(12.0)
                     .radius(6.0)
                     .items_start()
+                    .cursor(Cursor::Pointer)
                     .fill(if idx % 2 == 0 {
-                        palette.elevated_color()
+                        palette.subtle_row_bg()
                     } else {
                         palette.bg()
                     })
@@ -283,7 +390,7 @@ pub fn render_search(
                     })
                     .child(
                         text(format!("{}:{}", occ.chapter, occ.verse))
-                            .w(44.0)
+                            .w(46.0)
                             .font(ui_text(s, 12.5, 600.0))
                             .color(palette.accent_color()),
                     )
@@ -304,24 +411,47 @@ pub fn render_search(
             results = results.child(show_more(st.strongs_total - shown, is_guest, kit));
         }
     } else if st.hits.is_empty() {
-        let msg = if st.query.text.trim().is_empty() {
-            "Search by word or phrase, Strong’s code (H430), reference (John 3:16), or book/query (John/light)."
+        let trimmed = st.query.text.trim();
+        if trimmed.is_empty() {
+            results = results.child(render_search_tips(s, is_guest, palette, kit));
         } else {
-            "No results."
-        };
-        results = results.child(
-            text(msg)
-                .w_full()
-                .wrap()
-                .font(ui_text(s, 13.0, 400.0))
-                .color(palette.muted_color()),
-        );
+            results = results.child(
+                col()
+                    .w_full()
+                    .py(36.0)
+                    .px(16.0)
+                    .gap(6.0)
+                    .center()
+                    .child(
+                        text(format!("No results for “{trimmed}”"))
+                            .font(ui_text(s, 13.5, 600.0))
+                            .color(palette.fg()),
+                    )
+                    .child(
+                        text("Try switching match mode, turning off Match case, or broadening the scope.")
+                            .wrap()
+                            .font(ui_text(s, 12.5, 400.0))
+                            .color(palette.muted_color()),
+                    ),
+            );
+        }
     } else {
         results = results.child(
-            text(format!("{} of {} results", st.hits.len(), st.total))
-                .pb(4.0)
-                .font(ui_text(s, 12.0, 600.0))
-                .color(palette.muted_color()),
+            row()
+                .px(8.0)
+                .pb(6.0)
+                .gap(4.0)
+                .center_y()
+                .child(
+                    text(st.hits.len().to_string())
+                        .font(ui_text(s, 12.0, 600.0))
+                        .color(palette.fg()),
+                )
+                .child(
+                    text(format!("of {} results", st.total))
+                        .font(ui_text(s, 12.0, 400.0))
+                        .color(palette.muted_color()),
+                ),
         );
 
         let mut last_group = String::new();
@@ -350,11 +480,10 @@ pub fn render_search(
             if group != last_group {
                 last_group = group.clone();
                 results = results.child(
-                    text(group)
-                        .pt(if idx == 0 { 2.0 } else { 10.0 })
-                        .pb(2.0)
-                        .font(ui_text(s, 12.0, 700.0))
-                        .color(palette.muted_color()),
+                    eyebrow(s, &group, palette)
+                        .px(8.0)
+                        .pt(if idx == 0 { 2.0 } else { 12.0 })
+                        .pb(4.0),
                 );
             }
 
@@ -381,12 +510,13 @@ pub fn render_search(
                     .key(format!("search-hit-{}-{idx}", tab.id))
                     .w_full()
                     .px(8.0)
-                    .py(7.0)
-                    .gap(10.0)
+                    .py(8.0)
+                    .gap(12.0)
                     .radius(6.0)
                     .items_start()
+                    .cursor(Cursor::Pointer)
                     .fill(if idx % 2 == 0 {
-                        palette.elevated_color()
+                        palette.subtle_row_bg()
                     } else {
                         palette.bg()
                     })
@@ -403,7 +533,7 @@ pub fn render_search(
                     })
                     .child(
                         text(short_ref)
-                            .w(if st.scope == SearchScope::All { 88.0 } else { 48.0 })
+                            .w(if st.scope == SearchScope::All { 92.0 } else { 48.0 })
                             .font(ui_text(s, 12.5, 600.0))
                             .color(palette.accent_color())
                             .truncate(),
@@ -444,6 +574,81 @@ pub fn render_search(
                 .scroll(ScrollSpec::default())
                 .child(center_column(results, max_w)),
         )
+}
+
+fn render_search_tips(s: &AppState, is_guest: bool, palette: &Palette, kit: &Kit) -> El {
+    const TIPS: &[(&str, &str, &str)] = &[
+        ("Words & phrases", "living water", "Search exact phrases, all words, or any word"),
+        ("Strong’s numbers", "H430", "Find every verse tagged with a Hebrew or Greek root"),
+        ("Book filter", "John/light", "Limit results to one book using book/query"),
+        ("Proximity", "Holy NEAR/3 One", "Find words within N words of each other"),
+        ("Jump to verse", "John 3:16", "Open a Scripture reference directly"),
+    ];
+
+    let mut card = col()
+        .w_full()
+        .radius(10.0)
+        .fill(palette.header_color())
+        .border(1.0, palette.border_color());
+
+    for (idx, (label, example, desc)) in TIPS.iter().enumerate() {
+        if idx > 0 {
+            card = card.child(h_rule(palette));
+        }
+        let query = (*example).to_string();
+        let example_btn = Button::new(*example)
+            .variant(ButtonVariant::Neutral)
+            .control_size(ControlSize::Small)
+            .help(format!("Try searching for “{example}”"))
+            .on_press(move |s: &mut AppState| {
+                let t = if is_guest {
+                    s.current_tab_mut().guest.as_deref_mut().unwrap()
+                } else {
+                    s.current_tab_mut()
+                };
+                t.search.query = rune::TextEdit::new(&query);
+                t.search.book_chip = None;
+                s.run_search(is_guest);
+            })
+            .build(kit);
+
+        card = card.child(
+            row()
+                .w_full()
+                .px(14.0)
+                .py(10.0)
+                .gap(12.0)
+                .center_y()
+                .justify_between()
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(
+                            text((*label).to_owned())
+                                .font(ui_text(s, 13.0, 600.0))
+                                .color(palette.fg()),
+                        )
+                        .child(
+                            text((*desc).to_owned())
+                                .w_full()
+                                .wrap()
+                                .font(ui_text(s, 12.0, 400.0))
+                                .color(palette.muted_color()),
+                        ),
+                )
+                .child(example_btn),
+        );
+    }
+
+    col()
+        .w_full()
+        .px(8.0)
+        .pt(8.0)
+        .gap(8.0)
+        .child(eyebrow(s, "Search tips", palette))
+        .child(card)
 }
 
 fn show_more(remaining: usize, is_guest: bool, kit: &Kit) -> El {
