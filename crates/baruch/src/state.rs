@@ -90,6 +90,105 @@ pub const SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
 /// Windows narrower than this, in logical pixels, open "beside" views as tabs.
 pub const NARROW_WINDOW_PX: f32 = 720.0;
 
+/// Pointer travel in logical points before pressing a tab becomes a reorder drag.
+pub const TAB_DRAG_SLOP: f32 = 4.0;
+/// Gap between tabs in the header bar (logical points).
+pub const TAB_BAR_GAP: f32 = 4.0;
+
+/// Active pointer gesture on a header tab for drag-to-reorder.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TabDrag {
+    /// Tab index where the press began.
+    pub from: usize,
+    /// Target index where the dragged tab will land if dropped now.
+    pub to: usize,
+    /// Resting `[x, width]` of every tab when the press began.
+    pub rects: Vec<[f32; 2]>,
+    /// Clamped horizontal offset for the dragged tab, in logical points.
+    pub dx: f32,
+    /// True once pointer travel has crossed `TAB_DRAG_SLOP`.
+    pub active: bool,
+}
+
+impl TabDrag {
+    pub fn new(from: usize, rects: Vec<[f32; 2]>) -> Self {
+        Self {
+            from,
+            to: from,
+            rects,
+            dx: 0.0,
+            active: false,
+        }
+    }
+
+    /// Advance the gesture with horizontal pointer travel `raw_dx` since press.
+    /// Returns whether the rendered tab offsets changed.
+    pub fn update(&mut self, raw_dx: f32) -> bool {
+        if !raw_dx.is_finite() || self.rects.len() <= 1 || self.from >= self.rects.len() {
+            return false;
+        }
+        let was_active = self.active;
+        if !self.active {
+            if raw_dx.abs() < TAB_DRAG_SLOP {
+                return false;
+            }
+            self.active = true;
+        }
+        let n = self.rects.len();
+        let base_x = self.rects[0][0];
+        let from_x = self.rects[self.from][0];
+
+        // Compute the resting left edge of the dragged tab at every candidate slot `0..n`.
+        let mut slots = Vec::with_capacity(n);
+        let mut cursor = base_x;
+        slots.push(cursor);
+        for (i, &[_, w]) in self.rects.iter().enumerate() {
+            if i != self.from {
+                cursor += w + TAB_BAR_GAP;
+                slots.push(cursor);
+            }
+        }
+
+        let min_dx = slots[0] - from_x;
+        let max_dx = slots[n - 1] - from_x;
+        let clamped_dx = raw_dx.clamp(min_dx, max_dx);
+        let cur_x = from_x + clamped_dx;
+
+        let mut best = self.from;
+        let mut best_dist = f32::INFINITY;
+        for (k, &slot_x) in slots.iter().enumerate() {
+            let dist = (cur_x - slot_x).abs();
+            if dist < best_dist {
+                best_dist = dist;
+                best = k;
+            }
+        }
+
+        let changed = !was_active || self.dx != clamped_dx || self.to != best;
+        self.dx = clamped_dx;
+        self.to = best;
+        changed
+    }
+
+    /// Horizontal visual offset (in logical points) for tab `index` during the drag.
+    pub fn shift(&self, index: usize) -> f32 {
+        if !self.active || self.from >= self.rects.len() {
+            return 0.0;
+        }
+        if index == self.from {
+            return self.dx;
+        }
+        let drag_pitch = self.rects[self.from][1] + TAB_BAR_GAP;
+        if self.from < index && index <= self.to {
+            -drag_pitch
+        } else if self.to <= index && index < self.from {
+            drag_pitch
+        } else {
+            0.0
+        }
+    }
+}
+
 impl Default for SearchState {
     fn default() -> Self {
         Self {
@@ -510,6 +609,7 @@ pub struct AppState {
     pub drag_start_popover: [f32; 2],
     pub drag_start_popover_size: [f32; 2],
     pub drag_start_split: f32,
+    pub tab_drag: Option<TabDrag>,
     pub toast: Option<String>,
     pub bookmarks_cache: Vec<Bookmark>,
     pub notes_cache: Vec<Note>,
@@ -597,6 +697,7 @@ impl AppState {
             drag_start_popover: [0.0, 0.0],
             drag_start_popover_size: [0.0, 0.0],
             drag_start_split: 0.56,
+            tab_drag: None,
             toast: None,
             bookmarks_cache: Vec::new(),
             notes_cache: Vec::new(),
@@ -1292,6 +1393,7 @@ impl AppState {
     }
 
     pub fn new_tab(&mut self, kind: TabKind) {
+        self.tab_drag = None;
         let id = self.next_tab_id;
         self.next_tab_id += 1;
         track_view(&kind, "tab");
@@ -1306,6 +1408,7 @@ impl AppState {
     }
 
     pub fn open_in_current_or_new_tab(&mut self, kind: TabKind) {
+        self.tab_drag = None;
         if self.current_tab().kind.is_blank() {
             let id = self.current_tab().id;
             track_view(&kind, "tab");
@@ -1323,6 +1426,7 @@ impl AppState {
     }
 
     pub fn close_tab(&mut self, idx: usize) {
+        self.tab_drag = None;
         if self.tabs.len() <= 1 {
             // Reset last tab to Blank launcher
             let id = self.tabs[0].id;
@@ -1338,12 +1442,87 @@ impl AppState {
         self.ensure_active_loaded();
     }
 
+    pub fn close_tab_by_id(&mut self, id: u64) {
+        if let Some(idx) = self.tabs.iter().position(|t| t.id == id) {
+            self.close_tab(idx);
+        }
+    }
+
     pub fn switch_tab(&mut self, idx: usize) {
         if idx < self.tabs.len() {
             self.active_tab = idx;
             self.overlay = Overlay::None;
             self.ensure_active_loaded();
         }
+    }
+
+    pub fn switch_tab_by_id(&mut self, id: u64) {
+        if let Some(idx) = self.tabs.iter().position(|t| t.id == id) {
+            self.switch_tab(idx);
+        }
+    }
+
+    /// Move the tab at `from` to `to`, preserving which tab is active.
+    pub fn reorder_tab(&mut self, from: usize, to: usize) {
+        if from >= self.tabs.len() || to >= self.tabs.len() || from == to {
+            return;
+        }
+        let active_id = self.tabs.get(self.active_tab).map(|t| t.id);
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        if let Some(id) = active_id {
+            if let Some(pos) = self.tabs.iter().position(|t| t.id == id) {
+                self.active_tab = pos;
+            }
+        }
+    }
+
+    /// Start a pointer press on tab `idx`, selecting it right away so a drag
+    /// carries the active tab. Returns whether visible state changed.
+    pub fn begin_tab_drag(&mut self, idx: usize, mut rects: Vec<[f32; 2]>, fallback_w: f32) -> bool {
+        if idx >= self.tabs.len() {
+            return false;
+        }
+        let needs_rebuild = self.active_tab != idx || !matches!(self.overlay, Overlay::None);
+        if needs_rebuild {
+            self.switch_tab(idx);
+        }
+        if self.tabs.len() <= 1 {
+            self.tab_drag = None;
+            return needs_rebuild;
+        }
+        if rects.len() != self.tabs.len() || rects.iter().any(|r| r[1] <= 0.0) {
+            let w = fallback_w.max(40.0);
+            rects = (0..self.tabs.len())
+                .map(|i| [i as f32 * (w + TAB_BAR_GAP), w])
+                .collect();
+        }
+        self.tab_drag = Some(TabDrag::new(idx, rects));
+        needs_rebuild
+    }
+
+    /// Update an in-flight tab drag with horizontal travel `dx`. Returns whether
+    /// any rendered tab offset changed.
+    pub fn update_tab_drag(&mut self, dx: f32) -> bool {
+        let Some(td) = &mut self.tab_drag else {
+            return false;
+        };
+        td.update(dx)
+    }
+
+    /// Complete or cancel an in-flight tab drag. Returns whether an active drag
+    /// ended (so the view should animate tabs settling into place).
+    pub fn finish_tab_drag(&mut self, cancelled: bool) -> bool {
+        let Some(td) = self.tab_drag.take() else {
+            return false;
+        };
+        if !td.active {
+            return false;
+        }
+        if !cancelled && td.from != td.to {
+            self.reorder_tab(td.from, td.to);
+        }
+        true
     }
 
     /// Too narrow for two panes side by side; "beside" opens a tab instead.
