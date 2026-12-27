@@ -60,6 +60,9 @@ pub struct StudyCache {
     pub at: Option<Ref>,
     pub title: String,
     pub sections: Vec<(u8, String, String)>, // (verse, heading, body)
+    /// Saved vertical scroll offset for the loaded chapter so remounting the pane
+    /// (switching tabs, toggling follow, moving to a tab) restores the reader's place.
+    pub scroll_y: Rc<Cell<f32>>,
 }
 
 #[derive(Clone)]
@@ -2943,6 +2946,7 @@ fn load_single_tab(
                         nav::format_chapter(books, at.book, at.chapter)
                     ),
                     sections,
+                    scroll_y: Rc::new(Cell::new(0.0)),
                 };
             }
         }
@@ -2973,6 +2977,7 @@ fn load_single_tab(
                         nav::format_chapter(books, at.book, at.chapter)
                     ),
                     sections,
+                    scroll_y: Rc::new(Cell::new(0.0)),
                 };
             }
         }

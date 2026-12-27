@@ -4,7 +4,7 @@
 use crate::icons;
 use crate::nav::{self, Ref};
 use crate::rich_text;
-use crate::state::{AppState, Tab};
+use crate::state::{AppState, StudyCache, Tab};
 use crate::theme::Palette;
 use crate::views::{guest_actions, h_rule, overlays, pane_bar_h, passage, ui_text};
 use crate::workspace::TabKind;
@@ -23,8 +23,7 @@ pub fn render_mhc(
     render_commentary_sections(
         s,
         tab,
-        &tab.mhc.title,
-        &tab.mhc.sections,
+        &tab.mhc,
         at,
         follow,
         is_guest,
@@ -48,8 +47,7 @@ pub fn render_tsk(
     render_commentary_sections(
         s,
         tab,
-        &tab.tsk.title,
-        &tab.tsk.sections,
+        &tab.tsk,
         at,
         follow,
         is_guest,
@@ -65,8 +63,7 @@ pub fn render_tsk(
 fn render_commentary_sections(
     s: &AppState,
     tab: &Tab,
-    title: &str,
-    sections: &[(u8, String, String)],
+    cache: &StudyCache,
     at: Ref,
     follow: bool,
     is_guest: bool,
@@ -76,6 +73,8 @@ fn render_commentary_sections(
     palette: &Palette,
     kit: &Kit,
 ) -> El {
+    let title = &cache.title;
+    let sections = &cache.sections;
     let col_w = s.effective_column_width();
     let mut inner = col()
         .w_full()
@@ -151,12 +150,26 @@ fn render_commentary_sections(
         content_row = content_row.child(inner);
     }
 
+    let scroll_key = format!("{prefix}-scroll-{}-{}-{}", tab.id, at.book, at.chapter);
+    let scroll_y_track = cache.scroll_y.clone();
+    let scroll_y_restore = cache.scroll_y.clone();
+    let restore_key = scroll_key.clone();
     let scroll_area = col()
-        .key(format!("{prefix}-scroll-{}", tab.id))
+        .key(scroll_key)
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .scroll(rune::ScrollSpec::default())
+        .on_scroll_offset(move |pos| {
+            scroll_y_track.set(pos.offset[1]);
+        })
+        .on_mount(move |_: &mut AppState, tx: &mut Tx| {
+            tx.live_only();
+            let y = scroll_y_restore.get();
+            if y > 0.0 {
+                tx.scroll_to_y(restore_key.clone(), y);
+            }
+        })
         .child(content_row);
 
     if follow {
