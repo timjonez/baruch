@@ -4,9 +4,12 @@
 use crate::icons;
 use crate::nav::{self, Ref};
 use crate::rich_text;
-use crate::state::{AppState, Tab};
+use crate::state::{AppState, StudyCache, Tab};
 use crate::theme::Palette;
-use crate::views::{guest_actions, h_rule, overlays, pane_bar_h, passage, ui_text};
+use crate::views::{
+    guest_actions, h_rule, overlays, pane_bar_h, passage, preserve_scroll, preserve_scroll_for,
+    ui_text,
+};
 use crate::workspace::TabKind;
 use rune::{El, Key, KeyEvent, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, TextArea};
@@ -23,8 +26,7 @@ pub fn render_mhc(
     render_commentary_sections(
         s,
         tab,
-        &tab.mhc.title,
-        &tab.mhc.sections,
+        &tab.mhc,
         at,
         follow,
         is_guest,
@@ -48,8 +50,7 @@ pub fn render_tsk(
     render_commentary_sections(
         s,
         tab,
-        &tab.tsk.title,
-        &tab.tsk.sections,
+        &tab.tsk,
         at,
         follow,
         is_guest,
@@ -65,17 +66,18 @@ pub fn render_tsk(
 fn render_commentary_sections(
     s: &AppState,
     tab: &Tab,
-    title: &str,
-    sections: &[(u8, String, String)],
+    cache: &StudyCache,
     at: Ref,
     follow: bool,
     is_guest: bool,
-    prefix: &str,
+    prefix: &'static str,
     label: &str,
     empty_msg: &str,
     palette: &Palette,
     kit: &Kit,
 ) -> El {
+    let title = &cache.title;
+    let sections = &cache.sections;
     let col_w = s.effective_column_width();
     let mut inner = col()
         .w_full()
@@ -151,13 +153,19 @@ fn render_commentary_sections(
         content_row = content_row.child(inner);
     }
 
-    let scroll_area = col()
-        .key(format!("{prefix}-scroll-{}", tab.id))
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(rune::ScrollSpec::default())
-        .child(content_row);
+    let prefix: &'static str = prefix;
+    let scroll_key = format!("{prefix}-scroll-{}-{}-{}", tab.id, at.book, at.chapter);
+    let scroll_area = preserve_scroll(
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec::default())
+            .child(content_row),
+        tab,
+        prefix,
+        scroll_key,
+    );
 
     if follow {
         return scroll_area;
@@ -389,11 +397,16 @@ pub fn render_note_editor(
         note_row = note_row.child(inner);
     }
 
-    col()
-        .key(format!("note-pane-{}", tab.id))
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(rune::ScrollSpec::default())
-        .child(note_row)
+    preserve_scroll_for(
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec::default())
+            .child(note_row),
+        tab,
+        "note",
+        format!("note-pane-{}", tab.id),
+        format!("{}-{}-{}", at.book, at.chapter, at.verse),
+    )
 }

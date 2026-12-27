@@ -25,6 +25,45 @@ pub fn h_rule(palette: &Palette) -> El {
     el().w_full().h(1.0).fill(palette.border_color())
 }
 
+/// Keys `el` with `key` and remembers its vertical scroll offset in `tab` under `slot`.
+/// Remounting with the same `key` restores the saved offset; a different `key` opens at the top.
+pub fn preserve_scroll(el: El, tab: &Tab, slot: &'static str, key: impl Into<String>) -> El {
+    let key = key.into();
+    preserve_scroll_for(el, tab, slot, key.clone(), key)
+}
+
+/// Like [`preserve_scroll`], when the element key stays fixed (e.g. `"bookmarks-view"`)
+/// while `content_key` identifies which content the saved offset belongs to.
+pub fn preserve_scroll_for(
+    el: El,
+    tab: &Tab,
+    slot: &'static str,
+    key: impl Into<String>,
+    content_key: impl Into<String>,
+) -> El {
+    let key = key.into();
+    let content_key = content_key.into();
+    let track_map = tab.scroll_offsets.clone();
+    let track_content = content_key.clone();
+    let restore_map = tab.scroll_offsets.clone();
+    let restore_key = key.clone();
+    let restore_content = content_key;
+    el.key(key)
+        .on_scroll_offset(move |pos| {
+            track_map
+                .borrow_mut()
+                .insert(slot, (track_content.clone(), pos.offset[1]));
+        })
+        .on_mount(move |_: &mut AppState, tx: &mut Tx| {
+            tx.live_only();
+            if let Some((saved_content, y)) = restore_map.borrow().get(slot) {
+                if saved_content == &restore_content && *y > 0.0 {
+                    tx.scroll_to_y(restore_key.clone(), *y);
+                }
+            }
+        })
+}
+
 /// Caps `content` at `max_w` and centers it in the available width; `None` leaves it
 /// edge-to-edge. Tool views use this so a full tab keeps the reading column's measure.
 pub fn center_column(content: El, max_w: Option<f32>) -> El {

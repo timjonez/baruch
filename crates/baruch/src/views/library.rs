@@ -6,7 +6,10 @@ use crate::icons;
 use crate::rich_text;
 use crate::state::{AppState, Tab};
 use crate::theme::Palette;
-use crate::views::{guest_actions, h_rule, overlays, pane_bar_h, passage, ui_text, v_rule};
+use crate::views::{
+    guest_actions, h_rule, overlays, pane_bar_h, passage, preserve_scroll, preserve_scroll_for,
+    ui_text, v_rule,
+};
 use baruch_db as db;
 use rune::{El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextInput};
@@ -89,13 +92,19 @@ pub fn render_library(
         .build(kit)
         .key(format!("lib-filter-{}", tab.id));
 
-    let mut hit_list = col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .gap(2.0)
-        .padding(8.0)
-        .scroll(ScrollSpec::default());
+    let mut hit_list = preserve_scroll_for(
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .gap(2.0)
+            .padding(8.0)
+            .scroll(ScrollSpec::default()),
+        tab,
+        "lib-hits",
+        format!("lib-hits-{}", tab.id),
+        lib.module.clone(),
+    );
 
     let cur_mod = lib.module.clone();
     for (idx, hit) in lib.hits.iter().enumerate() {
@@ -229,19 +238,23 @@ pub fn render_library(
             lib_row = lib_row.child(inner);
         }
 
-        col()
-            .key(format!(
+        preserve_scroll(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .min_h(0.0)
+                .h_full()
+                .scroll(ScrollSpec::default())
+                .child(lib_row),
+            tab,
+            "lib-article",
+            format!(
                 "lib-article-{}-{}-{}",
                 tab.id,
                 lib.module,
                 lib.entry_index.unwrap_or(0)
-            ))
-            .grow(1.0)
-            .min_w(0.0)
-            .min_h(0.0)
-            .h_full()
-            .scroll(ScrollSpec::default())
-            .child(lib_row)
+            ),
+        )
     } else {
         col()
             .key(format!(

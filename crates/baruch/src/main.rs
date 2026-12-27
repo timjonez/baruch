@@ -1165,6 +1165,205 @@ mod headless_tests {
     }
 
     #[test]
+    fn split_mhc_keeps_scroll_position_across_tab_switches() {
+        let mut rt = make_runtime();
+        rt.state.persist = false;
+        let at = rt.state.active_ref();
+        rt.state.open_beside(TabKind::Mhc { at, follow: true });
+        let mut rt = Runtime::new(rt.state, views::view, (1220.0, 820.0), Env::new(false, 1.0));
+        let settle = |rt: &mut Runtime<AppState>| {
+            for _ in 0..4 {
+                rt.frame(1.0 / 60.0);
+            }
+        };
+        settle(&mut rt);
+
+        let guest_id = rt.state.current_tab().guest.as_ref().expect("MHC guest").id;
+        let scroll_key = format!("mhc-scroll-{guest_id}-{}-{}", at.book, at.chapter);
+        let first_sec_key = format!("mhc-sec-{guest_id}-0");
+        let sec_dy = |rt: &Runtime<AppState>, key: &str| {
+            rt.presented(&first_sec_key).expect("first MHC section").0[1]
+                - rt.presented(key).expect("MHC scroll viewport").0[1]
+        };
+
+        let top_dy = sec_dy(&rt, &scroll_key);
+        let key = scroll_key.clone();
+        rt.update(move |_, tx| tx.scroll_to_y(&key, 320.0));
+        settle(&mut rt);
+        let scrolled_dy = sec_dy(&rt, &scroll_key);
+        assert!(
+            top_dy - scrolled_dy > 250.0,
+            "expected MHC to scroll down: top={top_dy}, scrolled={scrolled_dy}"
+        );
+
+        // Switch away to another tab and back.
+        rt.update(|s, _| s.new_tab(TabKind::Blank));
+        settle(&mut rt);
+        rt.update(|s, _| s.switch_tab(0));
+        settle(&mut rt);
+        let after_switch = sec_dy(&rt, &scroll_key);
+        assert!(
+            (after_switch - scrolled_dy).abs() < 2.0,
+            "tab switch reset MHC scroll: got {after_switch}, expected {scrolled_dy}"
+        );
+
+        // Closing the other tab returns to the same scroll position too.
+        rt.update(|s, _| s.switch_tab(1));
+        settle(&mut rt);
+        rt.update(|s, _| s.close_tab(1));
+        settle(&mut rt);
+        let after_close = sec_dy(&rt, &scroll_key);
+        assert!(
+            (after_close - scrolled_dy).abs() < 2.0,
+            "tab close reset MHC scroll: got {after_close}, expected {scrolled_dy}"
+        );
+
+        // Toggling Follow remounts the scroll container under its nav bar and keeps place.
+        rt.update(|s, _| s.toggle_follow(true));
+        settle(&mut rt);
+        let after_unfollow = sec_dy(&rt, &scroll_key);
+        assert!(
+            (after_unfollow - scrolled_dy).abs() < 2.0,
+            "toggling follow reset MHC scroll: got {after_unfollow}, expected {scrolled_dy}"
+        );
+
+        // Navigating MHC to a different chapter starts at the top of the new chapter.
+        let next = Ref {
+            book: at.book,
+            chapter: at.chapter + 1,
+            verse: 1,
+        };
+        rt.update(move |s, _| s.navigate_pane(true, next, false));
+        settle(&mut rt);
+        let next_scroll_key = format!("mhc-scroll-{guest_id}-{}-{}", next.book, next.chapter);
+        let next_dy = sec_dy(&rt, &next_scroll_key);
+        assert!(
+            (next_dy - top_dy).abs() < 2.0,
+            "changing MHC chapter should start at top: got {next_dy}, expected ~{top_dy}"
+        );
+    }
+
+    #[test]
+    fn other_panes_keep_scroll_position_across_tab_switches() {
+        let mut rt = make_runtime();
+        rt.state.persist = false;
+        rt.state.current_tab_mut().verse_jump = None;
+        let settle = |rt: &mut Runtime<AppState>| {
+            for _ in 0..4 {
+                rt.frame(1.0 / 60.0);
+            }
+        };
+        settle(&mut rt);
+
+        // 1. Single-chapter passage keeps scroll across tab switches, and resets on chapter step.
+        let tab_id = rt.state.current_tab().id;
+        let passage_key = format!("passage-scroll-{tab_id}");
+        let col_key = format!("passage-col-{tab_id}");
+        let dy = |rt: &Runtime<AppState>, child: &str, view: &str| {
+            rt.presented(child).expect(child).0[1] - rt.presented(view).expect(view).0[1]
+        };
+        let top_p = dy(&rt, &col_key, &passage_key);
+        let k = passage_key.clone();
+        rt.update(move |_, tx| tx.scroll_to_y(&k, 260.0));
+        settle(&mut rt);
+        let scrolled_p = dy(&rt, &col_key, &passage_key);
+        assert!(top_p - scrolled_p > 200.0, "passage scrolled: {top_p} -> {scrolled_p}");
+
+        rt.update(|s, _| s.new_tab(TabKind::Blank));
+        settle(&mut rt);
+        rt.update(|s, _| s.switch_tab(0));
+        settle(&mut rt);
+        let after_p = dy(&rt, &col_key, &passage_key);
+        assert!(
+            (after_p - scrolled_p).abs() < 2.0,
+            "single-chapter passage reset on tab switch: {after_p} vs {scrolled_p}"
+        );
+
+        // 2. Search results (opened in a split pane) keep scroll across tab switches.
+        rt.update(|s, _| s.open_search_with_query("light", true));
+        settle(&mut rt);
+        let search_id = rt.state.current_tab().guest.as_ref().expect("search guest").id;
+        let search_key = format!("search-results-{search_id}");
+        let k = search_key.clone();
+        rt.update(move |_, tx| tx.scroll_to_y(&k, 240.0));
+        settle(&mut rt);
+        let saved_search = rt
+            .state
+            .current_tab()
+            .guest
+            .as_ref()
+            .unwrap()
+            .scroll_offsets
+            .borrow()
+            .get("search-results")
+            .map(|(_, y)| *y)
+            .unwrap_or(0.0);
+        assert!(saved_search > 200.0, "search scrolled to {saved_search}");
+
+        rt.update(|s, _| s.switch_tab(1));
+        settle(&mut rt);
+        rt.update(|s, _| s.switch_tab(0));
+        settle(&mut rt);
+        let after_search = rt
+            .state
+            .current_tab()
+            .guest
+            .as_ref()
+            .unwrap()
+            .scroll_offsets
+            .borrow()
+            .get("search-results")
+            .map(|(_, y)| *y)
+            .unwrap_or(0.0);
+        assert!(
+            (after_search - saved_search).abs() < 2.0,
+            "search results reset on tab switch: {after_search} vs {saved_search}"
+        );
+
+        // 3. Passage Structure in a split pane keeps scroll across tab switches.
+        let at = rt.state.active_ref();
+        rt.update(move |s, _| s.open_beside(TabKind::Structure { at }));
+        settle(&mut rt);
+        let st_id = rt.state.current_tab().guest.as_ref().expect("structure guest").id;
+        let st_key = format!("st-scroll-{st_id}-{}-{}", at.book, at.chapter);
+        let k = st_key.clone();
+        rt.update(move |_, tx| tx.scroll_to_y(&k, 220.0));
+        settle(&mut rt);
+        let saved_st = rt
+            .state
+            .current_tab()
+            .guest
+            .as_ref()
+            .unwrap()
+            .scroll_offsets
+            .borrow()
+            .get("structure")
+            .map(|(_, y)| *y)
+            .unwrap_or(0.0);
+        assert!(saved_st > 150.0, "structure scrolled to {saved_st}");
+
+        rt.update(|s, _| s.switch_tab(1));
+        settle(&mut rt);
+        rt.update(|s, _| s.switch_tab(0));
+        settle(&mut rt);
+        let after_st = rt
+            .state
+            .current_tab()
+            .guest
+            .as_ref()
+            .unwrap()
+            .scroll_offsets
+            .borrow()
+            .get("structure")
+            .map(|(_, y)| *y)
+            .unwrap_or(0.0);
+        assert!(
+            (after_st - saved_st).abs() < 2.0,
+            "structure split reset on tab switch: {after_st} vs {saved_st}"
+        );
+    }
+
+    #[test]
     fn narrow_window_opens_beside_views_as_tabs() {
         let rt = make_runtime();
         let mut rt = Runtime::new(rt.state, views::view, (600.0, 820.0), Env::new(false, 1.0));

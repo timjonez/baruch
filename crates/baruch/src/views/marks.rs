@@ -6,7 +6,7 @@ use crate::rich_text;
 use crate::state::{AppState, RefPart, Tab};
 use crate::theme::Palette;
 use crate::user_db;
-use crate::views::{h_rule, passage, ui_text};
+use crate::views::{h_rule, passage, preserve_scroll, ui_text};
 use crate::workspace::TabKind;
 use rune::{El, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Field, IconButton, IconButtonVariant, Kit};
@@ -154,13 +154,17 @@ pub fn render_bookmarks(
         }
     }
 
-    col()
-        .key("bookmarks-view")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(rune::ScrollSpec::default())
-        .child(row().w_full().justify_center().child(inner))
+    preserve_scroll(
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec::default())
+            .child(row().w_full().justify_center().child(inner)),
+        tab,
+        "bookmarks",
+        "bookmarks-view",
+    )
 }
 
 /// Lines of note text shown per row in the Notes list; the full note opens on click.
@@ -251,13 +255,17 @@ pub fn render_notes(s: &AppState, tab: &Tab, is_guest: bool, palette: &Palette, 
         }
     }
 
-    col()
-        .key("notes-view")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(rune::ScrollSpec::default())
-        .child(row().w_full().justify_center().child(inner))
+    preserve_scroll(
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec::default())
+            .child(row().w_full().justify_center().child(inner)),
+        tab,
+        "notes",
+        "notes-view",
+    )
 }
 
 #[cfg(test)]
