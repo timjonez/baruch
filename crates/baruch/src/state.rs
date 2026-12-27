@@ -18,7 +18,7 @@ use baruch_db::{
 };
 use rune::{TextEdit, Tx};
 use rusqlite::Connection;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
@@ -60,9 +60,6 @@ pub struct StudyCache {
     pub at: Option<Ref>,
     pub title: String,
     pub sections: Vec<(u8, String, String)>, // (verse, heading, body)
-    /// Saved vertical scroll offset for the loaded chapter so remounting the pane
-    /// (switching tabs, toggling follow, moving to a tab) restores the reader's place.
-    pub scroll_y: Rc<Cell<f32>>,
 }
 
 #[derive(Clone)]
@@ -358,6 +355,9 @@ pub struct Tab {
     pub highlight_ranges: Vec<(i32, i32)>,
     /// Reference chosen in a blank tab's Read pickers, waiting for the Open button.
     pub launch_ref: Option<Ref>,
+    /// Last vertical scroll offset per scrollable slot (`slot -> (content_key, y)`), so
+    /// remounting a pane (switching tabs, toggling splits, moving a pane) restores place.
+    pub scroll_offsets: Rc<RefCell<HashMap<&'static str, (String, f32)>>>,
 }
 
 impl Tab {
@@ -392,6 +392,7 @@ impl Tab {
             mark_ref: None,
             highlight_ranges: Vec::new(),
             launch_ref: None,
+            scroll_offsets: Rc::new(RefCell::new(HashMap::new())),
         }
     }
 
@@ -2946,7 +2947,6 @@ fn load_single_tab(
                         nav::format_chapter(books, at.book, at.chapter)
                     ),
                     sections,
-                    scroll_y: Rc::new(Cell::new(0.0)),
                 };
             }
         }
@@ -2977,7 +2977,6 @@ fn load_single_tab(
                         nav::format_chapter(books, at.book, at.chapter)
                     ),
                     sections,
-                    scroll_y: Rc::new(Cell::new(0.0)),
                 };
             }
         }

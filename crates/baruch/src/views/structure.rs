@@ -9,7 +9,8 @@ use crate::structure::{Mode, Relation};
 use crate::structure_state::{line_key, StructureState};
 use crate::theme::Palette;
 use crate::views::{
-    center_column, eyebrow, guest_actions, h_rule, pane_bar_h, passage, toggle_button, ui_text,
+    center_column, eyebrow, guest_actions, h_rule, pane_bar_h, passage, preserve_scroll,
+    toggle_button, ui_text,
 };
 use rune::{col, el, row, text, El, KeyEvent, Span, Tx};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
@@ -40,16 +41,20 @@ pub fn render_structure(
 
     let column = col().w_full().px(20.0).py(18.0).gap(12.0).child(body);
 
-    let scroll = col()
-        .key(format!("st-scroll-{}", tab.id))
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(rune::ScrollSpec::default())
-        .child(center_column(
-            column,
-            Some(s.effective_column_width() + 80.0),
-        ));
+    let scroll = preserve_scroll(
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec::default())
+            .child(center_column(
+                column,
+                Some(s.effective_column_width() + 80.0),
+            )),
+        tab,
+        "structure",
+        format!("st-scroll-{}-{}-{}", tab.id, at.book, at.chapter),
+    );
 
     col()
         .key(format!("st-pane-{}", tab.id))

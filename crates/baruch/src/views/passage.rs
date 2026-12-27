@@ -221,6 +221,31 @@ pub fn render_passage(
         scroll_area = scroll_area.on_mount(move |s: &mut AppState, tx: &mut Tx| {
             restore_reel_spot(s, is_guest, tab_id, tx);
         });
+    } else {
+        let content_key = format!("{}-{}", at.book, at.chapter);
+        let track_map = tab.scroll_offsets.clone();
+        let track_content = content_key.clone();
+        let restore_key = scroll_key.clone();
+        scroll_area = scroll_area
+            .on_scroll_offset(move |pos| {
+                track_map
+                    .borrow_mut()
+                    .insert("passage", (track_content.clone(), pos.offset[1]));
+            })
+            .on_mount(move |s: &mut AppState, tx: &mut Tx| {
+                tx.live_only();
+                let Some(pane) = s.pane_mut(is_guest).filter(|p| p.id == tab_id) else {
+                    return;
+                };
+                if pane.verse_jump.is_some() {
+                    return;
+                }
+                if let Some((saved_content, y)) = pane.scroll_offsets.borrow().get("passage") {
+                    if saved_content == &content_key && *y > 0.0 {
+                        tx.scroll_to_y(restore_key.clone(), *y);
+                    }
+                }
+            });
     }
     let scroll_area = scroll_area
         .on_layout_tx(move |s: &mut AppState, rect: [f32; 4], tx: &mut Tx| {

@@ -6,7 +6,10 @@ use crate::nav::{self, Ref};
 use crate::rich_text;
 use crate::state::{AppState, StudyCache, Tab};
 use crate::theme::Palette;
-use crate::views::{guest_actions, h_rule, overlays, pane_bar_h, passage, ui_text};
+use crate::views::{
+    guest_actions, h_rule, overlays, pane_bar_h, passage, preserve_scroll, preserve_scroll_for,
+    ui_text,
+};
 use crate::workspace::TabKind;
 use rune::{El, Key, KeyEvent, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, TextArea};
@@ -67,7 +70,7 @@ fn render_commentary_sections(
     at: Ref,
     follow: bool,
     is_guest: bool,
-    prefix: &str,
+    prefix: &'static str,
     label: &str,
     empty_msg: &str,
     palette: &Palette,
@@ -150,27 +153,19 @@ fn render_commentary_sections(
         content_row = content_row.child(inner);
     }
 
+    let prefix: &'static str = prefix;
     let scroll_key = format!("{prefix}-scroll-{}-{}-{}", tab.id, at.book, at.chapter);
-    let scroll_y_track = cache.scroll_y.clone();
-    let scroll_y_restore = cache.scroll_y.clone();
-    let restore_key = scroll_key.clone();
-    let scroll_area = col()
-        .key(scroll_key)
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(rune::ScrollSpec::default())
-        .on_scroll_offset(move |pos| {
-            scroll_y_track.set(pos.offset[1]);
-        })
-        .on_mount(move |_: &mut AppState, tx: &mut Tx| {
-            tx.live_only();
-            let y = scroll_y_restore.get();
-            if y > 0.0 {
-                tx.scroll_to_y(restore_key.clone(), y);
-            }
-        })
-        .child(content_row);
+    let scroll_area = preserve_scroll(
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec::default())
+            .child(content_row),
+        tab,
+        prefix,
+        scroll_key,
+    );
 
     if follow {
         return scroll_area;
@@ -402,11 +397,16 @@ pub fn render_note_editor(
         note_row = note_row.child(inner);
     }
 
-    col()
-        .key(format!("note-pane-{}", tab.id))
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(rune::ScrollSpec::default())
-        .child(note_row)
+    preserve_scroll_for(
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec::default())
+            .child(note_row),
+        tab,
+        "note",
+        format!("note-pane-{}", tab.id),
+        format!("{}-{}-{}", at.book, at.chapter, at.verse),
+    )
 }

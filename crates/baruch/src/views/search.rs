@@ -6,7 +6,7 @@ use crate::nav::{self, Ref};
 use crate::rich_text;
 use crate::state::{AppState, SEARCH_DEBOUNCE, Tab};
 use crate::theme::Palette;
-use crate::views::{center_column, eyebrow, h_rule, ui_text};
+use crate::views::{center_column, eyebrow, h_rule, preserve_scroll, ui_text};
 use crate::workspace::TabKind;
 use baruch_db::{self as db, LibraryKind, MatchMode, SearchScope};
 use rune::{Cursor, El, ScrollSpec, Tx, col, row, text};
@@ -238,14 +238,17 @@ pub fn render_search(
                     .build(kit),
             );
         }
-        header = header.child(
+        header = header.child(preserve_scroll(
             col()
                 .w_full()
                 .pt(2.0)
                 .max_h(76.0)
                 .scroll(ScrollSpec::default())
                 .child(chips),
-        );
+            tab,
+            "search-chips",
+            format!("search-chips-{}", tab.id),
+        ));
     }
 
     let max_w = (!is_guest).then(|| s.effective_column_width());
@@ -574,15 +577,17 @@ pub fn render_search(
         .min_h(0.0)
         .child(center_column(header, max_w))
         .child(h_rule(palette))
-        .child(
+        .child(preserve_scroll(
             col()
-                .key(format!("search-results-{}", tab.id))
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
                 .child(center_column(results, max_w)),
-        )
+            tab,
+            "search-results",
+            format!("search-results-{}", tab.id),
+        ))
 }
 
 fn render_search_tips(s: &AppState, is_guest: bool, palette: &Palette, kit: &Kit) -> El {

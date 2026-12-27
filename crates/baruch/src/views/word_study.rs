@@ -5,7 +5,9 @@
 use crate::nav::{self, Ref, VerseRange, END};
 use crate::state::{self, AppState, Overlay, Tab, WordDetail, WordSortCol, WsPickTarget};
 use crate::theme::Palette;
-use crate::views::{center_column, dropdown_button, eyebrow, h_rule, toggle_button, ui_text};
+use crate::views::{
+    center_column, dropdown_button, eyebrow, h_rule, preserve_scroll_for, toggle_button, ui_text,
+};
 use baruch_db::{self as db, Baseline, WordGroup, WordRow};
 use rune::{Cursor, El, ScrollSpec, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
@@ -591,15 +593,18 @@ pub fn render_word_study(
         .child(h_rule(palette))
         .child(center_column(table_hdr, max_w).fill(palette.header_color()))
         .child(h_rule(palette))
-        .child(
+        .child(preserve_scroll_for(
             col()
-                .key(format!("ws-table-{}", tab.id))
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
                 .child(center_column(table, max_w)),
-        )
+            tab,
+            "word-study",
+            format!("ws-table-{}", tab.id),
+            format!("{:?}", ws.loaded_range),
+        ))
         .child(h_rule(palette))
         .child(center_column(detail_panel, max_w).fill(palette.header_color()))
 }
