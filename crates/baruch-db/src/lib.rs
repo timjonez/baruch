@@ -709,6 +709,94 @@ pub fn lookup_clicked_word(conn: &Connection, word: &str) -> Result<ClickedDict,
     })
 }
 
+/// Module IDs consulted when looking up a clicked word, ordered with Webster
+/// first so common English words short-circuit on the first index probe.
+pub fn clicked_word_modules(conn: &Connection) -> Result<Vec<String>, DbError> {
+    let mut ids: Vec<String> = dictionary_modules(conn)?
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
+    if !ids.iter().any(|id| id == "Webster") {
+        ids.push("Webster".into());
+    }
+    if let Some(pos) = ids.iter().position(|id| id == "Webster") {
+        ids.swap(0, pos);
+    }
+    Ok(ids)
+}
+
+/// Distinct alphanumeric sub-words (length >= 2) for hyphenated or compound
+/// clicked tokens, matching the fallback lookup in the word popover.
+pub fn clicked_word_sub_words(word: &str) -> Vec<String> {
+    let mut sub_words: Vec<String> = Vec::new();
+    for w in word
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .map(str::trim)
+        .filter(|w| w.len() >= 2)
+    {
+        if !sub_words.iter().any(|s| s.eq_ignore_ascii_case(w)) {
+            sub_words.push(w.to_string());
+        }
+    }
+    sub_words
+}
+
+/// Whether `word` (or any of its compound sub-words) has at least one entry in
+/// `modules` (as returned by [`clicked_word_modules`]).
+pub fn has_clicked_word_entry(
+    conn: &Connection,
+    modules: &[String],
+    word: &str,
+) -> Result<bool, DbError> {
+    if has_entry_in_any_module(conn, modules, word)? {
+        return Ok(true);
+    }
+    let sub_words = clicked_word_sub_words(word);
+    if sub_words.len() > 1 {
+        for sub in &sub_words {
+            if has_entry_in_any_module(conn, modules, sub)? {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+const HAS_ENTRY_BY_HEADWORD_SQL: &str = "SELECT 1
+     FROM entries
+     WHERE module = ?1 AND headword = ?2 COLLATE NOCASE
+     LIMIT 1";
+
+fn has_entry_in_any_module(
+    conn: &Connection,
+    modules: &[String],
+    word: &str,
+) -> Result<bool, DbError> {
+    let keys = dict_lookup_keys(word);
+    if keys.is_empty() {
+        return Ok(false);
+    }
+    let mut stmt = conn.prepare_cached(HAS_ENTRY_BY_HEADWORD_SQL)?;
+    for module in modules {
+        for key in &keys {
+            let hit: Option<i32> = stmt
+                .query_row(rusqlite::params![module, key], |row| row.get(0))
+                .optional()?;
+            if hit.is_some() {
+                return Ok(true);
+            }
+            let tick = format!("{key}'");
+            let hit: Option<i32> = stmt
+                .query_row(rusqlite::params![module, tick], |row| row.get(0))
+                .optional()?;
+            if hit.is_some() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// First entry in import order whose headword matches, ignoring case. `+e.i`
 /// keeps the planner on `entries_headword`: sorting by the primary key instead
 /// walks every entry in the module when the word is missing.
@@ -997,6 +1085,43 @@ mod tests {
             .prepare(&format!("EXPLAIN QUERY PLAN {ENTRY_BY_HEADWORD_SQL}"))
             .unwrap()
             .query_map(rusqlite::params!["Webster", "love"], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|step| step.contains("entries_headword")),
+            "{plan:?}"
+        );
+    }
+
+    #[test]
+    fn has_clicked_word_entry_matches_lookup_rules_and_uses_index() {
+        let conn = open_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO modules (id, kind, title, license) VALUES
+                ('Webster', 'dictionary', 'Webster 1828', 'PD'),
+                ('Easton', 'dictionary', 'Easton', 'PD'),
+                ('Nave', 'topic', 'Nave', 'PD');
+             INSERT INTO entries (module, i, headword, text) VALUES
+                ('Webster', 1, 'Grace', 'unmerited favor'),
+                ('Webster', 2, 'Offering', 'a gift'),
+                ('Easton', 1, 'Zion', 'hill'),
+                ('Nave', 1, 'Praise''', 'worship');",
+        )
+        .unwrap();
+        let modules = clicked_word_modules(&conn).unwrap();
+        assert_eq!(modules.first().map(String::as_str), Some("Webster"));
+        assert!(has_clicked_word_entry(&conn, &modules, "grace").unwrap());
+        assert!(has_clicked_word_entry(&conn, &modules, "Zion's").unwrap());
+        assert!(has_clicked_word_entry(&conn, &modules, "praise").unwrap());
+        assert!(has_clicked_word_entry(&conn, &modules, "burnt-offering").unwrap());
+        assert!(!has_clicked_word_entry(&conn, &modules, "xyzzy").unwrap());
+        assert!(!has_clicked_word_entry(&conn, &modules, "").unwrap());
+
+        let plan: Vec<String> = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {HAS_ENTRY_BY_HEADWORD_SQL}"))
+            .unwrap()
+            .query_map(rusqlite::params!["Webster", "grace"], |row| row.get::<_, String>(3))
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
