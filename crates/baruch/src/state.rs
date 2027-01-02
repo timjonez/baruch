@@ -2209,16 +2209,7 @@ impl AppState {
             push_dict(entry);
         }
 
-        let mut sub_words: Vec<String> = Vec::new();
-        for w in word_text
-            .split(|c: char| !c.is_alphanumeric() && c != '\'')
-            .map(str::trim)
-            .filter(|w| w.len() >= 2)
-        {
-            if !sub_words.iter().any(|s| s.eq_ignore_ascii_case(w)) {
-                sub_words.push(w.to_string());
-            }
-        }
+        let sub_words = db::clicked_word_sub_words(&word_text);
         if sub_words.len() > 1 {
             for sub in &sub_words {
                 if let Ok(sub_dict) = db::lookup_clicked_word(&db, sub) {
@@ -2850,8 +2841,9 @@ fn load_chapter(
     let tsk_verses: Vec<u8> = tsk_raw.iter().map(|r| r.verse).collect();
     let mhc_verses =
         db::chapter_resource_verses(db, MHC_MODULE, book, chapter).unwrap_or_default();
-    let ch_layout =
+    let mut ch_layout =
         layout::layout_chapter(&verses, references, &tsk_refs, &mhc_verses, &words, &[], opts);
+    populate_word_entries(db, &mut ch_layout);
     let marks = user_db
         .and_then(|udb| user_db::chapter_marks(udb, book, chapter).ok())
         .unwrap_or_default();
@@ -2865,6 +2857,23 @@ fn load_chapter(
         marks,
         mhc_verses,
         tsk_verses,
+    }
+}
+
+fn populate_word_entries(db: &Connection, layout: &mut ChapterLayout) {
+    let modules = db::clicked_word_modules(db).unwrap_or_default();
+    let mut cache: HashMap<String, bool> = HashMap::new();
+    for word in &mut layout.words {
+        if word.codes.iter().any(|c| db::parse_strongs_code(c).is_some()) {
+            word.has_entries = true;
+            continue;
+        }
+        let surface = layout::word_surface(&layout.text, word.span);
+        let key = surface.to_ascii_lowercase();
+        let has = *cache.entry(key).or_insert_with(|| {
+            db::has_clicked_word_entry(db, &modules, &surface).unwrap_or(false)
+        });
+        word.has_entries = has;
     }
 }
 
@@ -3054,5 +3063,51 @@ pub fn baseline_label(b: Baseline) -> &'static str {
     match b {
         Baseline::Book => "Book",
         Baseline::Bible => "Bible",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn populate_word_entries_marks_only_words_with_strongs_or_dict_entries() {
+        let conn = db::open_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO books (id, abbrev, name) VALUES (1, 'Gen', 'Genesis');
+             INSERT INTO verses (book, chapter, verse, text) VALUES
+                (1, 1, 1, 'In burnt-offering xyzzy commandest');
+             INSERT INTO verse_words (book, chapter, verse, i, start, end_pos, strongs) VALUES
+                (1, 1, 1, 0, 24, 34, 'H6680');
+             INSERT INTO modules (id, kind, title, license) VALUES
+                ('Webster', 'dictionary', 'Webster 1828', 'PD');
+             INSERT INTO entries (module, i, headword, text) VALUES
+                ('Webster', 1, 'In', 'preposition'),
+                ('Webster', 2, 'Offering', 'a gift');",
+        )
+        .unwrap();
+        let books = db::books(&conn).unwrap();
+        let verses = db::verse_index(&conn).unwrap();
+        let refs = ReferenceLookup {
+            books: &books,
+            verses: &verses,
+        };
+        let cache = load_chapter(&conn, None, refs, LayoutOpts::default(), 1, 1);
+
+        let flags: Vec<(String, bool)> = cache
+            .layout
+            .words
+            .iter()
+            .map(|w| (layout::word_surface(&cache.layout.text, w.span), w.has_entries))
+            .collect();
+        assert_eq!(
+            flags,
+            vec![
+                ("In".into(), true),
+                ("burnt-offering".into(), true),
+                ("xyzzy".into(), false),
+                ("commandest".into(), true),
+            ]
+        );
     }
 }

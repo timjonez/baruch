@@ -41,6 +41,7 @@ pub struct WordSpan {
     pub span: Span,
     pub lemma_span: Option<Span>,
     pub codes: Vec<String>,
+    pub has_entries: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -552,6 +553,7 @@ fn build_body(
             span,
             lemma_span: None,
             codes,
+            has_entries: true,
         });
     }
     word_spans.sort_by_key(|w| w.span.start);
@@ -584,6 +586,7 @@ fn build_body(
             },
             lemma_span,
             codes: w.codes.clone(),
+            has_entries: w.has_entries,
         });
         idx = w.span.end;
     }
@@ -633,6 +636,7 @@ fn split_words(chars: &[char], tagged: &[WordSpan]) -> Vec<WordSpan> {
             },
             lemma_span: None,
             codes: Vec::new(),
+            has_entries: true,
         });
     }
     for t in tagged {
@@ -1028,7 +1032,9 @@ pub fn hover_at(words: &[WordSpan], links: &[(i32, i32)], offset: i32) -> Option
     if links.iter().any(|(s, e)| offset >= *s && offset < *e) {
         return Some(Hover::Link);
     }
-    word_at_offset(words, offset).map(|w| Hover::Word(w.span))
+    word_at_offset(words, offset)
+        .filter(|w| w.has_entries)
+        .map(|w| Hover::Word(w.span))
 }
 
 /// Verses covered by a half-open text selection `[start, end)`.
@@ -2189,6 +2195,7 @@ God creates heaven and earth.
             span: Span { start, end },
             lemma_span: None,
             codes: vec!["G2411".into()],
+            has_entries: true,
         }
     }
 
@@ -2208,6 +2215,14 @@ God creates heaven and earth.
         let words = [tagged(10, 17)];
         assert_eq!(hover_at(&words, &[(16, 17)], 16), Some(Hover::Link));
         assert_eq!(hover_at(&[], &[(30, 31)], 30), Some(Hover::Link));
+    }
+
+    #[test]
+    fn hover_ignores_words_without_entries() {
+        let mut word = tagged(10, 16);
+        word.has_entries = false;
+        assert_eq!(hover_at(&[word.clone()], &[], 12), None);
+        assert_eq!(hover_at(&[word], &[(15, 16)], 15), Some(Hover::Link));
     }
 
     #[test]

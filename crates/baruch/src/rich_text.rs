@@ -217,11 +217,13 @@ pub fn render_chapter_text<S: 'static>(
                         .underline(palette.accent_color()),
                 );
             }
-            word_links.push(
-                Link::new(r, format!("word:{idx}"))
-                    .role("button")
-                    .hover(LinkPaint::new().underline(palette.muted_color())),
-            );
+            if word.has_entries {
+                word_links.push(
+                    Link::new(r, format!("word:{idx}"))
+                        .role("button")
+                        .hover(LinkPaint::new().underline(palette.muted_color())),
+                );
+            }
         }
         if let Some(lemma_sp) = word.lemma_span {
             if let Some(r) = span_bytes(&map, lemma_sp.start, lemma_sp.end) {
