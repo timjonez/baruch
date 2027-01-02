@@ -639,7 +639,7 @@ pub struct DictEntry {
     pub text: String,
 }
 
-/// Keys to try for a clicked KJV token: exact, then possessive, then a trailing apostrophe.
+/// Keys to try for a clicked KJV token: exact, then without a possessive `'s` or trailing `s`.
 pub fn dict_lookup_keys(word: &str) -> Vec<String> {
     let w = word.trim();
     if w.is_empty() {
@@ -652,6 +652,13 @@ pub fn dict_lookup_keys(word: &str) -> Vec<String> {
         .or_else(|| lower.strip_suffix("’s"))
     {
         if !base.is_empty() && !keys.iter().any(|k| k.eq_ignore_ascii_case(base)) {
+            keys.push(base.to_string());
+        }
+    } else if let Some(base) = lower.strip_suffix('s') {
+        if base.len() >= 2
+            && !base.ends_with('s')
+            && !keys.iter().any(|k| k.eq_ignore_ascii_case(base))
+        {
             keys.push(base.to_string());
         }
     }
@@ -1250,13 +1257,59 @@ mod tests {
     }
 
     #[test]
-    fn dict_keys_keep_exact_and_drop_possessive() {
+    fn dict_keys_keep_exact_and_drop_possessive_or_trailing_s() {
         assert_eq!(dict_lookup_keys("God"), vec!["God".to_string()]);
         assert_eq!(
             dict_lookup_keys("God's"),
             vec!["God's".to_string(), "god".to_string()]
         );
+        assert_eq!(
+            dict_lookup_keys("heavens"),
+            vec!["heavens".to_string(), "heaven".to_string()]
+        );
+        assert_eq!(
+            dict_lookup_keys("HEAVENS"),
+            vec!["HEAVENS".to_string(), "heaven".to_string()]
+        );
+        assert_eq!(dict_lookup_keys("as"), vec!["as".to_string()]);
+        assert_eq!(dict_lookup_keys("bless"), vec!["bless".to_string()]);
         assert!(dict_lookup_keys("  ").is_empty());
+    }
+
+    #[test]
+    fn lookup_tries_trailing_s_first_then_drops_s() {
+        let conn = open_memory().unwrap();
+        seed(&conn);
+        conn.execute_batch(
+            r#"
+            INSERT INTO modules (id, kind, title, license) VALUES
+                ('Webster', 'dictionary', 'Webster''s 1828 Dictionary', 'MIT');
+            INSERT INTO entries (module, i, headword, text) VALUES
+                ('Webster', 0, 'Alms', 'charity given to the poor'),
+                ('Webster', 1, 'Alm', 'unrelated root'),
+                ('Webster', 2, 'Heaven', 'the sky or abode of God'),
+                ('Webster', 3, 'PREVENT''', 'go before');
+            "#,
+        )
+        .unwrap();
+
+        let alms = lookup_clicked_word(&conn, "alms").unwrap();
+        assert_eq!(
+            alms.english.as_ref().map(|e| e.text.as_str()),
+            Some("charity given to the poor")
+        );
+
+        let heavens = lookup_clicked_word(&conn, "heavens").unwrap();
+        assert_eq!(
+            heavens.english.as_ref().map(|e| e.text.as_str()),
+            Some("the sky or abode of God")
+        );
+
+        let prevents = lookup_clicked_word(&conn, "prevents").unwrap();
+        assert_eq!(
+            prevents.english.as_ref().map(|e| e.text.as_str()),
+            Some("go before")
+        );
     }
 
     #[test]
